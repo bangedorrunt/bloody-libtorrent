@@ -898,6 +898,18 @@ priv fn Pieces.move_ends(mut p: Pieces) {
     p.end = 0
 }
 
+/// The peers that still have to send blocks of a piece, some of them maybe more than once.
+fn Pieces.owing(p: Pieces, piece: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let .Some(slot) = p.slot(piece) else { return out }
+    let base = p.base(slot)
+    for i in 0..p.blocks_in(piece) {
+        let at = base + i.to_u64()
+        if p.marks[at] & 3 == 1 && p.who[at] != NONE && !out.contains(p.who[at]) { out.push(p.who[at]) }
+    }
+    out
+}
+
 /// A started piece passed its hash check.
 pub fn Pieces.pass(mut p: Pieces, piece: u32) {
     let .Some(slot) = p.slot(piece) else { return }

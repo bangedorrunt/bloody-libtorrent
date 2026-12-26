@@ -40,7 +40,7 @@ A magnet link brings the roots of the files but not the hashes of their pieces. 
 
 ## Resume data
 
-The format is libtorrent's, so each can go on with what the other saved. What the caller changes in `AddTorrent` after reading resume data wins over what was saved. A path keeps its bytes even when they are not UTF-8, because Linux takes any bytes for a name. `path_text` in `text.blood` writes such a byte into text as a zero byte and the character of its number, and `path_bytes` gives it back.
+The format is libtorrent's, so each can go on with what the other saved. What the caller changes in `AddTorrent` after reading resume data wins over what was saved. A path keeps its bytes even when they are not UTF-8, because Linux takes any bytes for a name. `path_text` in `text.blood` writes such a byte into text as a zero byte and the character of its number, and `path_bytes` gives it back. Bans are `BanReason.Doubtful` unless the resume data says that the session which saved them was sure of each. The session puts such peers on parole instead, and bans them if they send a bad piece. To keep bans of your own, set `ban_reason` to `.Given` after reading.
 
 `unfinished` names the blocks that are written of pieces that are not whole. They count again after a restart when their files are there and long enough, but only as bytes on the disk: the whole piece is read and hashed before anybody gets any of it. See `lane.md`.
 

@@ -1284,6 +1284,18 @@ priv fn Picker.run_for(p: Picker, view: PeerView) -> u32 {
     (pieces * p.pieces.per_piece.to_u64()).to_u32()
 }
 
+/// Whether a peer on parole should leave a started piece to others: somebody is at it, or one that is not on parole can be.
+priv fn Picker.leaves_shared(p: Picker, m: u32, piece: u32) -> bool {
+    for n in p.pieces.owing(piece) {
+        if n != p.members[m].peer.number && p.find(btorrent.lane.Peer { number: n }) is .Some(o) && !p.members[o].view.snubbed { return true }
+    }
+    for i in 0..p.members.len() {
+        let v = p.members[i].view
+        if i != m.to_u64() && !v.parole && !v.choked && !v.snubbed && has_bit(p.members[i].have, piece) { return true }
+    }
+    false
+}
+
 /// Hands a peer at least `want` blocks if it has them, and adds them to `out` in the order to ask in.
 /// A fast peer gets whole pieces, which can be more. Near the end, a peer with nothing left to do gets
 /// one block that another peer is slow to send.
@@ -1356,6 +1368,13 @@ pub fn Picker.lease(mut p: Picker, peer: btorrent.lane.Peer, view: PeerView, wan
     let peers = p.members.len().to_u32()
     let chosen = p.pieces.pick_runs(if masked { p.mask.view_of() } else { p.members[m].have.view_of() }, mut picked, left, run, peer.number, how, p.members[m].suggested, peers, mut p.loops)
     why.bits |= chosen.bits
+    if view.parole && !view.choked && picked.is_empty() && p.members[m].asked_count == 0 {
+        // It finds none for itself, so it goes on with a started one.
+        how.parole = false
+        let more = p.pieces.pick_runs(if masked { p.mask.view_of() } else { p.members[m].have.view_of() }, mut picked, left, run, peer.number, how, p.members[m].suggested, peers, mut p.loops)
+        why.bits |= more.bits
+        picked.retain({ l => !p.leaves_shared(m, l.piece) })
+    }
     let s = p.pieces.started_count()
     let may_repeat = p.members[m].asked_count == 0 && !(p.rules.strict_end_game_mode && s.partial + s.full + s.finished + s.skipped < p.pieces.left())
     let got: u32 = 0

@@ -15,7 +15,7 @@ Decides which blocks to ask which peer for, which hashes to ask for in a v2 torr
 
 `Picker.bring_back` counts blocks as here that no peer sent in this run: those of unfinished pieces, from resume data or from before a pause. They are asked for no more, and nobody is blamed when their piece fails.
 
-A peer on parole gets pieces to itself until one of them passes. A block that a peer took too long for goes to others, and the same peer is not asked for it again for 60 seconds, because it may still send it.
+A peer on parole gets pieces to itself until one of them passes. Only pieces that it had to itself count against it meanwhile. When it finds none, it goes on with a started piece, if nobody else is at it and no peer that isn't on parole can take it. A block that a peer took too long for goes to others, and the same peer is not asked for it again for 60 seconds, because it may still send it.
 
 When a piece fails and several peers sent it, the session keeps the piece back, has the disk read it, and remembers a digest of each block and its sender. Once the piece passes, the peers whose blocks changed are banned (`session/blame.blood`). Blocks that another peer might still overwrite are left out, so that nobody is blamed for someone else's bytes.
 

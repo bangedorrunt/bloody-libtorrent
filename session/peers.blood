@@ -548,7 +548,10 @@ fn Session.blame(mut s: Session, i: u64, from: Vec<btorrent.lane.Peer>, now: u64
         s.links.list[k].hash_failures += 1
         let (address, id) = (s.links.list[k].address, s.links.list[k].id ?? PeerId { bytes: [0; 20] })
         let .Some(known) = s.links.list[k].known else { continue }
+        // Only pieces that a peer on parole had to itself count against it.
+        if from.len() > 1 && rules.use_parole && s.on_parole(i, k) { continue }
         if !s.torrents[i].peers.proved_bad(known, from.len() == 1, rules) { continue }
+        if from.len() > 1 { s.torrents[i].guessed = true }
         s.counters.add(.BannedForHashFailure, 1)
         s.counters.add(.NumBannedPeers, 1)
         if s.follows() { s.log_torrent(i, "*** BANNING PEER: \"$address\" Too many corrupt pieces") }

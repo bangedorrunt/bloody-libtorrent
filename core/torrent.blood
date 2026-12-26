@@ -182,6 +182,17 @@ pub struct FileTree {
     pub verified: Bitfield = Bitfield.new(0)
 }
 
+/// Why peers that come with a torrent are banned.
+@derive(Copy, Eq, Show)
+pub enum BanReason {
+    /// The program says so.
+    Given
+    /// A session of ours saved them and was sure of each, or the program gave them.
+    Proven
+    /// They come from other resume data, or the session that saved them was not sure of each.
+    Doubtful
+}
+
 /// Everything `Session.add` can be told, which is also everything resume data holds. Read one from
 /// a magnet link, a torrent file or resume data, then change what you want.
 pub struct AddTorrent {
@@ -199,6 +210,8 @@ pub struct AddTorrent {
     pub dht_nodes: Vec<(str, u16)> = []
     pub peers: Vec<std.sys.SocketAddr> = []
     pub banned_peers: Vec<std.sys.SocketAddr> = []
+    /// Why those are banned. Peers with [[BanReason.Doubtful]] are put on parole instead, and banned if they send a bad piece.
+    pub ban_reason: BanReason = .Given
     /// One priority for each file. Files past the end take the default.
     pub file_priorities: Vec<Priority> = []
     pub piece_priorities: Vec<Priority> = []

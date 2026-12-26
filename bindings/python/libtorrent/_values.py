@@ -1505,6 +1505,7 @@ class add_torrent_params:
         self._flags = _tables.FLAGS["torrent_flags"]["default_flags"]
         self._storage_mode = ENUMS["storage_mode_t"].storage_mode_sparse
         self._trees = []
+        self._ban_reason = ([], 0)
 
     def _copy(self):
         p = add_torrent_params()
@@ -1567,6 +1568,7 @@ def params_to_wire(p):
         "flags": flags_to_wire(p._flags), "trackers": trackers, "web_seeds": p._url_seeds, "http_seeds": p._http_seeds + (ti._scripts if ti is not None else []),
         "dht_nodes": [[h, port] for h, port in p._dht_nodes if 0 <= port < 65536],
         "peers": [list(e) for e in p._peers], "banned_peers": [list(e) for e in p._banned_peers],
+        "ban_reason": p._ban_reason[1] if p._ban_reason[0] == p._banned_peers else 0,
         "file_priorities": [level(x) for x in p._file_priorities], "piece_priorities": [level(x) for x in p._piece_priorities],
         "renamed_files": [[i, renamed[i]] for i in sorted(renamed) if i >= 0],
         "max_uploads": p._max_uploads, "max_connections": p._max_connections,
@@ -1613,6 +1615,7 @@ def params_from(wire, resumed=False):
     p._flags = flags_from(a.flags) & ~_NEED_SAVE | (0 if resumed else _NEED_SAVE)
     p._flags |= (OVERRIDE_TRACKERS if a.replaces_trackers else 0) | (OVERRIDE_WEB_SEEDS if a.replaces_web_seeds else 0)
     p._peers, p._banned_peers = a.peers, a.banned_peers
+    p._ban_reason = (list(a.banned_peers), a.ban_reason)
     p._file_priorities, p._piece_priorities = a.file_priorities, a.piece_priorities
     p._renamed_files = dict(a.renamed_files)
     for ours, theirs in (

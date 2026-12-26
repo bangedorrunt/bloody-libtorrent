@@ -102,6 +102,7 @@ priv fn resume_from(bytes: [u8], known: bool, limits: TorrentLimits) -> AddTorre
     read_addresses(n.get_text("peers6") ?? [], true, mut p.peers)
     read_addresses(n.get_text("banned_peers") ?? [], false, mut p.banned_peers)
     read_addresses(n.get_text("banned_peers6") ?? [], true, mut p.banned_peers)
+    if p.banned_peers.len() > 0 { p.ban_reason = if n.get_int("bans_proven") == .Some(1) { .Proven } else { .Doubtful } }
     p
 }
 
@@ -383,6 +384,7 @@ pub fn AddTorrent.to_resume_data(p: AddTorrent) -> Vec<u8> {
     w.key_flag("apply_ip_filter", p.flags.apply_ip_filter)
     w.key_flag("auto_managed", p.flags.auto_managed)
     put_addresses(mut w, "banned_peers", "banned_peers6", p.banned_peers)
+    if p.banned_peers.len() > 0 && p.ban_reason is .Proven { w.key_int("bans_proven", 1) }
     if p.comment.len() > 0 { w.key_text("comment", p.comment) }
     w.key_int("completed_time", p.completed_time)
     if p.created_by.len() > 0 { w.key_text("created by", p.created_by) }

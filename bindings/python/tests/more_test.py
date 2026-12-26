@@ -254,6 +254,20 @@ class FixedTest(MoreTest):
             self.assertEqual(lt.system_category().message(-1), "Unknown error (-1)")
             self.assertFalse(lt.system_category().message(5).endswith((".", "\n")))
 
+    def test_bans_of_a_session(self):
+        """Resume data keeps how sure its bans are until the program changes the list."""
+        p = lt.add_torrent_params()
+        p.info_hashes = lt.info_hash_t(lt.sha1_hash(b"a" * 20))
+        p.banned_peers = [("1.2.3.4", 5)]
+        data = lt.write_resume_data(p)
+        self.assertNotIn(b"bans_proven", data)
+        self.assertNotIn(b"bans_proven", lt.write_resume_data(lt.read_resume_data(lt.bencode(data))))
+        data[b"bans_proven"] = 1
+        again = lt.read_resume_data(lt.bencode(data))
+        self.assertEqual(lt.write_resume_data(again)[b"bans_proven"], 1)
+        again.banned_peers = [("1.2.3.4", 6)]
+        self.assertNotIn(b"bans_proven", lt.write_resume_data(again))
+
     def test_file_entry_flags(self):
         self.assertEqual(lt.create_file_entry("a", 1, lt.file_flags_t.flag_hidden).flags, lt.file_flags_t.flag_hidden)
 

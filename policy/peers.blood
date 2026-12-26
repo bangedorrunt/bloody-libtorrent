@@ -980,6 +980,14 @@ pub fn PeerList.freed(mut l: PeerList, p: Known, rules: Rules, now: u64) {
     l.history.insert(slot, h)
 }
 
+/// Puts a peer on parole.
+pub fn PeerList.suspect(mut l: PeerList, p: Known) {
+    let .Some(slot) = l.slot(p) else { return }
+    let h = l.past(slot)
+    h.parole = true
+    l.history.insert(slot, h)
+}
+
 /// A piece the peer sent all or some of was good.
 pub fn PeerList.proved_good(mut l: PeerList, p: Known) {
     let slot = if l.slot(p) is .Some(s) { s } else { return }
