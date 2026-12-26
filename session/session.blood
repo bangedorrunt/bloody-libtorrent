@@ -790,6 +790,7 @@ pub fn Session.apply(mut s: Session, move settings: Settings) needs { std.sys.Cl
     let moved = settings.listen_interfaces != s.config.settings.listen_interfaces
     let was = s.offline
     s.rerouting = rerouted || s.rerouting
+    if rerouted { for i in 0..s.torrents.len() { s.torrents[i].peers.wait_again(std.sys.Clock.now()) } }
     s.offline = s.rerouting
     let waits = s.offline
     s.fabric.with({ f => f.names.follow(settings, waits) })

@@ -680,6 +680,101 @@ test "a peer that comes before the torrent's files were looked at is let in afte
     }
 }
 
+/// What stops a download for a moment.
+@derive(Copy, Eq, Show)
+priv enum Break { Check, Pause, Gracefully, Session, Route }
+
+/// Stops a download halfway and lets it go on. Answers whether it finished within `time` after that. With
+/// `rerouted` it goes another way from then on.
+priv fn goes_on_after(how: Break, utp: bool, time: u64 = 10_000_000_000, rerouted: bool = false) -> bool needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let p = torrent_of(from.path(), [("t/one", 2_000_000)], CreateOptions { format: .V1, piece_length: 65536 })?
+    let config = quiet()
+    config.settings.enable_outgoing_tcp = !utp
+    config.settings.enable_outgoing_utp = utp
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    let done = false
+    scope {
+        let work = fork { seed_lanes.run() }
+        defer work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let (leech, leech_lanes) = start(config.clone())?
+        defer leech_lanes.close()
+        scope {
+            let more = fork { leech_lanes.run() }
+            defer more.join_ok()
+            defer leech.stop()
+            let q = p.clone()
+            q.have_pieces = .None
+            q.save_path = to.path()
+            q.peers = [std.sys.SocketAddr.localhost(seed.listen_port())]
+            let t = leech.add(q)?.torrent
+            leech.set_limits(t, 2_000_000, 0)?
+            let end = std.sys.Clock.now() + 10_000_000_000
+            while leech.status(t)?.pieces.count() < 5 && std.sys.Clock.now() < end {
+                let _ = seed.wait_alerts(1_000_000)?
+                let _ = leech.wait_alerts(1_000_000)?
+            }
+            match how {
+                .Check => leech.recheck(t)?,
+                .Pause => leech.pause(t)?,
+                .Gracefully => leech.pause_gracefully(t)?,
+                .Session => leech.pause_session(),
+                .Route => {},
+            }
+            end = std.sys.Clock.now() + 5_000_000_000
+            while how != .Route && !leech.peers(t)?.is_empty() && std.sys.Clock.now() < end {
+                let _ = seed.wait_alerts(1_000_000)?
+                let _ = leech.wait_alerts(1_000_000)?
+            }
+            if rerouted {
+                let other = config.settings.clone()
+                other.outgoing_interfaces = "127.0.0.1"
+                leech.apply(move other)?
+            }
+            for _ in 0..100 {
+                let _ = seed.wait_alerts(1_000_000)?
+                let _ = leech.wait_alerts(1_000_000)?
+            }
+            match how {
+                .Check | .Route => {},
+                .Pause | .Gracefully => leech.resume(t)?,
+                .Session => leech.resume_session(),
+            }
+            end = std.sys.Clock.now() + time
+            while !done && std.sys.Clock.now() < end {
+                let _ = seed.wait_alerts(1_000_000)?
+                for a in leech.wait_alerts(1_000_000)? { if a.alert is .TorrentFinished { .. } { done = true } }
+            }
+        }
+    }
+    done
+}
+
+test "a download goes on at once after a check or a pause, though min_reconnect_time is a minute" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for utp in [false, true] { for how in [Break.Check, .Pause, .Gracefully, .Session] { assert (how, utp, goes_on_after(how, utp)?) == (how, utp, true) } }
+    }
+}
+
+test "a peer is not called at once when we go another way from now on" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for utp in [false, true] { assert (utp, goes_on_after(.Route, utp, 4_000_000_000, true)?) == (utp, false) }
+    }
+}
+
+test "a peer is not called at once either when we go another way during a pause" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for how in [Break.Pause, .Gracefully, .Session] { assert (how, goes_on_after(how, false, 4_000_000_000, true)?) == (how, false) }
+    }
+}
+
 test "a finished torrent that wants more calls the seeds it knows" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-seed")?

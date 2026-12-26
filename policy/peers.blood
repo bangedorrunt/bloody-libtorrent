@@ -88,7 +88,7 @@ pub enum Arrival {
 /// refused says that it took a uTP connection and hung up before the handshake. A peer from an earlier session may hold a
 /// connection to the program that ran then, and lets go of it after some seconds. So it is called sooner, twice.
 @derive(Copy, Eq)
-pub struct Ended { pub failed: bool = false, pub again: bool = false, pub never: bool = false, pub lost: bool = false, pub refused: bool = false, pub down: u64 = 0, pub up: u64 = 0 }
+pub struct Ended { pub failed: bool = false, pub again: bool = false, pub never: bool = false, pub ours: bool = false, pub lost: bool = false, pub refused: bool = false, pub down: u64 = 0, pub up: u64 = 0 }
 
 /// All the list has on one peer.
 @derive(Eq)
@@ -184,6 +184,8 @@ priv struct History {
     freed: u8 = 0
     recall: bool = false
     parole: bool = false
+    /// The second in which we hung up on it ourselves, so that it is due at once. 0 if we didn't.
+    spared: u32 = 0
 }
 
 pub struct PeerList {
@@ -892,12 +894,13 @@ pub fn PeerList.closed(mut l: PeerList, p: Known, peer: btorrent.lane.Peer, how:
         h.recalls += 1
     }
     if recalled { h.freed += 1 }
-    if how.never || useful || recalled || (how.again && h.again < 2) {
-        if !how.never && !useful && !recalled { h.again += 1 }
+    h.spared = if how.ours { (now / 1_000_000_000).to_u32() } else { 0 }
+    if how.never || how.ours || useful || recalled || (how.again && h.again < 2) {
+        if !how.never && !how.ours && !useful && !recalled { h.again += 1 }
         let rewind = std.num.min(rules.retry_after * rules.max_failures.to_u64(), 65535)
         l.records[slot].last = earlier(s, rewind.to_u16())
     }
-    if h.down_kib > 0 || h.up_kib > 0 || h.again > 0 || h.recalls > 0 || h.freed > 0 || l.history.contains(slot) { l.history.insert(slot, h) }
+    if h.down_kib > 0 || h.up_kib > 0 || h.again > 0 || h.recalls > 0 || h.freed > 0 || h.spared > 0 || l.history.contains(slot) { l.history.insert(slot, h) }
     let f = l.records[slot].flags & ~CONNECTED
     if how.failed && f & FAILURES < FAILURES { f += 1 }
     l.put(slot, f)
@@ -961,6 +964,22 @@ pub fn PeerList.set_utp(mut l: PeerList, p: Known, works: bool) {
 pub fn PeerList.retry_all(mut l: PeerList) {
     for r in mut l.records { r.last = 0 }
     l.idle = 0
+}
+
+/// Peers that are due at once because we hung up on them ourselves wait like any other from now on, counted from when we did.
+/// For when we go another way, so that they don't see both addresses right after each other.
+pub fn PeerList.wait_again(mut l: PeerList, now: u64) {
+    let s = l.clock(now)
+    for slot in l.history.keys() {
+        let h = l.past(slot)
+        if h.spared == 0 { continue }
+        let ago = std.num.min((now / 1_000_000_000).saturating_sub(h.spared.to_u64()), 65535)
+        l.records[slot].last = std.num.max(l.records[slot].last, earlier(s, ago.to_u16()))
+        h.spared = 0
+        l.history.insert(slot, h)
+    }
+    // Some of those may be due no longer.
+    l.found.clear()
 }
 
 /// The peer still had a uTP connection to a program that ran here before, and knows better now. If it turned us away
