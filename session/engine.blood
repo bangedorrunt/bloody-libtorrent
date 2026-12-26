@@ -996,6 +996,7 @@ fn Session.tick(mut s: Session, now: u64) needs { std.sys.Clock, std.sys.Fs } {
         s.torrents[i].rate = smooth_all(s.torrents[i].rate, s.torrents[i].recent, passed)
         s.torrents[i].recent = btorrent.session.Traffic {}
         s.retry_disk(i, now)
+        s.retry_held(i, now)
         if due { s.tell_stats(i, second); s.watch_idle(i, now) }
         s.tell_whole_copy(i)
         s.ask_metadata(i, now)

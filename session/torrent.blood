@@ -11,6 +11,9 @@ pub enum InfoState {
     Unchecked
 }
 
+/// A change of the file priorities that another program holds up: since when, when to try again, and whether that try is under way.
+pub struct Awaited { pub since: u64, pub next: u64, pub tries: bool = false }
+
 pub struct Torrent {
     /// What the torrent was added with, less the metadata: what resume data keeps and nothing here changes.
     pub origin: Origin
@@ -33,6 +36,15 @@ pub struct Torrent {
     pub fault_file: Option<btorrent.ErrorFile>
     /// The disk could not follow the file priorities. Until its files are opened again, they have others.
     pub stale: bool = false
+    /// Another program holds a file open, so a file that is wanted again waits for its place on the disk.
+    pub awaits: Option<Awaited> = .None
+    /// Calls of `set_file_priorities` whose job runs or waits, and those whose `Alert.FilePrio` waits for such a file.
+    pub asked: u32 = 0
+    pub owed: u32 = 0
+    /// Files that are wanted again and may not have their place on the disk yet. Nobody can read them under their name.
+    pub nameless: Vec<u32> = []
+    /// Whether the lanes were told last that it is finished. While such a file waits, the state does not say so.
+    pub told_finished: bool = false
     /// Without its info dictionary, which is long: see `info`.
     pub metainfo: Option<btorrent.Metainfo>
     /// The info dictionary with the piece hashes. Empty while the lanes have the torrent's files, which
@@ -549,9 +561,11 @@ pub fn Torrent.gauge(t: Torrent) -> btorrent.Metric {
     if t.state is .CheckingFiles { .NumCheckingTorrents } else if whole { .NumSeedingTorrents } else if t.is_finished() || t.flags.upload_mode { .NumUploadOnlyTorrents } else { .NumDownloadingTorrents }
 }
 
-/// The state that follows from the pieces, once checking is over.
+/// The state that follows from the pieces, once checking is over. A torrent becomes neither finished nor a seed while
+/// a file waits for its place on the disk.
 pub fn Torrent.settled(t: Torrent) -> btorrent.State {
-    if t.metainfo is .None { .DownloadingMetadata } else if t.done.is_full() { .Seeding } else if t.is_finished() { .Finished } else { .Downloading }
+    let waits = !t.nameless.is_empty() && (t.asked > 0 || t.awaits is .Some(_) || t.fault is .Some(_))
+    if t.metainfo is .None { .DownloadingMetadata } else if waits { if (t.state == .Finished || t.state == .Seeding) && t.is_finished() { t.state } else { .Downloading } } else if t.done.is_full() { .Seeding } else if t.is_finished() { .Finished } else { .Downloading }
 }
 
 /// Puts a range of a file first: its missing pieces are due a tenth of a second apart, and reading
@@ -561,6 +575,7 @@ pub fn Torrent.settled(t: Torrent) -> btorrent.State {
 pub fn Torrent.want(mut t: Torrent, file: u32, offset: u64, length: u64, now: u64, mut due: Vec<(u32, u64)>) -> u64 fails { btorrent.Error } {
     let .Some(m) = t.metainfo else { fail btorrent.Error.no_metadata() }
     let ready = btorrent.session.readable(m.layout, t.done, file, offset, length)?
+    if t.nameless.contains(file) { ready = 0 }
     let (first, stop) = m.layout.piece_range(file, offset, length)
     let (_, file_stop) = m.layout.piece_range(file, 0, m.layout.files[file.to_u64()].size)
     let at = now

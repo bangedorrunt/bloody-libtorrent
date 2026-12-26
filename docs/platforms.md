@@ -7,7 +7,7 @@ btorrent is made for Linux on x86-64. This is what has been shown on the others:
 | macOS (`aarch64-apple-darwin`) | yes | yes, on a Mac | with Apple silicon, by hand on 25 December 2026 |
 | Windows (`x86_64-pc-windows-msvc`) | yes | yes, against MinGW's libraries | in Wine, and on Windows Server 2025 by hand on 25 December 2026 |
 
-`session/check/platform.sh` keeps it so, and CI runs it on Linux. A Linux and a Windows program take the same steps and must come to the same results: make a torrent, download it over TCP and uTP, rename and move it, start again from what was saved, check it, and upload it. A C program must also print there what it prints on libtorrent.
+`session/check/platform.sh` keeps it so, and CI runs it on Linux. A Linux and a Windows program take the same steps and must come to the same results: make a torrent, download it over TCP and uTP, rename and move it, start again from what was saved, check it, and upload it. A C program must also print there what it prints on libtorrent. A second program, `hold.c`, holds a file open while btorrent wants to give it its name.
 
 **The runs by hand** used the same program, `session/check/platform.blood`. Every step worked on both systems over TCP and uTP, with both sides on one machine, and the files matched.
 

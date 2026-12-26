@@ -39,6 +39,7 @@ fn Session.open_files(mut s: Session, i: u64) -> bool needs { std.sys.Fs } {
     s.fabric.with({ f => f.take_homes(mut homes) })
     s.torrents[i].info = []
     s.torrents[i].stale = false
+    s.torrents[i].awaits = .None
     homes.drain_with({ move h => h.close() })
     true
 }
@@ -174,6 +175,12 @@ priv fn Session.ready(mut s: Session, i: u64, pieces: Bitfield, unproven: bool, 
     s.torrents[i].home = true
     s.torrents[i].origin.partial_pieces = []
     s.begin(i, .Some(blocks.clone()))
+    // Its files were opened again with those priorities, and had their places.
+    if s.torrents[i].awaits is .None {
+        if s.torrents[i].asked == 0 { s.torrents[i].nameless = [] }
+        s.answer_priorities(i)
+        if s.torrents[i].state != .CheckingResumeData && s.torrents[i].state != .CheckingFiles { s.settle(i) }
+    }
 }
 
 /// Says that a torrent is paused, if that had to wait for the disk.
@@ -228,7 +235,8 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
             s.torrents[i].loading = false
             s.torrents[i].checked = .None
             match r.done {
-                .Loaded { pieces, checked, oversized, unproven, layers, rejected, failure, next, started } => {
+                .Loaded { pieces, checked, oversized, unproven, layers, rejected, failure, next, started, held } => {
+                    if held is .Some(h) { s.torrents[i].awaits = .None; s.await_file(i, h, now) }
                     if rejected is .Some(f) {
                         s.alerts.post(.FastresumeRejected { torrent, path: s.failed_path(torrent, f), operation: f.operation, error: f.fault.clone() })
                     }
@@ -298,17 +306,30 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
             _ => {},
         },
         .Priorities => {
-            if r.done is .Failed { failure } {
-                if s.spot(torrent) is .Some(i) {
-                    // The files have other priorities than the torrent now, and what is there needs a look.
-                    s.torrents[i].stale = true
-                    s.torrents[i].flags.no_verify_files = false
-                    s.disk_failed(i, failure)
-                }
+            let .Some(i) = s.spot(torrent) else { return }
+            // A try is only sent while no call waits for its job, so it is the first to be done.
+            if s.torrents[i].awaits is .Some(a) && a.tries { s.torrents[i].awaits = .Some(btorrent.session.Awaited { since: a.since, next: a.next }) } else {
+                if s.torrents[i].asked > 0 { s.torrents[i].asked -= 1; s.torrents[i].owed += 1 }
+                s.torrents[i].awaits = .None
+            }
+            if r.done is .Failed { failure } { s.priorities_failed(i, failure); return }
+            // After an error everything is looked at again once the torrent is resumed, and only then does a file count.
+            if r.done is .Gone || s.torrents[i].stale {
+                s.torrents[i].awaits = .None
+                if r.done is .Chosen { check, .. } && check { s.torrents[i].recheck = true }
+                // A call that came before the error and found the files closed is answered now, and one after it at the start.
+                if r.done is .Gone { s.answer_priorities(i) }
                 return
             }
-            s.alerts.post(.FilePrio { torrent, operation: .Unknown, error: .None })
-            if r.done is .Chosen { check } && check && s.spot(torrent) is .Some(i) {
+            if r.done is .Chosen { held, .. } && held is .Some(h) { s.await_file(i, h, now) } else {
+                s.torrents[i].awaits = .None
+                // Files that are in the place of others are looked at first.
+                let check = r.done is .Chosen { check, .. } && check
+                if s.torrents[i].asked == 0 && !check { s.torrents[i].nameless = [] }
+                s.answer_priorities(i)
+                if !check && s.torrents[i].state != .CheckingResumeData && s.torrents[i].state != .CheckingFiles { s.settle(i) }
+            }
+            if r.done is .Chosen { check, .. } && check {
                 // After an error it waits until the torrent is resumed.
                 if s.torrents[i].fault is .Some(_) { s.torrents[i].recheck = true } else { let _ = try s.recheck(torrent) }
             }
@@ -384,6 +405,47 @@ priv fn Session.file_gone(mut s: Session, i: u64, f: btorrent.disk.Failure) need
     s.torrents[i].recheck = true
     s.torrents[i].flags.no_verify_files = false
     s.disk_failed(i, f)
+}
+
+/// Stops a torrent whose files could not follow the file priorities.
+priv fn Session.priorities_failed(mut s: Session, i: u64, f: btorrent.disk.Failure) needs { std.sys.Fs } {
+    // The files have other priorities than the torrent now, and what is there needs a look.
+    s.torrents[i].stale = true
+    s.torrents[i].awaits = .None
+    s.torrents[i].owed = 0
+    s.torrents[i].flags.no_verify_files = false
+    s.disk_failed(i, f)
+}
+
+/// Says that the file priorities apply, once for each call that set them.
+priv fn Session.answer_priorities(mut s: Session, i: u64) {
+    for _ in 0..s.torrents[i].owed { s.alerts.post(.FilePrio { torrent: s.torrents[i].id, operation: .Unknown, error: .None }) }
+    s.torrents[i].owed = 0
+}
+
+/// How long to wait for a program that holds a file open, such as a virus scanner, and how long from one try to the next.
+/// The first comes at the next tick.
+priv const HELD_FOR: u64 = 10_000_000_000
+priv const HELD_PAUSE: u64 = 900_000_000
+
+/// Tries the file priorities again soon, because another program holds a file open. Meanwhile the torrent goes on, with the
+/// bytes of that file in the part file. It is an error once that has gone on for too long.
+priv fn Session.await_file(mut s: Session, i: u64, h: btorrent.disk.InUse, now: u64) needs { std.sys.Fs } {
+    let f = h.failure
+    if s.torrents[i].asked == 0 { s.torrents[i].nameless = [] }
+    for x in h.files { if !s.torrents[i].nameless.contains(x) { s.torrents[i].nameless.push(x) } }
+    let before = s.torrents[i].awaits
+    let since = if before is .Some(a) { a.since } else { now }
+    if now >= since + HELD_FOR { s.priorities_failed(i, f); return }
+    if before is .None && s.follows() { s.log_torrent(i, "waiting for a file that another program holds open: ${s.failed_path(s.torrents[i].id, f)}") }
+    s.torrents[i].awaits = .Some(btorrent.session.Awaited { since, next: if before is .None { now } else { now + HELD_PAUSE } })
+}
+
+fn Session.retry_held(mut s: Session, i: u64, now: u64) {
+    let .Some(a) = s.torrents[i].awaits else { return }
+    if a.tries || now < a.next || s.torrents[i].asked > 0 || !s.torrents[i].home || s.torrents[i].loading { return }
+    s.torrents[i].awaits = .Some(btorrent.session.Awaited { since: a.since, next: a.next, tries: true })
+    s.send_job(s.torrents[i].id, .Priorities { priorities: s.torrents[i].file_priorities.clone() })
 }
 
 /// Stops a torrent whose files could not be looked at. The queue leaves it alone, and once it is resumed

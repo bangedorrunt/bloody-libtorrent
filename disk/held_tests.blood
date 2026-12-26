@@ -1,0 +1,272 @@
+/// Files that another program holds open while they are to get their place.
+namespace btorrent.disk
+
+/// Calls that touch a file fail with `code` while `times` lasts, after `left` more of them. With `only` it is only renames.
+priv layer Holding(left: Shared<Atomic<u64>>, times: Shared<Atomic<u64>>, code: i32, only: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } { if !only { hold(left, times, code)? }; std.sys.Fs.open_mode_os(path, how, mode)? }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } { if !only { hold(left, times, code)? }; std.sys.Fs.truncate(fd, len)? }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } { if !only { hold(left, times, code)? }; std.sys.Fs.write_at(fd, at, bytes)? }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } { if !only { hold(left, times, code)? }; std.sys.Fs.sync(fd, how)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { hold(left, times, code)?; std.sys.Fs.rename(from, to)? }
+    fn remove(path: str) fails { std.sys.IoError } { if !only { hold(left, times, code)? }; std.sys.Fs.remove(path)? }
+    ..
+}
+
+priv fn hold(left: Shared<Atomic<u64>>, times: Shared<Atomic<u64>>, code: i32) fails { std.sys.IoError } {
+    if times.with({ t => t.load(.Acquire) }) == 0 { return }
+    if left.with({ l => l.load(.Acquire) }) > 0 { let _ = left.with { l => l.fetch_sub(1, .AcqRel) }; return }
+    let _ = times.with { t => t.fetch_sub(1, .AcqRel) }
+    fail std.sys.io_of(code, "")
+}
+
+priv const PARTS: str = "/save/.0000000000000000000000000000000000000000.parts"
+
+/// Has two files, `t/a` and `t/d`, and most pieces of the two skipped ones between them.
+priv fn half_there(s: Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let _ = s.prepare(Resume {})?
+    for p in 0..s.layout.pieces() {
+        if p == 2 { continue }
+        let at = p.to_u64() * 64
+        s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?
+        s.passed(p)
+    }
+    s.flush()?
+}
+
+test "a file that another program holds open keeps its bytes in the part file until it gets its name" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let (left, times) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
+        defer std.sync.Shared.release_atomic(move left)
+        defer std.sync.Shared.release_atomic(move times)
+        provide { Holding(left, times, std.os.EBUSY, true) } {
+            let data = sample(520, 3)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, no, yes] })?
+            defer quit(move s)
+            half_there(s, data)?
+            // The first rename is that of `t/b`. The other file gets its name all the same.
+            times.with { t => t.store(1, .Release) }
+            let (check, held) = s.choose_most([yes, yes, yes, yes])?
+            assert !check && held is .Some(h) && h.files == [1] && h.failure.file == .Some(1) && h.failure.operation is .FileRename
+            assert names_below("/save/t") == ["a", "c", "d"] || names_below("/save/t") == [".0000000000000000000000000000000000000000.parts.1", "a", "c", "d"]
+            assert s.priority(1) == no && s.priority(2) == yes && wrong_pieces(s, data).is_empty()
+            // What comes meanwhile goes to the part file, and is in the file in the end.
+            s.write(2, 0, data[128..192])?
+            s.passed(2)
+            assert wrong_pieces(s, data).is_empty() && s.pieces().is_full()
+            let kept = std.sys.Fs.stat("/save/t/.0000000000000000000000000000000000000000.parts.1")?.file_id()
+            times.with { t => t.store(1, .Release) }
+            assert s.choose_most([yes, yes, yes, yes])?.1.is_some()
+            assert std.sys.Fs.stat("/save/t/.0000000000000000000000000000000000000000.parts.1")?.file_id() == kept
+            let (check, held) = s.choose_most([yes, yes, yes, yes])?
+            assert !check && held.is_none() && s.priority(1) == yes
+            assert std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec() && std.sys.Fs.stat("/save/t/b")?.file_id() == kept
+            assert names_below("/save") == ["t"] && names_below("/save/t") == ["a", "b", "c", "d"] && wrong_pieces(s, data).is_empty()
+        }
+    } }
+}
+
+test "a call that finds a file held open is tried again, whichever call it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        for start in [false, true] { for mode in [btorrent.StorageMode.Sparse, .Allocate] {
+            let tries: u64 = 0
+            for steps in 0u64..200 {
+                let (left, times) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
+                defer std.sync.Shared.release_atomic(move left)
+                defer std.sync.Shared.release_atomic(move times)
+                let came = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holding(left, times, std.os.EBUSY, false) } {
+                    let disk = Disk.new(btorrent.Settings {})
+                    defer Disk.close(move disk)
+                    {
+                        let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, no, yes], mode })?
+                        defer quit(move s)
+                        half_there(s, data)?
+                    }
+                    let all = btorrent.Bitfield.full(9)
+                    all.remove(2)
+                    let s = Store.open(disk, moves_layout(), "/save", Options { priorities: if start { [yes, yes, yes, yes] } else { [yes, no, no, yes] }, mode, passed: .Some(all.clone()) })?
+                    defer quit(move s)
+                    let load = Job.Load { resume: Resume { have: .Some(all.clone()) }, metainfo: torrent_of(moves_layout(), data), tasks: 1 }
+                    if !start { assert s.perform(load) is .Loaded { checked, .. } && !checked }
+                    left.with { l => l.store(steps, .Release) }
+                    times.with { t => t.store(1, .Release) }
+                    if start { assert s.perform(load) is .Loaded { checked, failure, .. } && !checked && failure.is_none() } else { assert !(s.choose_most([yes, yes, yes, yes])?.0) }
+                    let came = times.with({ t => t.swap(0, .AcqRel) }) == 0
+                    assert (steps, wrong_pieces(s, data), s.pieces().count()) == (steps, [], 8)
+                    s.write(2, 0, data[128..192])?
+                    s.passed(2)
+                    assert !(s.choose_most([yes, yes, yes, yes])?.0) && s.choose_most([yes, yes, yes, yes])?.1.is_none()
+                    s.flush()?
+                    assert (steps, names_below("/save"), names_below("/save/t")) == (steps, ["t"], ["a", "b", "c", "d"])
+                    assert std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec() && std.sys.Fs.read("/save/t/c")? == data[250..320].to_vec()
+                    came
+                } }
+                if !came { break }
+                tries += 1
+            }
+            assert tries > 8
+        } }
+    }
+}
+
+test "only a file that is held open is tried again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        for code in [std.os.EACCES, std.os.EROFS, std.os.ENOSPC, std.os.EIO] {
+            let (left, times) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
+            defer std.sync.Shared.release_atomic(move left)
+            defer std.sync.Shared.release_atomic(move times)
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holding(left, times, code, true) } {
+                let data = sample(520, 3)
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, no, yes] })?
+                defer quit(move s)
+                half_there(s, data)?
+                times.with { t => t.store(1, .Release) }
+                let e: Option<Failure> = match (try s.choose_most([yes, yes, yes, yes])) { .Ok(_) => .None, .Err(e) => .Some(e.clone()) }
+                // Windows says the first for a file that is held open too, and there the new file is in the folder.
+                if std.os.windows() && code == std.os.EACCES { assert e.is_none() } else { assert (code, if e is .Some(f) { f.fault.code } else { 0 }, names_below("/save/t")) == (code, code, ["a", "d"]) }
+                assert std.sys.Fs.exists(PARTS)? && wrong_pieces(s, data).is_empty()
+            } }
+        }
+    }
+}
+
+test "nothing stays behind of a file that was still held open" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        for way in 0u64..5 {
+            let (left, times) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
+            defer std.sync.Shared.release_atomic(move left)
+            defer std.sync.Shared.release_atomic(move times)
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holding(left, times, std.os.EBUSY, true) } {
+                let data = sample(520, 3)
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                {
+                    let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, no, yes] })?
+                    defer quit(move s)
+                    half_there(s, data)?
+                    times.with { t => t.store(1, .Release) }
+                    assert s.choose_most([yes, yes, no, yes])?.1.is_some()
+                    assert names_below("/save/t").len() == 3
+                    // It is skipped again, moved, renamed, deleted, or the torrent ends.
+                    if way == 0 { assert s.choose_most([yes, no, no, yes])?.1.is_none() }
+                    if way == 1 { assert s.perform(.Move { folder: "/to", mode: .Replace }) is .Moved { .. } && names_below("/to/t") == ["a", "d"] }
+                    if way == 2 { assert s.perform(.Rename { file: 1, name: "u/b" }) is .Renamed { .. } }
+                    if way == 3 { assert s.perform(.Delete { files: true }) is .Finished && names_below("/save").is_empty() }
+                }
+                if way != 1 && way != 3 { assert (way, names_below("/save/t")) == (way, ["a", "d"]) && names_below("/save").contains(".0000000000000000000000000000000000000000.parts") }
+            } }
+        }
+    }
+}
+
+/// Ends the second try for a file that was held open after `steps` calls, with a piece that came between the tries. Then
+/// the program starts again. Answers what is wrong, and whether the end came.
+priv fn ended_try(end: End, mode: btorrent.StorageMode, steps: u64, new: bool, seed: u64) -> (str, bool) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sim.Disk } fails { Failure, std.sys.IoError } {
+    let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+    let data = sample(520, 3)
+    let left = std.sync.Shared.new_atomic(NEVER)
+    defer std.sync.Shared.release_atomic(move left)
+    let (first, times) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
+    defer std.sync.Shared.release_atomic(move first)
+    defer std.sync.Shared.release_atomic(move times)
+    let wrong: Vec<str> = []
+    provide { Ending(left, true) } { provide { Holding(first, times, std.os.EBUSY, true) } {
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, no, yes], mode })?
+        defer quit(move s)
+        half_there(s, data)?
+        times.with { t => t.store(2, .Release) }
+        if s.choose_most([yes, yes, yes, yes])?.1 is .Some(h) { if h.files.len() != 2 { wrong.push("held: ${h.files}") } } else { wrong.push("nothing was held") }
+        s.write(2, 0, data[128..192])?
+        s.passed(2)
+        s.flush()?
+        for name in ["/save/t/a", "/save/t/d", PARTS] {
+            let fd = std.sys.Fs.open(name, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.sync(fd, .Stable)?
+        }
+        for dir in ["/", "/save", "/save/t"] { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
+        left.with { a => a.store(steps, .Release) }
+        let _ = try s.choose_most([yes, yes, yes, yes])
+    } }
+    let came = left.with({ a => a.load(.Acquire) }) == 0
+    if end == .PowerCut {
+        let rng = std.rand.seeded(seed * 1000 + steps)
+        let t = std.Tape.replaying_strict([rng.below(5) for _ in 0..60u64])
+        std.sim.Disk.crash_from(mut t)
+    }
+    let disk = Disk.new(btorrent.Settings {})
+    defer Disk.close(move disk)
+    let all = btorrent.Bitfield.full(9)
+    let s = Store.open(disk, moves_layout(), "/save", Options { priorities: if new { [yes, yes, yes, yes] } else { [yes, no, no, yes] }, mode, passed: .Some(all.clone()) })?
+    defer quit(move s)
+    let done = s.perform(.Load { resume: Resume { have: .Some(all.clone()) }, metainfo: torrent_of(moves_layout(), data), tasks: 1 })
+    if done is .Failed { failure } { wrong.push("the start failed: ${failure.fault.message}") }
+    if !wrong_pieces(s, data).is_empty() || !s.pieces().is_full() { wrong.push("after the start: ${wrong_pieces(s, data)} of ${s.pieces().count()}") }
+    if s.choose([yes, yes, yes, yes])? { wrong.push("a check is needed") }
+    if !wrong_pieces(s, data).is_empty() { wrong.push("all wanted: ${wrong_pieces(s, data)}") }
+    if names_below("/save") != ["t"] || names_below("/save/t") != ["a", "b", "c", "d"] { wrong.push("on the disk: ${names_below("/save")} ${names_below("/save/t")}") }
+    (std.text.join(wrong, "; "), came)
+}
+
+test "a file that was held open is whole or missing, wherever the next try ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for end in [End.Kill, .PowerCut] { for mode in [btorrent.StorageMode.Sparse, .Allocate] {
+            let (tries, wrong): (u64, Vec<str>) = (0, [])
+            for new in [false, true] { for seed in 0u64..(if end == .PowerCut { 20 } else { 1 }) { for steps in 0u64..400 {
+                let got: Option<(str, bool)> = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { try ended_try(end, mode, steps, new, seed) }
+                let (said, came) = got ?? ("it did not run", true)
+                if !came { break }
+                tries += 1
+                if !said.is_empty() && wrong.len() < 5 { wrong.push("step $steps, new $new, seed $seed: $said") }
+            } } }
+            assert wrong == [] && tries > 20
+        } }
+    }
+}
+
+test "a new file that was kept and that another program removes, cuts short or replaces is made again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for how in [Meddle.Removes, .Cuts, .Replaces] {
+            let tries: u64 = 0
+            for steps in 0u64..200 {
+                let (left, first, times) = (std.sync.Shared.new_atomic(NEVER), std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
+                defer std.sync.Shared.release_atomic(move left)
+                defer std.sync.Shared.release_atomic(move first)
+                defer std.sync.Shared.release_atomic(move times)
+                let came = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Meddler(left, how) } { provide { Holding(first, times, std.os.EBUSY, true) } {
+                    let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+                    let data = sample(520, 3)
+                    let disk = Disk.new(btorrent.Settings {})
+                    defer Disk.close(move disk)
+                    let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, no, yes] })?
+                    defer quit(move s)
+                    half_there(s, data)?
+                    times.with { t => t.store(2, .Release) }
+                    assert s.choose_most([yes, yes, yes, yes])?.1 is .Some(h) && h.files.len() == 2
+                    s.write(2, 0, data[128..192])?
+                    s.passed(2)
+                    left.with { a => a.store(steps, .Release) }
+                    let (check, held) = s.choose_most([yes, yes, yes, yes])?
+                    let came = left.with({ a => a.swap(NEVER, .AcqRel) }) > NEVER
+                    assert (how, steps, check, held.is_none()) == (how, steps, false, true) && wrong_pieces(s, data).is_empty() && s.pieces().is_full()
+                    assert (how, steps, names_below("/save/t")) == (how, steps, ["a", "b", "c", "d"])
+                    assert std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec() && std.sys.Fs.read("/save/t/c")? == data[250..320].to_vec()
+                    came
+                } } }
+                if !came { break }
+                tries += 1
+            }
+            assert tries > 10
+        }
+    }
+}

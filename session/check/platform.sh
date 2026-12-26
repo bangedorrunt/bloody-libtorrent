@@ -2,8 +2,8 @@
 # btorrent as a macOS and a Windows program, from Linux. The macOS one is compiled and no more: it is never linked and
 # never runs. The Windows one is linked against MinGW's libraries and runs in Wine beside a Linux one. Both have to do the
 # same: make a torrent, download it over TCP and uTP, rename and move it, start again from what was saved, check it,
-# and upload it to the other. A C program has to print there what it prints on libtorrent. docs/platforms.md has the runs on
-# real machines, which were by hand.
+# and upload it to the other. A C program has to print there what it prints on libtorrent. Another holds a file open that a
+# download needs. docs/platforms.md has the runs on real machines, which were by hand.
 #
 # Needs wine and wine64, mingw-w64-x86-64-dev, gcc-mingw-w64-x86-64-win32-runtime and clang-20 with lld.
 set -euo pipefail
@@ -97,6 +97,7 @@ blood build btorrent.platform_check.main -o "$work/here" >/dev/null
 LIB=$lib blood build btorrent.platform_check.main --symbols --target x86_64-pc-windows-msvc -o "$work/there.exe" > "$work/there.log" 2>&1 || { cat "$work/there.log"; exit 1; }
 here() { "$work/here" "$@"; }
 there() { wine "$work/there.exe" "$@"; }
+here=$PWD/session/check
 cd "$work"
 mkdir -p films/deep/er
 head -c 9000000 /dev/urandom > films/first.bin
@@ -137,6 +138,24 @@ for line in sys.stdin:
     print("  " + re.sub(r"(_[0-9a-f]{12,}|[$]).*", "", all[i][1].replace("blood$", "")) if i >= 0 else line.rstrip()[:120])
 ' "$work/names.txt" | head -600 || true
 }
+echo "== a file that another program holds open"
+"$BLOOD_CC" --target=x86_64-w64-mingw32 --sysroot=/usr/x86_64-w64-mingw32 -fuse-ld=lld -L"$work" "$work/stack.o" "$here/hold.c" -o "$work/hold.exe"
+for how in "old 4 file_prio" "new 4 file_prio" "old 14 file_error" "look 0 file_prio"; do
+  read -r what long comes <<< "$how"
+  mkdir held-$what-$long
+  wine hold.exe held-$what-$long $what $long > hold.txt 2>/dev/null &
+  holder=$!
+  there held "held-$what-$long" | tr -d '\r' | tee held.txt
+  wait $holder
+  tr -d '\r' < hold.txt
+  # The new file is kept while somebody holds it, and is made once if nobody touches it.
+  if [ $what != old ]; then grep -q '^new files 1, the last one got the name: yes' hold.txt; fi
+  grep -q "^two $comes, readable before that false" held.txt
+  grep -q "^in the end State.Seeding, readable 2000000" held.txt
+  test "$(grep -c 'is right true' held.txt)" = 2
+  test "$(grep -c 'there is' held.txt)" = 3
+done
+
 for way in tcp utp; do
   port=$((port + 10))
   seed=127.0.0.1:$port

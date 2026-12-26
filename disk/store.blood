@@ -33,6 +33,8 @@ pub struct Store {
     priv slots: Mutex<Option<Slots>>
     /// Whether the part file was there when its slots were read, or was made since.
     priv part_begun: Atomic<bool>
+    /// New files that wait for their name because another program holds a file open.
+    priv kept: Mutex<Map<u32, Spare>>
     priv gate: Gate
     priv passed: Vec<Atomic<u64>>
     /// Pieces that passed or are about to: see [[Store.confirm]].
@@ -127,7 +129,7 @@ pub fn Store.open(disk: Disk, move layout: btorrent.FileLayout, save_path: str, 
     Store {
         files: disk.files.share(), id: disk.files.with { f => f.stores.fetch_add(1, .Relaxed) }, layout: move layout, pads,
         place: Mutex.new(Place { base: save_path.clone(), part_file: move part_file, renamed: move renamed, priorities: move priorities, names: move names }),
-        slots: Mutex.new(.None), part_begun: Atomic.new(false), gate: gate_new(), passed: move passed, ending: bits(pieces), sized: bits(files), renewed: Mutex.new(Map.new()), parted: move parted, looked: Atomic.new(false), progress: no_progress(), mode: options.mode, absolute: options.absolute, links: options.follow_links,
+        slots: Mutex.new(.None), part_begun: Atomic.new(false), kept: Mutex.new(Map.new()), gate: gate_new(), passed: move passed, ending: bits(pieces), sized: bits(files), renewed: Mutex.new(Map.new()), parted: move parted, looked: Atomic.new(false), progress: no_progress(), mode: options.mode, absolute: options.absolute, links: options.follow_links,
         in_place: Atomic.new(in_place),
     }
 }
@@ -144,12 +146,14 @@ priv fn has_safe_parts(name: str) -> bool { safe_parts(name) is .Some }
 
 /// Writes out and closes the torrent's files, and gives up the store. No call may be under way.
 pub fn Store.finish(move s: Store) needs { std.sys.Fs } fails { Failure } {
+    drop_spares(s)
     let written = try flush_slots(s)
     s.files.with { f => files_drop_where(f) { o => o.store == s.id } }
-    let Store { files, id: _, layout: _, pads: _, place, slots, part_begun: _, gate: _, passed: _, ending: _, sized: _, renewed, parted: _, looked: _, progress: _, mode: _, absolute: _, links: _, in_place: _ } = move s
+    let Store { files, id: _, layout: _, pads: _, place, slots, part_begun: _, kept, gate: _, passed: _, ending: _, sized: _, renewed, parted: _, looked: _, progress: _, mode: _, absolute: _, links: _, in_place: _ } = move s
     let _ = Mutex.into_inner(move place)
     let _ = Mutex.into_inner(move slots)
     let _ = Mutex.into_inner(move renewed)
+    let _ = Mutex.into_inner(move kept)
     files_release(move files)
     if written is .Err(e) { fail e.clone() }
 }
@@ -393,7 +397,8 @@ priv fn save_slots(s: Store, mut slots: Slots) needs { std.sys.Fs } fails { Fail
     if !slots.dirty { return }
     if slots.at.is_empty() {
         s.files.with { f => files_drop_where(f) { o => o.store == s.id && o.file == PART_FILE } }
-        remove_part_file(s)?
+        // Nobody needs it any more, so whoever holds it open keeps nobody waiting. The next call tries again.
+        match (try remove_part_file(s)) { .Ok(_) => {}, .Err(e) => if is_in_use(s, PART_FILE, e) { return } else { fail e.clone() } }
         slots = slots_new(slots.pieces, slots.piece_length)
     } else {
         let h = (s.files.with { f => try files_take(f, s, PART_FILE, true) })?

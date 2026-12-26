@@ -609,11 +609,19 @@ pub fn Session.replace_trackers(mut s: Session, id: TorrentId, trackers: Vec<Tra
 /// Sets the first priorities of the list, one for each file. `Alert.FilePrio` comes once they apply.
 pub fn Session.set_file_priorities(mut s: Session, id: TorrentId, priorities: Vec<Priority>) needs { std.sys.Clock } fails { Error } {
     let i = s.index(id)?
+    let before = s.torrents[i].file_priorities.clone()
     s.torrents[i].set_priorities(priorities)
+    for f in 0..std.num.min(before.len(), s.torrents[i].file_priorities.len()) {
+        if before[f] == Priority.SKIP && s.torrents[i].file_priorities[f] != Priority.SKIP { s.torrents[i].nameless.push(f.to_u32()) }
+    }
     s.prioritize(i)
     s.torrents[i].unsaved.config = true
     if s.torrents[i].home || s.torrents[i].loading {
+        s.torrents[i].asked += 1
         s.send_job(id, .Priorities { priorities: s.torrents[i].file_priorities.clone() })
+    } else if s.torrents[i].fault is .Some(_) {
+        // The disk hears of them once the torrent is resumed.
+        s.torrents[i].owed += 1
     } else {
         s.alerts.post(.FilePrio { torrent: id, operation: .Unknown, error: .None })
     }
@@ -625,7 +633,10 @@ pub fn Session.set_file_priorities(mut s: Session, id: TorrentId, priorities: Ve
 fn Session.settle(mut s: Session, i: u64) needs { std.sys.Clock } {
     let from = s.torrents[i].state
     let to = s.torrents[i].settled()
-    if from == to { return }
+    if from == to {
+        if s.torrents[i].attached && s.torrents[i].told_finished != s.torrents[i].is_finished() { s.shape(i) }
+        return
+    }
     // What counted before an error may be gone, and is looked at once the torrent is resumed.
     if s.torrents[i].recheck && s.torrents[i].fault is .Some(_) { return }
     let torrent = s.torrents[i].id
@@ -731,7 +742,8 @@ pub fn Session.post_trackers(mut s: Session, id: TorrentId) fails { Error } { s.
 
 /// Streams a file: fetches `length` bytes at `offset` first, soonest first, and then goes on in
 /// order from there unless the range ends the file. Answers how many bytes from `offset` are already
-/// verified, written and safe to read.
+/// verified, written and safe to read. That is none for a file that was skipped until now and does not have its name yet, and
+/// none while a torrent that starts looks at what its resume data says.
 pub fn Session.want_range(mut s: Session, id: TorrentId, file: u32, offset: u64, length: u64) -> u64 needs { std.sys.Clock } fails { Error } {
     let i = s.known(id)?
     let now = std.sys.Clock.now()
@@ -740,7 +752,8 @@ pub fn Session.want_range(mut s: Session, id: TorrentId, file: u32, offset: u64,
     for d in due { let _ = s.pickers[i].set_deadline(d.0, d.1) }
     s.follow(i)
     s.rush(i, now)
-    ready
+    // What is said to be here when a torrent starts has yet to be looked at, also before that begins.
+    if s.torrents[i].state == .CheckingResumeData { 0 } else { ready }
 }
 
 /// Cuts a range of a file into `runs` equal parts and counts the pieces of each.

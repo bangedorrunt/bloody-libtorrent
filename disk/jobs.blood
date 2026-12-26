@@ -312,43 +312,74 @@ pub fn Store.set_priorities(s: Store, priorities: [btorrent.Priority]) needs { s
 /// Like [[Store.set_priorities]], and answers whether the pieces have to be checked again, because
 /// another file is in a wanted one's place or the part file lacks some of its bytes.
 pub fn Store.choose(s: Store, priorities: [btorrent.Priority]) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let (check, held) = s.choose_most(priorities)?
+    if held is .Some(h) { drop_spares(s); fail h.failure.clone() }
+    check
+}
+
+/// Like [[Store.choose]], but goes on without the files that another program holds open. They stay skipped, their bytes stay
+/// in the part file. The same call later tries them again.
+fn Store.choose_most(s: Store, priorities: [btorrent.Priority]) -> (bool, Option<InUse>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let held: Map<u32, Failure> = Map.new()
+    let done = try choose_all(s, priorities, mut held)
+    if done.is_err() { drop_spares(s) }
+    ((move done)?, all_held(held))
+}
+
+/// Files that another program holds open, and why the first of them could not get its place.
+pub struct InUse { pub files: Vec<u32>, pub failure: Failure }
+
+priv fn all_held(held: Map<u32, Failure>) -> Option<InUse> { for e in held.values() { return .Some(InUse { files: held.keys(), failure: e.clone() }) }; .None }
+
+priv fn choose_all(s: Store, priorities: [btorrent.Priority], mut held: Map<u32, Failure>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let (wanted, empty): (Vec<u32>, Vec<u32>) = ([], [])
     for i in 0..std.num.min(priorities.len(), s.layout.files.len()) {
         let file = i.to_u32()
         if !(s.priority(file) == btorrent.Priority.SKIP && priorities[i] != btorrent.Priority.SKIP && bit(s.parted, file)) { continue }
         match (try has_any_slot(s, file)) { .Ok(any) => if any { wanted.push(file) } else { empty.push(file) }, .Err(_) => {} }
     }
-    let spares = make_spares(s, wanted)
+    let spares = make_spares(s, wanted, mut held)
     for file in empty { spares.insert(file, Spare { file, pieces: [], made: false }) }
     let moved: Vec<Spare> = []
-    let done = try change_shut(s, priorities, spares, mut moved)
-    for file in wanted { if spares.contains(file) && bit(s.parted, file) { let _ = try remove_spare(s, file) } }
+    let done = try change_shut(s, priorities, spares, mut moved, mut held)
+    for file in wanted { if spares.contains(file) && bit(s.parted, file) && !held.contains(file) { let _ = try remove_spare(s, file) } }
     end_moves(s, moved)?
     (move done)?
 }
 
-priv fn change_shut(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn change_shut(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
-    change_priorities(s, priorities, spares, mut moved)?
+    change_priorities(s, priorities, spares, mut moved, mut held)?
 }
 
-priv fn change_priorities(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn change_priorities(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let foreign: Vec<u32> = []
-    let done = try { change_each(s, priorities, spares, mut moved, mut foreign)? }
-    for file in foreign { drop_shared(s, file, priorities) }
+    let done = try { change_each(s, priorities, spares, mut moved, mut foreign, mut held)? }
+    drop_all_shared(s, foreign, priorities, held)
     (move done)?
     !foreign.is_empty()
 }
 
+/// A file that another program holds open stays skipped, whatever it is to be.
+priv fn drop_all_shared(s: Store, foreign: Vec<u32>, priorities: [btorrent.Priority], held: Map<u32, Failure>) needs { std.sys.Fs, btorrent.device.Device } {
+    if foreign.is_empty() { return }
+    let to = [if i < priorities.len() { priorities[i] } else { s.priority(i.to_u32()) } for i in 0..s.layout.files.len()]
+    for file in held.keys() { to[file.to_u64()] = btorrent.Priority.SKIP }
+    for file in foreign { drop_shared(s, file, to) }
+}
+
 /// `foreign` are the wanted files that something else is in the place of, or that the part file lacks bytes of.
-priv fn change_each(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut foreign: Vec<u32>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn change_each(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut foreign: Vec<u32>, mut held: Map<u32, Failure>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     for i in 0..std.num.min(priorities.len(), s.layout.files.len()) {
         let file = i.to_u32()
         if s.layout.files[i].pad { continue }
         let (was, now) = (s.priority(file) == btorrent.Priority.SKIP, priorities[i] == btorrent.Priority.SKIP)
         if was && !now {
-            want(s, file, spares, mut moved, mut foreign)?
+            if held.contains(file) { continue }
+            let done = try want(s, file, spares, mut moved, mut foreign)
+            if done is .Err(e) && is_in_use(s, file, e) { held.insert(file, e.clone()); continue }
+            (move done)?
             // Its bytes go to its own place again. Those of other files are still in the part file.
             s.renewed.with { mut r => r.retain(|at, _| at >> 32 != file.to_u64()) }
         } else if !was && now {
@@ -448,13 +479,24 @@ priv struct Spare { file: u32, pieces: Vec<u32>, made: bool = true, seen: Option
 
 /// Makes the new files for those of `files` that can be made from the part file, with the pieces that passed, and
 /// writes them out. Those pieces do not change any more, so the lanes can go on meanwhile, however long the disk takes.
-/// It ends at the first failure, which comes again when the file is taken out.
-priv fn make_spares(s: Store, files: Vec<u32>) -> Map<u32, Spare> needs { std.sys.Fs, btorrent.device.Device } {
+/// It ends at the first failure, which comes again when the file is taken out. Files that another program holds open go to
+/// `held` instead.
+priv fn make_spares(s: Store, files: Vec<u32>, mut held: Map<u32, Failure>) -> Map<u32, Spare> needs { std.sys.Fs, btorrent.device.Device } {
     let made: Vec<Spare> = []
+    let kept = s.kept.with { mut k => std.mem.replace(mut k, Map.new()) }
+    for file in kept.keys() { if !files.contains(file) { let _ = try remove_spare(s, file) } }
     for file in files {
+        if kept.get_cloned(file) is .Some(x) {
+            match (try fill_spare(s, x)) {
+                .Ok(more) => { made.push(more); continue },
+                .Err(e) => if is_in_use(s, file, e) { held.insert(file, e.clone()); keep(s, x); continue }
+            }
+        }
         if !((try can_take_out(s, file)).ok() ?? false) { continue }
-        match (try make_spare(s, file)) { .Ok(x) => made.push(x), .Err(_) => break }
+        match (try make_spare(s, file)) { .Ok(x) => made.push(x), .Err(e) => if is_in_use(s, file, e) { held.insert(file, e.clone()) } else { break } }
     }
+    // What was kept and is of no use now would be left behind.
+    for file in kept.keys() { if !held.contains(file) && !made.any({ x => x.file == file }) { let _ = try remove_spare(s, file) } }
     // On Linux all of them are on their way to the disk by now, so that waiting for one is waiting for many.
     let whole: Map<u32, Spare> = Map.new()
     let failed = false
@@ -462,6 +504,7 @@ priv fn make_spares(s: Store, files: Vec<u32>) -> Map<u32, Spare> needs { std.sy
         if !failed {
             let done = try write_out_spare(s, x, true)
             if done is .Ok(y) { whole.insert(y.file, y.clone()); continue }
+            if done is .Err(e) && is_in_use(s, x.file, e) { held.insert(x.file, e.clone()); keep(s, x); continue }
             // Another program removed or changed it. It is made again when the file is taken out.
             if done is .Err(e) && is_missing(e) { let _ = try remove_spare(s, x.file); continue }
             failed = true
@@ -469,6 +512,14 @@ priv fn make_spares(s: Store, files: Vec<u32>) -> Map<u32, Spare> needs { std.sy
         let _ = try remove_spare(s, x.file)
     }
     whole
+}
+
+/// Keeps a new file for the next try, since a virus scanner would look at another one all over again.
+priv fn keep(s: Store, x: Spare) { s.kept.with { mut k => { k.insert(x.file, x.clone()) } } }
+
+/// Removes the new files that were kept for another try.
+priv fn drop_spares(s: Store) needs { std.sys.Fs } {
+    for file in s.kept.with({ mut k => std.mem.replace(mut k, Map.new()) }).keys() { let _ = try remove_spare(s, file) }
 }
 
 priv fn make_spare(s: Store, file: u32) -> Spare needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
@@ -509,6 +560,34 @@ priv fn fits(s: Store, x: Spare, now: Option<std.sys.Stat>, same: bool, untouche
     if !(st.kind is .File) || st.len != s.layout.files[x.file].size { return false }
     if !same { return true }
     x.seen is .Some(was) && st.file_id() == was.file_id() && (!untouched || st.modified == was.modified)
+}
+
+/// Copies what came since to a new file that was kept, as far as it passed. Fails when that is no longer as we left it.
+priv fn fill_spare(s: Store, x: Spare) -> Spare needs { std.sys.Fs } fails { Failure } {
+    if !fits(s, x, io(try look_at_spare(s, x.file), .FileStat, .Some(x.file))?, true, true) { fail refused(.FileTooShort, .FileStat, .Some(x.file)) }
+    let pieces = fill_rest(s, x)?
+    let now = io(try look_at_spare(s, x.file), .FileStat, .Some(x.file))?
+    if !fits(s, x, now, true, false) { fail refused(.FileTooShort, .FileStat, .Some(x.file)) }
+    Spare { file: x.file, pieces, seen: now }
+}
+
+priv fn fill_rest(s: Store, x: Spare) -> Vec<u32> needs { std.sys.Fs } fails { Failure } {
+    let (first, end) = s.layout.piece_range(x.file, 0, s.layout.files[x.file].size)
+    // Those of its pieces that were forgotten since are copied again when it is taken out.
+    let pieces: Vec<u32> = []
+    let rest: Vec<u32> = []
+    let k: u64 = 0
+    for piece in first..end {
+        let there = k < x.pieces.len() && x.pieces[k] == piece
+        if there { k += 1 }
+        if s.has(piece) { if there { pieces.push(piece) } else { rest.push(piece) } }
+    }
+    if rest.is_empty() { return pieces }
+    let to = open_spare(s, x.file, false)?
+    defer shut(move to)
+    for piece in rest { if copy_piece(s, x.file, piece, to)? { pieces.push(piece) } }
+    pieces.sort()
+    pieces
 }
 
 /// Only `make` gives a new file that is not there. Anywhere else it would lack what was in it.
@@ -558,17 +637,21 @@ priv fn copy_piece(s: Store, file: u32, piece: u32, to: std.os.Fd) -> bool needs
 /// Whoever finds a file under that name takes it for good, so it gets the name last.
 priv fn take_out(s: Store, file: u32, spares: Map<u32, Spare>) -> Spare needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let ahead = spares.get_cloned(file)
+    let x = Spare { file, pieces: [], made: false }
     let done = try {
         // What came since the others were made waits for no disk. One that could not be made then is on its second try.
-        let x = if ahead is .Some(x) && x.made { x.clone() } else { new_spare(s, file, ahead is .None, ahead is .Some(_))? }
-        give_name(s, x, ahead is .Some(_))?
+        x = if ahead is .Some(x) && x.made { x.clone() } else { new_spare(s, file, ahead is .None, ahead is .Some(_))? }
+        give_name(s, mut x, ahead is .Some(_))?
     }
     if done is .Err(e) && is_missing(e) && ((try can_take_out(s, file)).ok() ?? false) {
         // Another program removed or changed it, so it is made again and nothing of it is trusted. Now only its size
         // matters, because not every file system keeps to the number and the time of a file.
-        done = try { give_name(s, new_spare(s, file, true, false)?, false)? }
+        done = try {
+            x = new_spare(s, file, true, false)?
+            give_name(s, mut x, false)?
+        }
     }
-    if done.is_err() { let _ = try remove_spare(s, file) }
+    if done is .Err(e) { if x.made && is_in_use(s, file, e) { keep(s, x) } else { let _ = try remove_spare(s, file) } }
     let pieces = (move done)?
     set_bit(s.sized, file)
     clear_bit(s.parted, file)
@@ -585,7 +668,7 @@ priv fn new_spare(s: Store, file: u32, written: bool, same: bool) -> Spare needs
 
 /// Gives the new file its name once every byte is in it, and answers which pieces they are of. Fails with a file that is
 /// missing or too short when it is no longer the one that we left. Unless `same`, only its size counts.
-priv fn give_name(s: Store, x: Spare, same: bool) -> Vec<u32> needs { std.sys.Fs } fails { Failure } {
+priv fn give_name(s: Store, mut x: Spare, same: bool) -> Vec<u32> needs { std.sys.Fs } fails { Failure } {
     let file = x.file
     let (base, name) = place_of(s, file)
     let d = io(try parent_of(base, name, true, s.links), .FileOpen, .Some(file))?
@@ -606,7 +689,9 @@ priv fn give_name(s: Store, x: Spare, same: bool) -> Vec<u32> needs { std.sys.Fs
         for piece in rest { let _ = copy_piece(s, file, piece, to)?; pieces.push(piece) }
     }
     s.files.with { f => files_drop_where(f) { o => o.store == s.id && o.file == file } }
-    if !fits(s, x, io(try d.peek(leaf), .FileStat, .Some(file))?, same, rest.is_empty()) { fail refused(.FileTooShort, .FileStat, .Some(file)) }
+    let now = io(try d.peek(leaf), .FileStat, .Some(file))?
+    if !fits(s, x, now, same, rest.is_empty()) { fail refused(.FileTooShort, .FileStat, .Some(file)) }
+    x.seen = now
     io(try d.rename(leaf, d, leaf_of(name)), .FileRename, .Some(file))?
     // Whatever has the name now stays, since it may be somebody else's. The bytes are still in the part file.
     if (try d.peek(leaf_of(name))) is .Ok(now) && !fits(s, x, now, false, false) { fail refused(.MismatchingFileSize, .FileStat, .Some(file)) }
@@ -635,7 +720,8 @@ priv fn end_moves(s: Store, moved: Vec<Spare>) needs { std.sys.Fs } fails { Fail
     gate_enter(s.gate)?
     defer gate_leave(s.gate)
     give_up_slots(s, done)
-    flush_slots(s)?
+    // Too many slots do no harm, so whoever holds the part file open keeps nobody waiting. The next flush tries again.
+    if (try flush_slots(s)) is .Err(e) && !is_in_use(s, PART_FILE, e) { fail e.clone() }
 }
 
 /// Frees the slots of those pieces that no skipped file needs. One that lost its bytes of a piece doesn't: with the slot, the
@@ -652,7 +738,10 @@ priv fn give_up_slots(s: Store, pieces: Vec<u32>) {
 /// Ends the moves out of the part file that failed or were cut short before: a wanted file is not there,
 /// and the part file has bytes of it. Only what matches its hash is moved for a piece that `r` claims.
 /// Otherwise the file stays missing, which has [[Store.prepare]] ask for a check.
-fn Store.finish_moves(s: Store, m: btorrent.Metainfo, r: Resume) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+///
+/// Files that another program holds open count as skipped until [[Store.choose_most]] wants them again.
+fn Store.finish_moves(s: Store, m: btorrent.Metainfo, r: Resume) -> Option<InUse> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    drop_spares(s)
     for i in 0..s.layout.files.len() { if s.priority(i.to_u32()) != btorrent.Priority.SKIP { clear_bit(s.parted, i.to_u32()) } }
     match (try look_at(s, PART_FILE)) {
         .Ok(.Some(_)) => {}
@@ -660,11 +749,12 @@ fn Store.finish_moves(s: Store, m: btorrent.Metainfo, r: Resume) needs { std.sys
             // What was in one that somebody removed is gone, and it may be made anew.
             s.slots.with { mut have => { have = .None } }
             s.part_begun.store(false, .Release)
-            return
+            return .None
         }
-        .Err(_) => return
+        .Err(_) => return .None
     }
     s.look_for_skipped()?
+    let held: Map<u32, Failure> = Map.new()
     let missing: Vec<u32> = []
     for i in 0..s.layout.files.len() {
         let file = i.to_u32()
@@ -675,32 +765,51 @@ fn Store.finish_moves(s: Store, m: btorrent.Metainfo, r: Resume) needs { std.sys
         let there = look_at(s, file)?
         if there is .Some(x) && (x.len > 0 || !(x.kind is .File)) { continue }
         // A part file that cannot be read has nothing for us.
-        if (try has_any_slot(s, file)).ok() ?? false { missing.push(file) }
+        match (try has_any_slot(s, file)) { .Ok(any) => if any { missing.push(file) }, .Err(e) => if is_in_use(s, file, e) { held.insert(file, e.clone()) } }
     }
     for file in missing { set_bit(s.parted, file) }
     let proven: Map<u32, bool> = Map.new()
     let whole: Vec<u32> = []
-    let done = try { for file in missing { if matches(s, m, r, file, mut proven)? { whole.push(file) } } }
+    let done = try {
+        for file in missing {
+            let good = try matches(s, m, r, file, mut proven)
+            if good is .Err(e) && is_in_use(s, file, e) { held.insert(file, e.clone()); continue }
+            if (move good)? { whole.push(file) }
+        }
+    }
     for file in missing { clear_bit(s.parted, file) }
     (move done)?
     for file in whole { set_bit(s.parted, file) }
-    if whole.is_empty() { return }
-    let spares = make_spares(s, whole)
+    let spares = make_spares(s, whole, mut held)
     let moved: Vec<Spare> = []
-    let done = try finish_shut(s, whole, spares, mut moved)
+    let done = try { if !whole.is_empty() { finish_shut(s, whole, spares, mut moved, mut held)? } }
     end_moves(s, moved)?
     // Only now, so that the pieces of files that did not move keep their slots, and are looked at again.
     for file in whole { clear_bit(s.parted, file) }
+    if done.is_err() { drop_spares(s) }
     (move done)?
+    for file in held.keys() {
+        set_bit(s.parted, file)
+        s.place.with { mut p => { p.priorities[file.to_u64()] = btorrent.Priority.SKIP } }
+    }
+    all_held(held)
 }
 
-priv fn finish_shut(s: Store, files: Vec<u32>, spares: Map<u32, Spare>, mut moved: Vec<Spare>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn finish_shut(s: Store, files: Vec<u32>, spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
-    for file in files {
-        // Somebody may have put a file there since. It stays.
-        if can_take_out(s, file)? { moved.push(take_out(s, file, spares)?) } else { drop_shared(s, file, []); let _ = try remove_spare(s, file) }
+    let foreign: Vec<u32> = []
+    let done = try {
+        for file in files {
+            if held.contains(file) { continue }
+            // Somebody may have put a file there since. It stays.
+            let done = try { if can_take_out(s, file)? { moved.push(take_out(s, file, spares)?) } else { foreign.push(file); let _ = try remove_spare(s, file) } }
+            if done is .Err(e) && is_in_use(s, file, e) { held.insert(file, e.clone()); continue }
+            (move done)?
+        }
     }
+    drop_all_shared(s, foreign, [], held)
+    (move done)?
 }
 
 /// Whether the pieces that `r` claims and that reach into the file match their hashes. `proven` has those of the

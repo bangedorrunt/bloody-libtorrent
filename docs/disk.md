@@ -34,6 +34,10 @@ A torrent's files: opening, writing, reading, checking, moving, renaming and del
   - With v2 piece hashes that come only after the pieces, a file that was removed while it was open is noticed at the next start.
 - What a move left undone is done when the files are looked at again: at the next start, or when the torrent is resumed. Bytes of pieces that count as checked are hashed before they move. If some are missing, the torrent is checked.
 - Pieces that are still in the part file though their files are in place are hashed at each start until they match. A move that broke off in 0.1.0 left such pieces.
+- Another program may hold a file open just then, such as a virus scanner on Windows, and the system refuses the new file its name. The file then stays skipped for the disk, its bytes stay in the part file, and everything else goes on: the other files, the download, reading pieces, uploads. The session tries again with the next tick and then about once a second. It keeps the new file for that, since a scanner would look at another one all over again. After ten seconds it is an error like any other, and `resume` tries again. Nothing waits meanwhile, neither a pause nor a removal nor the end of the program.
+  - Until the file has its name, `want_range` answers 0 for it, `FilePrio` does not come, and the torrent does not become `Finished` or `Seeding`. That also holds for a start that finds such a file. A torrent that was `Finished` already stays so if nothing is missing.
+  - What counts is `EBUSY`, which Linux gives for files on a Windows share, and on Windows access denied, if a file is there under the old or the new name or it is about the part file. Windows has no other error for a file that may not be written, so that one takes ten seconds too. A full disk, a folder without rights and all others are errors at once.
+  - A part file that is held open when nobody needs it any more goes with a later flush.
 - If another file is in a skipped one's place when that is wanted, it stays, and the torrent is checked.
 
 ## Checking
