@@ -470,10 +470,8 @@ pub fn Conn.spoil(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Benc
     c.arriving = .None
     c.report(mut b.events)
     if home.files() is .Some(content) {
-        content.pieces.with({ mut p =>
-            p.reset(a.piece, a.turn)
-            p.release(a.piece, a.turn, a.block, false)
-        })
+        content.start_over(a.piece, a.turn)
+        content.pieces.with({ mut p => p.release(a.piece, a.turn, a.block, false) })
     }
     b.events.push(.DiskError { torrent: home.torrent, piece: a.piece, file: x.file, operation: x.operation, fault: x.fault.clone(), tries: home.count_tries() })
     // With too little memory only this connection ends, not the torrent.
@@ -613,6 +611,7 @@ pub fn finish(content: Content, torrent: btorrent.TorrentId, a: Arriving, move f
                 step = content.pieces.with({ mut p => p.hashed(a.piece, a.turn, first + count, s) })
             },
             .Check { sha, leaves, width } => {
+                confirm(content, torrent, a, mut b)?
                 let right: Option<bool> = if sha is .Some(h) { .Some(std.slice.eq(h.bytes, content.v1_hash(a.piece))) } else { .None }
                 let root: Option<btorrent.Sha256Hash> = if width > 0 { .Some(btorrent.codec.merkle.root(leaves, width.to_u64(), btorrent.Sha256Hash.zero())) } else { .None }
                 let verdict = content.pieces.with({ mut p => p.judge(a.piece, a.turn, right, root) })
@@ -621,12 +620,14 @@ pub fn finish(content: Content, torrent: btorrent.TorrentId, a: Arriving, move f
                 return
             },
             .Trust => {
+                confirm(content, torrent, a, mut b)?
                 let verdict = content.pieces.with({ mut p => p.judge(a.piece, a.turn, .None, .None) })
                 if verdict is .Passed(_) { content.store.passed(a.piece) }
                 say_verdict(verdict, torrent, a.piece, mut b.events)
                 return
             },
             .Prove => {
+                confirm(content, torrent, a, mut b)?
                 match try { content.prove(a.piece, .Some(a.turn), mut b.scratch)? } {
                     .Ok(verdict) => say_verdict(verdict, torrent, a.piece, mut b.events),
                     .Err(e) => {
@@ -637,6 +638,14 @@ pub fn finish(content: Content, torrent: btorrent.TorrentId, a: Arriving, move f
                 return
             },
         }
+    }
+}
+
+/// Looks whether the piece's files are still there before it passes. When a job has them, all of it is read again later.
+priv fn confirm(content: Content, torrent: btorrent.TorrentId, a: Arriving, mut b: Bench) needs { std.sys.Fs } fails { btorrent.disk.Failure } {
+    if (try content.store.confirm(a.piece)) is .Err(e) {
+        if e.is_busy() { b.owed.push(Owed { torrent, from: a, first: 0, count: 0, sha: Digest.new() }) }
+        fail e.clone()
     }
 }
 

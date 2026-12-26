@@ -626,6 +626,8 @@ fn Session.settle(mut s: Session, i: u64) needs { std.sys.Clock } {
     let from = s.torrents[i].state
     let to = s.torrents[i].settled()
     if from == to { return }
+    // What counted before an error may be gone, and is looked at once the torrent is resumed.
+    if s.torrents[i].recheck && s.torrents[i].fault is .Some(_) { return }
     let torrent = s.torrents[i].id
     let ends = (to == .Finished || to == .Seeding) && from != .Finished && from != .Seeding
     // Whoever has everything is finished first.

@@ -14,6 +14,12 @@ pub fn Failure.stops_writing(f: Failure) -> bool {
     false
 }
 
+/// Whether the failure says that a file with bytes of ours is gone or was cut short. What counts has to be looked at then.
+pub fn Failure.is_gone(f: Failure) -> bool { f.operation is .FileOpen | .FileStat | .PartfileWrite && is_missing(f) }
+
+/// Whether the failure says that the part file lacks bytes of a piece. The piece has to start over, and then they go there.
+pub fn Failure.starts_over(f: Failure) -> bool { f.operation is .PartfileRead && f.fault.category == "system" && f.fault.code == std.os.ENOENT }
+
 priv fn failed(e: std.sys.IoError, operation: btorrent.Operation, file: Option<u32>) -> Failure {
     Failure { fault: btorrent.Fault.system(e), operation, file }
 }

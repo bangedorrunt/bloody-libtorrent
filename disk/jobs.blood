@@ -47,6 +47,8 @@ pub fn Store.prepare(s: Store, r: Resume) -> Ready needs { std.sys.Fs, btorrent.
             match (try look_at(s, file)) { .Ok(x) => x, .Err(e) => if skipped { unsure.push(file); Option<std.sys.Stat>.None } else { fail e.clone() } }
         }
         let size = if there is .Some(x) { x.len } else { 0 }
+        // One that is gone may be made anew, because nothing of it counts after this.
+        if there is .None || size == 0 { clear_bit(s.sized, file) }
         if size > f.size && !skipped { oversized.push(file) }
         if skipped {
             if size > 0 { clear_bit(s.parted, file) } else { set_bit(s.parted, file) }
@@ -61,7 +63,7 @@ pub fn Store.prepare(s: Store, r: Resume) -> Ready needs { std.sys.Fs, btorrent.
     let wrong = misses(s, r)?
     let fits = wrong is .None && (!linked || claims_all(s, r))
     let check = if r.trust { false } else if r.have.is_none() && !r.seed { has_any_file(s) } else { !fits }
-    if s.mode == .Allocate { for i in 0..s.layout.files.len() { if s.priority(i.to_u32()) != btorrent.Priority.SKIP { allocate(s, i.to_u32())? } } }
+    if s.mode == .Allocate { for i in 0..s.layout.files.len() { if s.priority(i.to_u32()) != btorrent.Priority.SKIP { allocate(s, i.to_u32(), false)? } } }
     s.looked.store(true, .Release)
     Ready { check, oversized, unsure, rejected: if check && (r.have is .Some(_) || r.seed) { move wrong } else { .None } }
 }
@@ -93,19 +95,19 @@ priv fn can_do_without(e: std.sys.IoError) -> bool {
 priv const ZEROS: u64 = 1048576
 
 /// Makes a file with its full size and takes up its space, so that the disk cannot fill up later.
-/// What was in the file stays, and so do the holes in that part.
-priv fn allocate(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+/// What was in the file stays, and so do the holes in that part. One that was `begun` is not made again.
+priv fn allocate(s: Store, file: u32, begun: bool) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let f = s.layout.files[file]
     if f.pad || f.symlink is .Some(_) || f.size == 0 { return }
     let had = if look_at(s, file)? is .Some(x) { x.len } else { 0 }
     if had >= f.size { return }
-    begin_file(s, file)
+    if !begun { begin_file(s, file) }
     // The file grows as it is filled, so one that was cut short here goes on where it stopped.
     // Windows looks at what the program may do when it opens the file.
     let trusts = s.files.with { x => x.trusts.load(.Relaxed) }
     if trusts { let _ = try btorrent.device.Device.allow_trust() }
     let (base, name) = place_of(s, file)
-    let fd = io(try open_below(base, name, true, f.executable, s.links), .FileOpen, .Some(file))?
+    let fd = io(try open_quickly(s, base, name, true, !begun, f.executable), .FileOpen, .Some(file))?
     defer shut(move fd)
     if !(io(try std.sys.Fs.stat_fd(fd), .FileStat, .Some(file))?.kind is .File) { fail refused(.MismatchingFileType, .FileOpen, .Some(file)) }
     take_space(s, file, fd, had, trusts)?
@@ -346,17 +348,38 @@ priv fn change_each(s: Store, priorities: [btorrent.Priority], spares: Map<u32, 
         if s.layout.files[i].pad { continue }
         let (was, now) = (s.priority(file) == btorrent.Priority.SKIP, priorities[i] == btorrent.Priority.SKIP)
         if was && !now {
-            // Until the check, its bytes are still read from the part file.
-            if bit(s.parted, file) && !can_take_out(s, file)? { foreign.push(file) } else if bit(s.parted, file) && has_any_slot(s, file)? { moved.push(take_out(s, file, spares)?) } else {
-                if s.mode == .Allocate { allocate(s, file)? }
-                let fd = open_file(s, file, true)?
-                shut(move fd)
-                clear_bit(s.parted, file)
-            }
+            want(s, file, spares, mut moved, mut foreign)?
+            // Its bytes go to its own place again. Those of other files are still in the part file.
+            s.renewed.with { mut r => r.retain(|at, _| at >> 32 != file.to_u64()) }
         } else if !was && now {
-            if look_at(s, file)? is .None { set_bit(s.parted, file) }
+            if look_at(s, file)? is .None {
+                // Bytes that it had are gone.
+                if !bit(s.parted, file) && is_begun(s, file) { set_bit(s.sized, file) }
+                set_bit(s.parted, file)
+            }
         }
         s.place.with { mut p => { p.priorities[i] = priorities[i] } }
+    }
+}
+
+/// Gives a skipped file that is wanted its place on the disk.
+priv fn want(s: Store, file: u32, spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut foreign: Vec<u32>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    // One that was here and that somebody removed has to come again, also the blocks of pieces that have not passed.
+    let begun = s.layout.files[file].size > 0 && (bit(s.sized, file) || !bit(s.parted, file) && is_begun(s, file))
+    let gone = begun && look_at(s, file)? is .None
+    // Until the check, its bytes go to the part file and are read from there.
+    if gone { set_bit(s.parted, file) }
+    if gone || bit(s.parted, file) && !can_take_out(s, file)? { foreign.push(file) } else if bit(s.parted, file) && has_any_slot(s, file)? { moved.push(take_out(s, file, spares)?) } else {
+        let done = try {
+            if s.mode == .Allocate { allocate(s, file, begun)? }
+            let fd = open_file(s, file, true, begun)?
+            shut(move fd)
+        }
+        // Somebody removed it just now.
+        if done is .Err(e) && begun && e.is_gone() { set_bit(s.parted, file); foreign.push(file) } else {
+            (move done)?
+            clear_bit(s.parted, file)
+        }
     }
 }
 
@@ -615,11 +638,12 @@ priv fn end_moves(s: Store, moved: Vec<Spare>) needs { std.sys.Fs } fails { Fail
     flush_slots(s)?
 }
 
-/// Frees the slots of those pieces that no skipped file needs.
+/// Frees the slots of those pieces that no skipped file needs. One that lost its bytes of a piece doesn't: with the slot, the
+/// next start would take that piece for whole.
 priv fn give_up_slots(s: Store, pieces: Vec<u32>) {
     s.slots.with { mut have => {
         if std.mem.replace(mut have, .None) is .Some(slots) {
-            for piece in pieces { if !is_parted(s, piece) { slots_release(mut slots, piece) } }
+            for piece in pieces { if !needs_slot(s, piece) { slots_release(mut slots, piece) } }
             have = .Some(move slots)
         }
     } }
@@ -630,7 +654,16 @@ priv fn give_up_slots(s: Store, pieces: Vec<u32>) {
 /// Otherwise the file stays missing, which has [[Store.prepare]] ask for a check.
 fn Store.finish_moves(s: Store, m: btorrent.Metainfo, r: Resume) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     for i in 0..s.layout.files.len() { if s.priority(i.to_u32()) != btorrent.Priority.SKIP { clear_bit(s.parted, i.to_u32()) } }
-    if !((try look_at(s, PART_FILE)) is .Ok(.Some(_))) { return }
+    match (try look_at(s, PART_FILE)) {
+        .Ok(.Some(_)) => {}
+        .Ok(.None) => {
+            // What was in one that somebody removed is gone, and it may be made anew.
+            s.slots.with { mut have => { have = .None } }
+            s.part_begun.store(false, .Release)
+            return
+        }
+        .Err(_) => return
+    }
     s.look_for_skipped()?
     let missing: Vec<u32> = []
     for i in 0..s.layout.files.len() {
@@ -687,7 +720,8 @@ priv fn matches(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, mut proven
 
 /// Looks again at pieces that are in the part file though a file that has bytes of them is in place. Either a
 /// move was cut short, or the file is one that somebody put there. Where a wanted file and a skipped one
-/// share a piece, that is as it should be, and nothing is read. Those of `unsure` files are looked at too.
+/// share a piece, that is as it should be, and nothing is read. Those of `unsure` files are looked at too, and so are those
+/// of several files that aren't there: the part file may have the bytes of one, while another went with its own.
 /// A piece that should be in the part file and isn't is forgotten.
 fn Store.prove_left_over(s: Store, m: btorrent.Metainfo, unsure: Vec<u32>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let .Ok(part) = try look_at(s, PART_FILE) else { return }
@@ -704,7 +738,7 @@ fn Store.prove_left_over(s: Store, m: btorrent.Metainfo, unsure: Vec<u32>) needs
         }
     } }
     if part is .None { return }
-    let left = s.slots.with { mut have => if have is .Some(x) { [p for p in x.at.keys() if !is_parted(s, p) || is_beside(s, p, unsure)] } else { [] } }
+    let left = s.slots.with { mut have => if have is .Some(x) { [p for p in x.at.keys() if parted_in(s, p) != 1 || is_beside(s, p, unsure)] } else { [] } }
     let done: Vec<u32> = []
     for piece in left {
         // A piece that fails keeps its slot, so that it is looked at again if nobody hears of this.
@@ -719,11 +753,20 @@ fn Store.prove_left_over(s: Store, m: btorrent.Metainfo, unsure: Vec<u32>) needs
 }
 
 /// Whether some skipped file has bytes of the piece in the part file.
-priv fn is_parted(s: Store, piece: u32) -> bool {
+priv fn needs_slot(s: Store, piece: u32) -> bool {
     for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
-        if bit(s.parted, x.file) { return true }
+        if bit(s.parted, x.file) && !has_lost(s, piece, x.file) { return true }
     }
     false
+}
+
+/// How many skipped files should have bytes of the piece in the part file.
+priv fn parted_in(s: Store, piece: u32) -> u64 {
+    let n: u64 = 0
+    for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
+        if bit(s.parted, x.file) { n += 1 }
+    }
+    n
 }
 
 /// Whether the piece has bytes of a skipped file that is in place, or may be.
@@ -837,8 +880,13 @@ pub fn Store.move_to(s: Store, to: str, mode: MoveMode) -> bool needs { std.sys.
     io(try raw_make_dirs(folder), .Mkdir, .None)?
     let check = mode is .Reset
     if !(mode is .Reset || mode is .ResetUnchecked) { check = move_files(s, base, folder, mode is .Keep)? }
-    for i in 0..s.layout.files.len() { clear_bit(s.sized, i.to_u32()) }
+    // Files that came along are still those that were begun. In a folder with others, everything is open.
+    if check || mode is .Reset | .ResetUnchecked { for i in 0..s.layout.files.len() { clear_bit(s.sized, i.to_u32()) } }
+    if check { for p in 0..s.layout.pieces() { s.forget(p) } }
+    s.renewed.with { mut r => { r = Map.new() } }
     let _ = s.slots.with { mut have => { have = .None } }
+    // One that did not come along was removed by somebody, and is missed at the next write.
+    if check || mode is .Reset | .ResetUnchecked { s.part_begun.store(false, .Release) }
     s.place.with { mut p => { p.base = to.clone() } }
     check
 }

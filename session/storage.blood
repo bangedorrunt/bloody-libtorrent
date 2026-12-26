@@ -308,7 +308,10 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
                 return
             }
             s.alerts.post(.FilePrio { torrent, operation: .Unknown, error: .None })
-            if r.done is .Chosen { check } && check { let _ = try s.recheck(torrent) }
+            if r.done is .Chosen { check } && check && s.spot(torrent) is .Some(i) {
+                // After an error it waits until the torrent is resumed.
+                if s.torrents[i].fault is .Some(_) { s.torrents[i].recheck = true } else { let _ = try s.recheck(torrent) }
+            }
         },
         .Flush => {
             let .Some(i) = s.spot(torrent) else { return }
@@ -375,6 +378,14 @@ fn Session.disk_failed(mut s: Session, i: u64, f: btorrent.disk.Failure) needs {
     s.fail_torrent(i, f.fault, place_of_fault(f))
 }
 
+/// Stops a torrent that lost a file which it had written to. Everything is checked again once it is resumed, whatever the
+/// settings say of that.
+priv fn Session.file_gone(mut s: Session, i: u64, f: btorrent.disk.Failure) needs { std.sys.Fs } {
+    s.torrents[i].recheck = true
+    s.torrents[i].flags.no_verify_files = false
+    s.disk_failed(i, f)
+}
+
 /// Stops a torrent whose files could not be looked at. The queue leaves it alone, and once it is resumed
 /// it looks at them again.
 priv fn Session.check_failed(mut s: Session, i: u64, f: btorrent.disk.Failure) needs { std.sys.Fs } {
@@ -388,10 +399,14 @@ priv fn Session.check_failed(mut s: Session, i: u64, f: btorrent.disk.Failure) n
 /// connection. Any other error stops the torrent. `lost` is how many blocks have to come again, and `tries` how often
 /// a full disk had been tried again when the lane sent the data off.
 fn Session.lane_disk_failed(mut s: Session, i: u64, f: btorrent.disk.Failure, lost: u32, tries: u32, now: u64) needs { std.sys.Clock, std.sys.Fs } {
+    if f.starts_over() {
+        s.feed_all(i, now)
+        return
+    }
     let short = f.fault.category == "system" && f.fault.code == std.os.ENOMEM
     let full = f.stops_writing() && !s.torrents[i].done.is_full()
     if !short && !full {
-        s.disk_failed(i, f)
+        if f.is_gone() { s.file_gone(i, f) } else { s.disk_failed(i, f) }
         return
     }
     // Blocks that were asked for before still come and fail too.

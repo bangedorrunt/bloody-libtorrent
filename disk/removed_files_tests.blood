@@ -1,0 +1,458 @@
+/// Files that another program removes while a torrent is written to them.
+namespace btorrent.disk
+
+/// Writes the pieces in turn, and before `at` lets somebody remove `t/b`, with the files closed or open. Answers whether
+/// that was noticed, by a write or before the last piece of the file passed.
+priv fn write_without(s: Store, data: [u8], at: u32, closes: bool) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Failure } {
+    for p in 0..s.layout.pieces() {
+        if p == at && std.sys.Fs.exists("/save/t/b")? {
+            std.sys.Fs.remove("/save/t/b")?
+            if closes { s.release()? }
+        }
+        let from = p.to_u64() * 64
+        if (try s.write(p, 0, data[from..from + s.layout.piece_size(p).to_u64()])) is .Err(e) {
+            assert e.is_gone() && e.file == .Some(1)
+            return true
+        }
+        if (try s.confirm(p)) is .Err(e) {
+            assert e.is_gone() && e.file == .Some(1)
+            return true
+        }
+        s.passed(p)
+    }
+    false
+}
+
+/// The end of a piece comes. False when all of it has to come again.
+priv fn comes(s: Store, piece: u32, start: u32, bytes: [u8]) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let done = try {
+        s.write(piece, start, bytes)?
+        s.confirm(piece)?
+    }
+    if done is .Err(e) { if e.starts_over() { s.starts_over(piece); return false } else { fail e.clone() } }
+    s.passed(piece)
+    true
+}
+
+priv fn write_rest(s: Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    for p in 0..s.layout.pieces() {
+        if s.has(p) { continue }
+        let from = p.to_u64() * 64
+        let whole = data[from..from + s.layout.piece_size(p).to_u64()]
+        if !comes(s, p, 0, whole)? { assert comes(s, p, 0, whole)? }
+    }
+}
+
+test "a file that is removed while it is written is not made again with zeros" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let data = sample(520, 3)
+        // Pieces 1 to 3 have bytes of `t/b`.
+        for at in 0u32..9 { for closes in [false, true] { for moves in [false, true] {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/old", Options {})?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                if moves {
+                    // Only the first bytes of `t/b`, of a piece that is not whole, came before the move.
+                    s.write(1, 0, data[64..128])?
+                    assert !s.move_to("/save", .Replace)?
+                    if at == 1 { std.sys.Fs.remove("/save/t/b")? }
+                    let failed = (try s.write(1, 0, data[64..128])).is_err()
+                    assert (at, closes, failed) == (at, closes, at == 1)
+                    continue
+                }
+                let _ = s.move_to("/save", .Replace)?
+                let noticed = write_without(s, data, at, closes)?
+                // Once it is whole, whoever has it may do with it what they like.
+                assert (at, closes, noticed) == (at, closes, at == 2 || at == 3)
+                assert (at, closes, std.sys.Fs.exists("/save/t/b")?) == (at, closes, at < 2)
+                // The next start loads what was in it again.
+                let load = Job.Load { resume: Resume { have: .Some(s.pieces()) }, metainfo: torrent_of(moves_layout(), data), tasks: 1 }
+                let t = Store.open(disk, moves_layout(), "/save", Options {})?
+                defer quit(move t)
+                assert t.perform(load) is .Loaded { failure, .. } && failure.is_none()
+                assert wrong_pieces(t, data).is_empty()
+                write_rest(t, data)?
+                assert (at, closes, std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec(), wrong_pieces(t, data).is_empty()) == (at, closes, true, true)
+            }
+        } } }
+    }
+}
+
+test "a skipped file that is removed is no error, and is loaded again once it is wanted" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        // `t/b` is there when it is skipped, whole or not. Piece 3 is also one of `t/c`.
+        for whole in [false, true] { for closes in [false, true] { for before in [false, true] {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                for p in 0u32..(if whole { 4 } else { 3 }) {
+                    let from = p.to_u64() * 64
+                    s.write(p, 0, data[from..from + 64])?
+                    s.passed(p)
+                }
+                // A block of a piece that is not whole yet.
+                if !whole { s.write(3, 0, data[192..220])? }
+                if before { std.sys.Fs.remove("/save/t/b")?; if closes { s.release()? } }
+                assert !s.choose([yes, no, yes, yes])?
+                if !before { std.sys.Fs.remove("/save/t/b")?; if closes { s.release()? } }
+                // The start of the piece went with the file.
+                if !whole { assert !comes(s, 3, 28, data[220..256])? }
+                write_rest(s, data)?
+                assert std.sys.Fs.read("/save/t/c")? == data[250..320].to_vec() && std.sys.Fs.read("/save/t/a")? == data[0..100].to_vec()
+                // What a peer would get of a shared piece that came since is right.
+                if !whole {
+                    let got = std.bytes.Bytes.new()
+                    s.read(3, 0, 64, mut got)?
+                    assert got.view_of() == data[192..256]
+                }
+                assert s.choose([yes, yes, yes, yes])?
+                let load = Job.Load { resume: Resume {}, metainfo: torrent_of(moves_layout(), data), tasks: 1 }
+                assert s.perform(load) is .Loaded { failure, .. } && failure.is_none()
+                assert (whole, closes, before, wrong_pieces(s, data).is_empty()) == (whole, closes, before, true)
+                write_rest(s, data)?
+                assert (whole, closes, before, std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec()) == (whole, closes, before, true)
+            }
+        } } }
+    }
+}
+
+test "pieces at both ends of a skipped file that is removed start over, and nothing else does" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        for closes in [false, true] { for before in [false, true] { for back in [false, true] {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                // Blocks of the pieces that `t/b` shares with its neighbours, and one that is all its own.
+                s.write(1, 36, data[100..116])?
+                s.write(2, 0, data[128..160])?
+                s.write(3, 0, data[192..208])?
+                if before { std.sys.Fs.remove("/save/t/b")?; if closes { s.release()? } }
+                assert !s.choose([yes, no, yes, yes])?
+                if !before { std.sys.Fs.remove("/save/t/b")?; if closes { s.release()? } }
+                let over = false
+                if back {
+                    // The hash of a piece that came out of order needs its bytes from the disk.
+                    let out = std.bytes.Bytes.new()
+                    let got = try s.read_back(3, 0, 16, mut out)
+                    if got is .Err(e) { assert e.starts_over(); s.starts_over(3); over = true }
+                    assert over == (before || closes)
+                }
+                if !over { assert !comes(s, 3, 16, data[208..256])? }
+                assert !comes(s, 1, 0, data[64..100])?
+                for p in [0u32, 1, 3, 4, 5, 6, 7, 8] {
+                    let from = p.to_u64() * 64
+                    if !s.has(p) { assert comes(s, p, 0, data[from..from + s.layout.piece_size(p).to_u64()])? }
+                }
+                assert (closes, before, back, wrong_pieces(s, data).is_empty()) == (closes, before, back, true)
+                // What had come of the piece in the middle is gone too. The rest of it may come before the check.
+                assert s.choose([yes, yes, yes, yes])?
+                assert !comes(s, 2, 32, data[160..192])?
+                let load = Job.Load { resume: Resume {}, metainfo: torrent_of(moves_layout(), data), tasks: 1 }
+                assert s.perform(load) is .Loaded { failure, .. } && failure.is_none()
+                assert !s.has(2) && wrong_pieces(s, data).is_empty()
+                write_rest(s, data)?
+                assert std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec()
+            }
+        } } }
+    }
+}
+
+test "a piece starts over once, however many skipped files of it are removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        for closes in [false, true] { for before in [false, true] {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                // One piece with a wanted file and five small ones, whose bytes are here.
+                let data = sample(80, 3)
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, layout_of(80, [("t/film", 60), ("t/0", 4), ("t/1", 4), ("t/2", 4), ("t/3", 4), ("t/4", 4)]), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                s.write(0, 60, data[60..80])?
+                if !before { let _ = s.choose([yes, no, no, no, no, no])? }
+                for i in 0u64..5 { std.sys.Fs.remove("/save/t/$i")? }
+                if closes { s.release()? }
+                if before { let _ = s.choose([yes, no, no, no, no, no])? }
+                assert !comes(s, 0, 0, data[0..60])?
+                assert comes(s, 0, 0, data)?
+                assert wrong_pieces(s, data).is_empty()
+            }
+        } }
+    }
+}
+
+test "a part file that is removed is an error, and what was in it comes again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        for more in [false, true] {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                let data = sample(520, 3)
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, yes, yes] })?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                // `t/b` has bytes of pieces 1 and 3.
+                assert comes(s, 3, 0, data[192..256])?
+                s.release()?
+                let parts = [e.name.clone() for e in std.sys.Fs.list("/save")? if e.name.ends_with(".parts")]
+                assert parts.len() == 1
+                std.sys.Fs.remove("/save/${parts[0]}")?
+                // A new one would have zeros in the place of what was in it.
+                if more { assert (try s.write(1, 0, data[64..128])) is .Err(e) && e.is_gone() } else { assert (try s.choose([yes, yes, yes, yes])).is_err() }
+                let load = Job.Load { resume: Resume {}, metainfo: torrent_of(moves_layout(), data), tasks: 1 }
+                assert s.perform(load) is .Loaded { failure, .. } && failure.is_none()
+                assert !s.has(3) && wrong_pieces(s, data).is_empty()
+                write_rest(s, data)?
+                let _ = s.choose([yes, yes, yes, yes])?
+                assert wrong_pieces(s, data).is_empty() && std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec()
+            }
+        }
+    }
+}
+
+test "a piece in the part file counts after a start only if it has the bytes of every skipped file" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        // `t/b` and `t/c` share piece 3. Only `t/b` was in its place, and it is removed before it is skipped, after, or not at all.
+        for removed in [0u64, 1, 2] {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let have = btorrent.Bitfield.new(9)
+                {
+                    let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, if removed == 2 { no } else { yes }, no, yes] })?
+                    defer quit(move s)
+                    let _ = s.prepare(Resume {})?
+                    write_rest(s, data)?
+                    if removed == 0 { std.sys.Fs.remove("/save/t/b")? }
+                    let _ = s.choose([yes, no, no, yes])?
+                    if removed == 1 { std.sys.Fs.remove("/save/t/b")? }
+                    s.flush()?
+                    have = s.pieces()
+                }
+                let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, no, yes] })?
+                defer quit(move s)
+                let load = Job.Load { resume: Resume { have: .Some(have) }, metainfo: torrent_of(moves_layout(), data), tasks: 1 }
+                assert s.perform(load) is .Loaded { checked, .. } && !checked
+                assert (removed, s.has(3)) == (removed, removed == 2)
+                assert wrong_pieces(s, data).is_empty()
+                write_rest(s, data)?
+                let _ = s.choose([yes, yes, yes, yes])?
+                assert wrong_pieces(s, data).is_empty()
+            }
+        }
+    }
+}
+
+test "a look at the part file does not make a piece count that lost bytes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        for part_file in [false, true] { for again in [false, true] {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let have = btorrent.Bitfield.new(9)
+                if part_file {
+                    let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, yes, no, yes] })?
+                    defer quit(move s)
+                    let _ = s.prepare(Resume {})?
+                    assert comes(s, 4, 0, data[256..320])?
+                    s.flush()?
+                    have.insert(4)
+                }
+                let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, if again { no } else { yes }, no, yes] })?
+                defer quit(move s)
+                // It asks which pieces of `t/b` are in the part file, and so does a choice.
+                assert s.perform(.Load { resume: Resume { have: .Some(have) }, metainfo: torrent_of(moves_layout(), data), tasks: 1 }) is .Loaded { checked, .. } && !checked
+                if again { assert !s.choose([yes, yes, no, yes])? }
+                s.write(2, 0, data[128..160])?
+                std.sys.Fs.remove("/save/t/b")?
+                let _ = s.choose([yes, no, no, yes])?
+                assert (part_file, again, comes(s, 2, 32, data[160..192])?) == (part_file, again, false)
+                assert comes(s, 2, 0, data[128..192])?
+                assert wrong_pieces(s, data).is_empty()
+            }
+        } }
+    }
+}
+
+test "a piece that a removed file shares with one in the part file is not taken for whole later" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        // `t/b` and `t/c` share piece 3, with one half in the part file and the other in `t/c`.
+        for before in [false, true] {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let have = btorrent.Bitfield.new(9)
+                let m = torrent_of(moves_layout(), data)
+                {
+                    let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, yes, yes] })?
+                    defer quit(move s)
+                    let _ = s.prepare(Resume {})?
+                    write_rest(s, data)?
+                    s.flush()?
+                    if before { std.sys.Fs.remove("/save/t/c")? }
+                    let _ = s.choose([yes, no, no, yes])?
+                    if !before { std.sys.Fs.remove("/save/t/c")? }
+                    // All of `t/b` is here, and nobody misses `t/c`, so nothing is checked.
+                    assert !s.choose([yes, yes, no, yes])?
+                    s.flush()?
+                    have = s.pieces()
+                }
+                let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, yes, no, yes] })?
+                defer quit(move s)
+                assert s.perform(.Load { resume: Resume { have: .Some(have) }, metainfo: m.clone(), tasks: 1 }) is .Loaded { failure, .. } && failure.is_none()
+                assert (before, s.has(3)) == (before, false)
+                let _ = s.choose([yes, yes, yes, yes])?
+                assert wrong_pieces(s, data).is_empty()
+                write_rest(s, data)?
+                assert std.sys.Fs.read("/save/t/c")? == data[250..320].to_vec() && std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec()
+            }
+        }
+    }
+}
+
+test "a new look at the files forgets what counted before" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, yes, yes] })?
+        defer quit(move s)
+        let _ = s.prepare(Resume {})?
+        // The part file has the half of piece 3 that is of `t/b`, and the other goes with `t/c`.
+        assert comes(s, 3, 0, data[192..256])?
+        std.sys.Fs.remove("/save/t/c")?
+        assert s.perform(.Load { resume: Resume {}, metainfo: torrent_of(moves_layout(), data), tasks: 1 }) is .Loaded { failure, .. } && failure.is_none()
+        assert !s.has(3)
+        write_rest(s, data)?
+        assert wrong_pieces(s, data).is_empty() && std.sys.Fs.read("/save/t/c")? == data[250..320].to_vec()
+    } }
+}
+
+/// Removes `t/b` right before the file is opened for the `left`th time.
+priv layer RemovesFirst(left: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open_mode_os(path: std.path.OsPath, h: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        let n = left.with { a => a.load(.Acquire) }
+        if n > 0 {
+            left.with { a => a.store(n - 1, .Release) }
+            if n == 1 { let _ = try std.sys.Fs.remove("/save/t/b") }
+        }
+        std.sys.Fs.open_mode_os(path, h, mode)?
+    }
+    ..
+}
+
+test "a skipped file that is removed at the moment it is wanted again is not made with zeros" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        for mode in [btorrent.StorageMode.Sparse, .Allocate] { for at in 0u64..12 {
+            let left = Shared.new_atomic(0u64)
+            defer Shared.release_atomic(move left)
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { RemovesFirst(left) } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options { mode })?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                write_rest(s, data)?
+                assert !s.choose([yes, no, yes, yes])?
+                left.with { a => a.store(at, .Release) }
+                let check = s.choose([yes, yes, yes, yes])?
+                left.with { a => a.store(0, .Release) }
+                // Either it is noticed or the file is still as it was. One that goes later is missing, and has no zeros.
+                let there = std.sys.Fs.exists("/save/t/b")?
+                assert (mode, at, check || !there || std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec()) == (mode, at, true)
+            } }
+        } }
+    }
+}
+
+test "a piece that lost bytes can't be read, and one that got them again can" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { for again in [false, true] { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        // `t/b` and `t/c` share piece 3. The half of `t/c` is in the part file, and `t/b` is removed.
+        let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, yes, no, yes] })?
+        defer quit(move s)
+        let _ = s.prepare(Resume {})?
+        if again { s.write(3, 0, data[192..220])? } else { assert comes(s, 3, 0, data[192..256])? }
+        std.sys.Fs.remove("/save/t/b")?
+        s.release()?
+        assert !s.choose([yes, no, no, yes])?
+        if again {
+            assert !comes(s, 3, 28, data[220..256])? && comes(s, 3, 0, data[192..256])?
+            // Another file that is wanted has nothing to do with it.
+            assert !s.choose([no, no, no, yes])? && !s.choose([yes, no, no, yes])?
+        }
+        let got = std.bytes.Bytes.new()
+        let read = try s.read(3, 0, 64, mut got)
+        assert (again, read.is_ok()) == (again, again) && (!again || got.view_of() == data[192..256])
+    } } }
+}
+
+test "a new look at the files takes what came to the part file since a file was removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, moves_layout(), "/save", Options {})?
+        defer quit(move s)
+        let _ = s.prepare(Resume {})?
+        s.write(3, 0, data[192..220])?
+        std.sys.Fs.remove("/save/t/b")?
+        s.release()?
+        assert !s.choose([yes, no, yes, yes])?
+        assert !comes(s, 3, 28, data[220..256])? && comes(s, 3, 0, data[192..256])?
+        assert s.choose([yes, yes, yes, yes])?
+        assert s.perform(.Load { resume: Resume { have: .Some(s.pieces()) }, metainfo: torrent_of(moves_layout(), data), tasks: 1 }) is .Loaded { failure, .. } && failure.is_none()
+        assert s.has(3) && wrong_pieces(s, data).is_empty()
+        write_rest(s, data)?
+        s.flush()?
+        assert wrong_pieces(s, data).is_empty() && names_below("/save") == ["t"]
+        assert std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec()
+    } }
+}
+
+test "a part file that is removed before the torrent moves is not made again with zeros" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { for goes in [false, true] { for mode in [MoveMode.Replace, .Refuse, .Keep] { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, moves_layout(), "/save", Options { priorities: [yes, no, yes, yes] })?
+        defer quit(move s)
+        let _ = s.prepare(Resume {})?
+        s.write(3, 0, data[192..220])?
+        s.flush()?
+        if goes { std.sys.Fs.remove("/save/.0000000000000000000000000000000000000000.parts")? }
+        assert !s.move_to("/new", mode)?
+        let done = try s.write(3, 28, data[220..256])
+        assert (goes, mode, done is .Err(e) && e.is_gone()) == (goes, mode, goes)
+        if !goes { s.confirm(3)?; s.passed(3); assert wrong_pieces(s, data).is_empty() }
+    } } } }
+}

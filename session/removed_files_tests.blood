@@ -1,0 +1,135 @@
+/// A file that another program removes, in whole sessions.
+namespace btorrent
+
+/// When the file is removed.
+@derive(Copy, Eq, Show)
+priv enum Removal {
+    /// While it is downloaded, and open.
+    Loading
+    /// The same while the torrent is paused, which closes the files.
+    Paused
+    /// The first of two files, half here, while the torrent is paused and after that file was skipped. In the end it is wanted again.
+    Skipped
+    /// The first of two files, once it was finished, and then only the second is wanted.
+    Watched
+    /// The same, with both wanted afterwards.
+    WatchedBoth
+    /// As in the two before, but the program ends and starts again in between.
+    Restarted
+    RestartedBoth
+    /// The first file, right after the second was wanted.
+    Meanwhile
+}
+
+/// Lets both sessions work until `done` or for `time`, and adds the names of the second one's alerts to `said`.
+priv fn work_both(mut seed: Session, mut leech: Session, time: u64, done: str, mut said: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+    let end = std.sys.Clock.now() + time
+    while std.sys.Clock.now() < end {
+        let _ = seed.wait_alerts(1_000_000)?
+        let there = false
+        for a in leech.wait_alerts(5_000_000)? { said.push(a.alert.name()); if a.alert.name() == done { there = true } }
+        if there { return }
+    }
+}
+
+/// Downloads two files that share a piece while one is removed. Answers which errors came, how often it was finished, and
+/// what became of the files.
+priv fn removed(when: Removal) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-removed-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-removed")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let p = torrent_of(from.path(), [("t/one", 1_000_000), ("t/two", 1_000_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+    let config = quiet()
+    config.settings.min_reconnect_time = 0
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    let loads = when == .Loading || when == .Paused || when == .Skipped
+    let both = when == .WatchedBoth || when == .RestartedBoth
+    let wanted = [if both || loads || when == .Meanwhile { Priority.NORMAL } else { Priority.SKIP }, Priority.NORMAL]
+    let said: Vec<str> = []
+    let out = ""
+    scope {
+        let seed_work = fork { seed_lanes.run() }
+        defer seed_work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let door = std.sys.SocketAddr.localhost(seed.listen_port())
+        let q = p.clone()
+        q.have_pieces = .None
+        q.save_path = to.path()
+        q.file_priorities = if loads { wanted.to_vec() } else { [Priority.NORMAL, Priority.SKIP] }
+        for again in [false, true] {
+            let restarts = when == .Restarted || when == .RestartedBoth
+            if again && !restarts { break }
+            let (leech, lanes) = start(config.clone())?
+            defer lanes.close()
+            scope {
+                let work = fork { lanes.run() }
+                defer work.join_ok()
+                defer leech.stop()
+                let t = leech.add(q.clone())?.torrent
+                if loads { leech.set_limits(t, 600_000, 0)? }
+                leech.connect_peer(t, door)?
+                if loads {
+                    let end = std.sys.Clock.now() + 10_000_000_000
+                    while leech.status(t)?.pieces.count() < 20 && std.sys.Clock.now() < end { work_both(mut seed, mut leech, 10_000_000, "", mut said)? }
+                    if when != .Loading { leech.pause(t)?; work_both(mut seed, mut leech, 5_000_000_000, "torrent_paused", mut said)? }
+                    if when == .Skipped { leech.set_file_priorities(t, [Priority.SKIP, Priority.NORMAL])?; work_both(mut seed, mut leech, 5_000_000_000, "file_prio", mut said)? }
+                    for name in ["t/one", "t/two"] { if (when != .Skipped || name == "t/one") && std.sys.Fs.exists(to.join(name)?)? { std.sys.Fs.remove(to.join(name)?)? } }
+                    leech.set_limits(t, 0, 0)?
+                    if when != .Loading { leech.resume(t)?; leech.connect_peer(t, door)? }
+                    work_both(mut seed, mut leech, 10_000_000_000, if when == .Skipped { "torrent_finished" } else { "torrent_error" }, mut said)?
+                    if when == .Skipped { leech.set_file_priorities(t, wanted.to_vec())? } else if said.contains("torrent_finished") { said.push("TOO SOON") }
+                    work_both(mut seed, mut leech, 200_000_000, "", mut said)?
+                    leech.resume(t)?
+                    leech.connect_peer(t, door)?
+                } else if !again {
+                    work_both(mut seed, mut leech, 10_000_000_000, "torrent_finished", mut said)?
+                    work_both(mut seed, mut leech, 200_000_000, "", mut said)?
+                    if when != .Meanwhile { std.sys.Fs.remove(to.join("t/one")?)? }
+                    if restarts {
+                        q.have_pieces = .Some(leech.status(t)?.pieces)
+                        q.file_priorities = wanted.to_vec()
+                    } else {
+                        leech.set_limits(t, 1_000_000, 0)?
+                        leech.set_file_priorities(t, wanted.to_vec())?
+                        if when == .Meanwhile { work_both(mut seed, mut leech, 300_000_000, "", mut said)?; std.sys.Fs.remove(to.join("t/one")?)? }
+                        leech.connect_peer(t, door)?
+                    }
+                }
+                if !restarts || again {
+                    let end = std.sys.Clock.now() + 10_000_000_000
+                    while std.sys.Clock.now() < end {
+                        work_both(mut seed, mut leech, 50_000_000, "", mut said)?
+                        let is = leech.status(t)?
+                        if (is.state == .Seeding || is.state == .Finished) && is.total_wanted == is.total_wanted_done && std.sys.Fs.exists(to.join("t/two")?)? { break }
+                    }
+                    work_both(mut seed, mut leech, 200_000_000, "", mut said)?
+                    let files = [match (try std.sys.Fs.read(to.join(name)?)) { .Err(_) => "gone", .Ok(b) => if b == std.sys.Fs.read(from.join(name)?)? { "right" } else { "WRONG" } } for name in ["t/one", "t/two"]]
+                    out = "errors ${said.filter({ x => x == "torrent_error" }).len()}, finished ${said.filter({ x => x == "torrent_finished" }).len()}${if said.contains("TOO SOON") { " TOO SOON" } else { "" }}, ${leech.status(t)?.state}, one ${files[0]}, two ${files[1]}"
+                }
+            }
+        }
+    }
+    out
+}
+
+test "a file that is removed while it is downloaded is an error, and comes again once the torrent is resumed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for when in [Removal.Loading, .Paused] { assert (when, removed(when)?) == (when, "errors 1, finished 1, State.Seeding, one right, two right") }
+    }
+}
+
+test "a half finished file that is skipped and then removed is no error, and comes whole once it is wanted again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert removed(.Skipped)? == "errors 0, finished 2, State.Seeding, one right, two right" }
+}
+
+test "a finished file that is removed before the next one is wanted is no error" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for (when, ends) in [(Removal.Watched, "State.Seeding, one gone"), (.WatchedBoth, "State.Seeding, one gone"), (.Restarted, "State.Finished, one gone"), (.RestartedBoth, "State.Seeding, one right"), (.Meanwhile, "State.Seeding, one gone")] {
+            assert (when, removed(when)?) == (when, "errors 0, finished 2, $ends, two right")
+        }
+    }
+}

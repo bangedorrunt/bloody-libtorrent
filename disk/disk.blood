@@ -311,7 +311,7 @@ priv fn files_take(f: Files, of: Store, file: u32, write: bool) -> Shared<Handle
     let got: Result<Shared<Handle>, Failure> = f.stripes[i].with { mut s =>
         // Another task may have opened it meanwhile.
         if move files_find(f, mut s, i, of.id, file, write) is .Some(h) { Result<Shared<Handle>, Failure>.Ok(move h) } else {
-            match move (try open_file(of, file, write)) {
+            match move (try open_file(of, file, write, write && is_begun(of, file))) {
                 .Err(e) => Result<Shared<Handle>, Failure>.Err(e.clone())
                 .Ok(fd) => {
                     s.misses += 1

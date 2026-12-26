@@ -130,6 +130,15 @@ pub fn Content.padding(c: Content, piece: u32, size: u32) -> u32 {
 /// Bytes read at a time to prove a piece. Whole blocks.
 priv const PROOF: u32 = 131072
 
+/// Has a piece start over whose data the disk could not take or give in `turn`. The store hears of it before a block of the
+/// next turn can come.
+pub fn Content.start_over(c: Content, piece: u32, turn: u32) {
+    c.pieces.with({ mut p =>
+        if p.is_at(piece, turn) { c.store.starts_over(piece) }
+        p.reset(piece, turn)
+    })
+}
+
 /// Hashes a piece that is only said to be on disk, because the torrent was added as a seed. Call it
 /// before the piece is given away for the first time. Only `Passed` lets it be read.
 pub fn Content.prove(c: Content, piece: u32, turn: Option<u32>, mut scratch: std.bytes.Bytes) -> Verdict needs { std.sys.Fs } fails { btorrent.disk.Failure } {

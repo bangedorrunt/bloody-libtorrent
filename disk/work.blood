@@ -308,6 +308,13 @@ priv fn work(s: Store, job: Job) -> Done needs { std.sys.Fs, std.tasks.Tasks, bt
     if !(job is .Load { .. } | .Put { .. }) { s.look_for_skipped()? }
     match job {
         .Load { resume, metainfo, tasks } => {
+            // Through one that is still open, a file that was removed looks as if it were there.
+            s.files.with { f => files_drop_where(f) { o => o.store == s.id } }
+            s.renewed.with { mut r => { r = Map.new() } }
+            // From here on the hashes say what the part file has of a file that is gone, as at a first start.
+            for i in 0..s.layout.files.len() { if bit(s.sized, i.to_u32()) && (try look_at(s, i.to_u32())) is .Ok(.None) { clear_bit(s.sized, i.to_u32()) } }
+            // What counted before and is not claimed now has no bytes that anybody vouches for.
+            for i in 0..s.layout.pieces() { if !(resume.seed || (if resume.have is .Some(b) { b.has(i.to_u64()) } else { false })) { s.forget(i) } }
             s.finish_moves(metainfo, resume)?
             let ready = s.prepare(resume)?
             let layers: Vec<Layer> = []
