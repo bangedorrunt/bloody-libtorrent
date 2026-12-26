@@ -39,6 +39,8 @@ pub struct Store {
     priv passed: Vec<Atomic<u64>>
     /// Pieces that passed or are about to: see [[Store.confirm]].
     priv ending: Vec<Atomic<u64>>
+    /// When somebody last looked whether each file is still there, or 0: see [[is_due]].
+    priv seen: Vec<Atomic<u64>>
     /// Files whose size was set since the store opened.
     priv sized: Vec<Atomic<u64>>
     /// Pieces that started over after somebody removed a skipped file with bytes of theirs, with that file: see [[Store.starts_over]].
@@ -129,7 +131,7 @@ pub fn Store.open(disk: Disk, move layout: btorrent.FileLayout, save_path: str, 
     Store {
         files: disk.files.share(), id: disk.files.with { f => f.stores.fetch_add(1, .Relaxed) }, layout: move layout, pads,
         place: Mutex.new(Place { base: save_path.clone(), part_file: move part_file, renamed: move renamed, priorities: move priorities, names: move names }),
-        slots: Mutex.new(.None), part_begun: Atomic.new(false), kept: Mutex.new(Map.new()), gate: gate_new(), passed: move passed, ending: bits(pieces), sized: bits(files), renewed: Mutex.new(Map.new()), parted: move parted, looked: Atomic.new(false), progress: no_progress(), mode: options.mode, absolute: options.absolute, links: options.follow_links,
+        slots: Mutex.new(.None), part_begun: Atomic.new(false), kept: Mutex.new(Map.new()), gate: gate_new(), passed: move passed, ending: bits(pieces), seen: [Atomic.new(0u64) for _ in 0..files], sized: bits(files), renewed: Mutex.new(Map.new()), parted: move parted, looked: Atomic.new(false), progress: no_progress(), mode: options.mode, absolute: options.absolute, links: options.follow_links,
         in_place: Atomic.new(in_place),
     }
 }
@@ -149,7 +151,7 @@ pub fn Store.finish(move s: Store) needs { std.sys.Fs } fails { Failure } {
     drop_spares(s)
     let written = try flush_slots(s)
     s.files.with { f => files_drop_where(f) { o => o.store == s.id } }
-    let Store { files, id: _, layout: _, pads: _, place, slots, part_begun: _, kept, gate: _, passed: _, ending: _, sized: _, renewed, parted: _, looked: _, progress: _, mode: _, absolute: _, links: _, in_place: _ } = move s
+    let Store { files, id: _, layout: _, pads: _, place, slots, part_begun: _, kept, gate: _, passed: _, ending: _, seen: _, sized: _, renewed, parted: _, looked: _, progress: _, mode: _, absolute: _, links: _, in_place: _ } = move s
     let _ = Mutex.into_inner(move place)
     let _ = Mutex.into_inner(move slots)
     let _ = Mutex.into_inner(move renewed)
@@ -166,8 +168,8 @@ pub fn Store.flush(s: Store) needs { std.sys.Fs } fails { Failure } {
     flush_slots(s)?
 }
 
-/// Fails when the piece is the last one of a file that somebody removed meanwhile. While it is open nothing else would notice,
-/// and all of it would count. Call it before the piece passes. Of two that pass at the same moment, one sees the other.
+/// Fails when somebody removed a file of the piece meanwhile. While it is open nothing else would notice, and all of it would
+/// count. It looks at the last piece of each file, and now and then before. Call it before the piece passes. Of two that pass at the same moment, one sees the other.
 pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs } fails { Failure } {
     if s.has(piece) { return }
     gate_enter(s.gate)?
@@ -182,13 +184,25 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs } fails { Failure 
             continue
         }
         let skipped = s.priority(x.file) == btorrent.Priority.SKIP
-        if !skipped && !is_ending(s, x.file) { continue }
+        if !skipped && !is_ending(s, x.file) && !is_due(s, x.file) { continue }
         // One that cannot be looked at may well be there.
         if (try look_at(s, x.file)) is .Ok(.None) {
             if skipped { fail lose_skipped(s, piece, x.file) }
             fail failed(std.sys.io_of(std.os.ENOENT, ""), .FileOpen, .Some(x.file))
         }
     }
+}
+
+/// How long to load a file without a look whether it is still there, in nanoseconds.
+priv const LOOK_PAUSE: u64 = 5_000_000_000
+
+/// Whether it is time to look at a file again. Only one of several that ask at once hears so.
+priv fn is_due(s: Store, file: u32) -> bool {
+    let seen: [Atomic<u64>] = s.seen
+    let (now, last) = (std.perf.now_ns(), seen[file].load(.Relaxed))
+    if last > 0 && now < last + LOOK_PAUSE { return false }
+    let (_, won) = seen[file].compare_exchange(last, now, .Relaxed, .Relaxed)
+    won && last > 0
 }
 
 /// Whether every piece of the file passed or is about to.

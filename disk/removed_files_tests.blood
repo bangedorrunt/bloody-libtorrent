@@ -81,6 +81,25 @@ test "a file that is removed while it is written is not made again with zeros" {
     }
 }
 
+test "a file that is removed is noticed before its last piece, once some time has passed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(520, 3)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, moves_layout(), "/save", Options {})?
+        defer quit(move s)
+        let _ = s.prepare(Resume {})?
+        for p in [4u32, 5] { assert comes(s, p, 0, data[p.to_u64() * 64..p.to_u64() * 64 + 64])? }
+        std.sys.Fs.remove("/save/t/d")?
+        // Not at every piece, because a look costs a call.
+        assert comes(s, 6, 0, data[384..448])?
+        let seen: [std.sync.Atomic<u64>] = s.seen
+        seen[3].store(1, .Relaxed)
+        s.write(7, 0, data[448..512])?
+        assert (try s.confirm(7)) is .Err(e) && e.is_gone() && e.file == .Some(3)
+    } }
+}
+
 test "a skipped file that is removed is no error, and is loaded again once it is wanted" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
