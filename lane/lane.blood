@@ -467,7 +467,7 @@ fn carry_out(home: Home, torrent: btorrent.TorrentId, a: Arriving, move step: St
 /// Starts a piece over whose data the disk could not take or give.
 fn lose(home: Home, torrent: btorrent.TorrentId, a: Arriving, e: btorrent.disk.Failure, tries: u32, mut b: Bench) {
     if home.files() is .Some(content) { content.start_over(a.piece, a.turn) }
-    b.events.push(.DiskError { torrent, piece: a.piece, file: e.file, operation: e.operation, fault: e.fault.clone(), tries })
+    b.events.push(.DiskError { torrent, piece: a.piece, file: e.file, operation: e.operation, fault: e.fault.clone(), tries, turn: .Some(a.turn) })
 }
 
 /// Finds an empty slot for a connection.

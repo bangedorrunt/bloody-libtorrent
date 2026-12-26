@@ -155,6 +155,7 @@ fn Session.begin(mut s: Session, i: u64, blocks: Option<Vec<PartialPiece>>) need
     if state == .CheckingFiles && !stops && s.waits_for_place(i) { s.rest(i, false) }
     if !s.is_still(i) && !stops && !s.is_leaving(torrent) {
         s.torrents[i].attached = true
+        s.torrents[i].over = []
         s.queue_announce(i)
         s.check_shows(i)
         s.links.tell(torrent, .Attach { torrent, done: s.torrents[i].done.clone() })
@@ -499,9 +500,15 @@ fn Session.heed(mut s: Session, e: btorrent.lane.Event, now: u64) needs { std.sy
             if s.torrent_of(k) is .Some(i) { s.note_ready(i, piece) }
             s.alerts.post(.BlockUploaded { torrent, peer: l.address, peer_id: l.id ?? PeerId { bytes: [0; 20] }, piece, block })
         },
-        .Arrived { peer, lease } => {
+        .Arrived { peer, lease, turn } => {
             let .Some(k) = s.links.index(peer) else { return }
             let .Some(i) = s.torrent_of(k) else { return }
+            if s.torrents[i].is_over(lease.piece, turn) {
+                // The piece started over while they came, so they are not here.
+                s.pickers[i].returned(peer, lease)
+                s.feed_all(i, now)
+                return
+            }
             if s.alerts.wants(BLOCK_PROGRESS) {
                 let l = s.links.list[k]
                 for block in lease.first..lease.first + lease.count { s.alerts.post(.BlockFinished { torrent: s.torrents[i].id, peer: l.address, peer_id: l.id ?? PeerId { bytes: [0; 20] }, piece: lease.piece, block }) }
@@ -569,10 +576,12 @@ fn Session.heed(mut s: Session, e: btorrent.lane.Event, now: u64) needs { std.sy
         .Passed { torrent, piece, from } => {
             let .Some(i) = s.spot(torrent) else { return }
             s.credit(i, from)
+            if !s.torrents[i].over.is_empty() { s.torrents[i].over = s.torrents[i].over.filter({ x => x.0 != piece }) }
             s.passed(i, piece, now)
         },
-        .Failed { torrent, piece, from } => {
+        .Failed { torrent, piece, from, turn } => {
             let .Some(i) = s.spot(torrent) else { return }
+            if turn is .Some(t) { let _ = s.torrents[i].ends(piece, t) }
             if s.torrents[i].flags.seed_mode {
                 s.alerts.post(.HashFailed { torrent, piece })
                 let _ = try s.recheck(torrent)
@@ -592,10 +601,11 @@ fn Session.heed(mut s: Session, e: btorrent.lane.Event, now: u64) needs { std.sy
             s.pickers[i].failed_blocks(piece, [block], [])
             s.feed_all(i, now)
         },
-        .DiskError { torrent, piece, file, operation, fault, tries } => {
+        .DiskError { torrent, piece, file, operation, fault, tries, turn } => {
             let .Some(i) = s.spot(torrent) else { return }
             let lost = std.num.max(s.pickers[i].writing(piece), 1)
-            s.pickers[i].failed(piece, [])
+            // Blocks of the next turn that came since are here.
+            if turn is .Some(t) && !s.torrents[i].ends(piece, t) {} else { s.pickers[i].failed(piece, []) }
             if s.torrents[i].attached { s.lane_disk_failed(i, btorrent.disk.Failure { fault: fault.clone(), operation, file }, lost, tries, now) }
         },
         .SeedClosed { peer, fault, operation, report } => s.seed_closed(peer, fault, operation, report.get(), now),

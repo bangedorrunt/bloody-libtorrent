@@ -670,7 +670,7 @@ pub fn Conn.gather(mut c: Conn, a: Arriving, bytes: [u8], start: u32, place: Opt
         c.partial = std.bytes.Bytes.new()
     }
     b.segs.push(Seg { piece: a.piece, turn: a.turn, block: a.block, from: x, to: y, head, covers: a.covers, fate: .Waiting, leaf: .None })
-    c.keep(a.piece, a.block)
+    c.keep(a)
     c.arriving = .None
 }
 
@@ -916,6 +916,8 @@ priv fn Lane.settle_load(mut l: Lane, move load: Load, held: Vec<Held>, homes: H
         if !padding { x.home.with({ h => lose(h, x.torrent, a, e, x.tries, mut l.b) }) }
         x.home.with({ h => for k in i..x.segs.len() { if k == i || (!padding && x.segs[k].fate == .Failed && x.segs[k].piece == a.piece && x.segs[k].turn == a.turn) { give_back(h, x.segs[k]) } } })
         if padding && x.home.with({ h => h.is_at(a.piece, a.turn) }) { l.b.events.push(.Refused { torrent: x.torrent, piece: a.piece, block: a.block }) }
+        // The peer did nothing wrong when somebody removed a skipped file with bytes of the piece.
+        if e.starts_over() { continue }
         // With too little memory only this connection ends, not the torrent.
         let why: btorrent.Code = if padding { .InvalidPiece } else if e.fault.category == "system" && e.fault.code == std.os.ENOMEM { .NoMemory } else { .TorrentPaused }
         if l.slots.lookup(x.peer) is .Some(slot) { l.close(slot, btorrent.Fault.of(why), .Bittorrent, held, mut poller) }

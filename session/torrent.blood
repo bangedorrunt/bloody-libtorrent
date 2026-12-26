@@ -91,6 +91,9 @@ pub struct Torrent {
     pub times: btorrent.session.Times
     /// When the disk took no more bytes. Nothing is downloaded until it is tried again.
     pub disk_full: Option<u64>
+    /// Pieces that started over, each with a turn that ended so, until they pass. A block that a peer was still sending then says
+    /// that it came only afterwards.
+    pub over: Vec<(u32, u32)> = []
     /// Its lanes were told that connections run out.
     pub crowded: bool
     /// When connections last did.
@@ -257,6 +260,20 @@ priv const SECOND: u64 = 1_000_000_000
 /// seconds since 1970. 0 is never.
 @derive(Copy)
 pub struct Times { pub active: u64, pub finished: u64, pub seeding: u64, pub completed: i64, pub seen_complete: i64, pub told_complete: i64 = 0 }
+
+/// How many turns that are over are remembered. Only blocks that were on their way at that moment still ask for one.
+priv const MOST_OVER: u64 = 1024
+
+/// Whether that turn of a piece ended without the piece passing.
+fn Torrent.is_over(t: Torrent, piece: u32, turn: u32) -> bool { t.over.any({ x => x.0 == piece && x.1 == turn }) }
+
+/// Notes that a turn of a piece is over. False when that is known.
+fn Torrent.ends(mut t: Torrent, piece: u32, turn: u32) -> bool {
+    if t.is_over(piece, turn) { return false }
+    if t.over.len() >= MOST_OVER { let _ = t.over.try_remove(0) }
+    t.over.push((piece, turn))
+    true
+}
 
 /// Changes how many peers may be unchoked and connected. `None` is no limit.
 fn Torrent.set_peer_limits(mut t: Torrent, uploads: Option<u32>, connections: Option<u32>) {

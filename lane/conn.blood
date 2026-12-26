@@ -44,6 +44,8 @@ priv struct Arriving {
     spare: bool = false
     /// Another peer may finish it until more of it comes.
     parked: bool = false
+    /// All of it is in the files, and only the rest of the piece is still to do.
+    written: bool = false
     asked: btorrent.wire.Asked = .Never
     length: u32 = 0
 }
@@ -147,7 +149,7 @@ pub struct Conn {
     /// Bytes of its blocks in loads that are not settled.
     loaded: u64
     /// Blocks kept since the last event that says so.
-    kept: Vec<Lease>
+    kept: Vec<(Lease, u32)>
     /// What the session was told last.
     snubbed: bool
     haves: Vec<u32>
@@ -219,18 +221,18 @@ priv fn first_hash(h: btorrent.InfoHash, v2: bool) -> btorrent.Sha1Hash {
 }
 
 /// Notes that a block arrived and is kept.
-pub fn Conn.keep(mut c: Conn, piece: u32, block: u32) {
+pub fn Conn.keep(mut c: Conn, a: Arriving) {
     let n = c.kept.len()
-    if n > 0 && c.kept[n - 1].piece == piece && c.kept[n - 1].first + c.kept[n - 1].count == block {
-        c.kept[n - 1].count += 1
+    if n > 0 && c.kept[n - 1].1 == a.turn && c.kept[n - 1].0.piece == a.piece && c.kept[n - 1].0.first + c.kept[n - 1].0.count == a.block {
+        c.kept[n - 1].0.count += 1
     } else {
-        c.kept.push(Lease { piece, first: block, count: 1 })
+        c.kept.push((Lease { piece: a.piece, first: a.block, count: 1 }, a.turn))
     }
 }
 
 /// Says which blocks arrived. It comes before every event that depends on it.
 pub fn Conn.report(mut c: Conn, mut events: Vec<Event>) {
-    for lease in c.kept { events.push(.Arrived { peer: c.name, lease }) }
+    for (lease, turn) in c.kept { events.push(.Arrived { peer: c.name, lease, turn }) }
     c.kept.clear()
 }
 
@@ -426,9 +428,12 @@ priv fn Conn.give_up(mut c: Conn, a: Arriving, mut b: Bench) {
 fn Conn.accept(mut c: Conn, a: Arriving, content: Content, home: Home, start: u32, bytes: [u8], done: bool, mut b: Bench) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if !a.spare {
         if c.arrive(content, start, bytes, done, mut b) is .Err(x) {
-            if !x.is_busy() { fail c.spoil(home, x, mut b) }
-            c.stall.push(Stall { start, bytes: bytes.to_vec(), done, rest: [] })
-            return true
+            if x.is_busy() {
+                c.stall.push(Stall { start, bytes: bytes.to_vec(), done, rest: [] })
+                return true
+            }
+            if !x.starts_over() { fail c.spoil(home, x, mut b) }
+            c.start_over(home, x, mut b)
         }
         return false
     }
@@ -473,10 +478,22 @@ pub fn Conn.spoil(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Benc
         content.start_over(a.piece, a.turn)
         content.pieces.with({ mut p => p.release(a.piece, a.turn, a.block, false) })
     }
-    b.events.push(.DiskError { torrent: home.torrent, piece: a.piece, file: x.file, operation: x.operation, fault: x.fault.clone(), tries: home.count_tries() })
+    b.events.push(.DiskError { torrent: home.torrent, piece: a.piece, file: x.file, operation: x.operation, fault: x.fault.clone(), tries: home.count_tries(), turn: .Some(a.turn) })
     // With too little memory only this connection ends, not the torrent.
     if x.fault.category == "system" && x.fault.code == std.os.ENOMEM { return Failure { fault: btorrent.Fault.of(.NoMemory), operation: x.operation } }
     protocol(btorrent.Fault.of(.TorrentPaused))
+}
+
+/// Goes on after the arriving block's piece has to start over, because somebody removed a skipped file with bytes of it.
+/// The peer did nothing wrong. What still comes of the block is dropped, and the session asks for it again.
+priv fn Conn.start_over(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) {
+    let .Some(a) = c.arriving else { return }
+    c.arriving = .None
+    // The session has to hear that the block came, or it waits for it. After a failed check it knows.
+    if !a.written { c.keep(a) }
+    c.report(mut b.events)
+    lose(home, home.torrent, a, x, home.count_tries(), mut b)
+    if home.files() is .Some(content) { content.pieces.with({ mut p => p.release(a.piece, a.turn, a.block, false) }) }
 }
 
 /// Tries the bytes again that the disk was too busy for, and then what came after them.
@@ -484,9 +501,12 @@ pub fn Conn.resume(mut c: Conn, home: Home, t: btorrent.wire.Swarm, mut b: Bench
     let .Some(s) = c.stall.try_pop() else { return }
     if home.files() is .Some(content) && c.arriving is .Some(_) {
         if c.arrive(content, s.start, s.bytes, s.done, mut b) is .Err(x) {
-            if !x.is_busy() { fail c.spoil(home, x, mut b) }
-            c.stall.push(s)
-            return
+            if x.is_busy() {
+                c.stall.push(s)
+                return
+            }
+            if !x.starts_over() { fail c.spoil(home, x, mut b) }
+            c.start_over(home, x, mut b)
         }
     }
     if c.seed.len() > 0 { c.collect(s.rest, home, mut b)? } else { c.take(s.rest, home, t, mut b)? }
@@ -555,9 +575,10 @@ pub fn Conn.arrive(mut c: Conn, content: Content, start: u32, bytes: [u8], done:
         leaf.update(bytes[..n])
         a.leaf = .Some(leaf)
     }
+    a.written = done
     c.arriving = .Some(a)
     if !done { return .Ok(()) }
-    c.keep(a.piece, a.block)
+    c.keep(a)
     let torrent = c.torrent ?? btorrent.TorrentId { number: 0 }
     if b.warns && overflows(b.queued, (start - a.block * btorrent.BLOCK).to_u64() + bytes.len(), b.most_queued) { b.events.push(.Warned { torrent, warning: .TooHighDiskQueueLimit }) }
     let leaf: Option<btorrent.Sha256Hash> = .None

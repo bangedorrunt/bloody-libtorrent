@@ -95,7 +95,7 @@ fn Scene.work(mut s: Scene) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.s
 }
 
 /// Answers the second lane's next job with a write that failed.
-priv fn Scene.fail_next(mut s: Scene, fault: btorrent.Fault) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Scene.fail_next(mut s: Scene, fault: btorrent.Fault, operation: btorrent.Operation = .FileWrite) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let (task, _) = s.homes.crew.next(1)
     match move task {
         .Some(t) => {
@@ -104,7 +104,7 @@ priv fn Scene.fail_next(mut s: Scene, fault: btorrent.Fault) needs { std.sys.Net
                 .Write { load } => {
                     let x = move load
                     for i in 0..x.segs.len() { x.segs[i].fate = .Failed }
-                    x.failures.push((0, btorrent.disk.Failure { fault: fault.clone(), operation: .FileWrite, file: .Some(0) }))
+                    x.failures.push((0, btorrent.disk.Failure { fault: fault.clone(), operation, file: .Some(0) }))
                     s.homes.crew.answer(1, from, bytes, .Wrote { load: move x })
                 },
                 .Hash { home, owed } => s.homes.crew.answer(1, from, bytes, .Hashed { home: move home, owed, got: .Err(btorrent.disk.Failure { fault: fault.clone(), operation: .FileRead, file: .Some(0) }) }),
@@ -169,6 +169,36 @@ test "a write that failed never makes a piece pass, and its blocks come again" {
         assert s.send(Peer { number: 2 }, 0, [0, 1]) == 2
         s.work()
         assert s.heard() == "a0:2 p0 "
+    }
+}
+
+test "a piece that starts over because a skipped file was removed keeps its peers" {
+    provide { std.sys.Host, btorrent.device.System } {
+        let dir = std.r#test.TempDir.with_prefix("btorrent-crew")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let disk = btorrent.disk.Disk.new(btorrent.Settings {})
+        defer btorrent.disk.Disk.close(move disk)
+        let s = Scene.new(disk, dir.path())?
+        defer s.close()
+        let other = Peer { number: 2 }
+        s.meet(other)
+        assert s.send(SENDER, 0, [0]) == 1 && s.send(other, 0, [1]) == 1
+        s.fail_next(btorrent.Fault.system(std.sys.io_of(std.os.ENOENT, "")), .PartfileRead)
+        // The other block is still being written, and nobody else can send it before that is over.
+        assert s.send(SENDER, 0, [1]) == 0
+        s.work()
+        for i in 0..s.l.conns.len() { if s.l.conns[i].live { s.l.conns[i].report(mut s.l.b.events) } }
+        let (came, over): (Vec<u32>, Vec<u32>) = ([], [])
+        for e in s.l.b.events {
+            if e is .Arrived { turn, .. } { came.push(turn) }
+            if e is .DiskError { turn, .. } && turn is .Some(t) { over.push(t) }
+        }
+        // Both blocks say that they came for the turn that is over.
+        assert came.len() == 2 && over.len() == 1 && came == [over[0], over[0]]
+        assert !s.heard().contains("c")
+        assert s.send(SENDER, 0, [0]) == 1 && s.send(other, 0, [1]) == 1
+        s.work()
+        assert s.heard() == "a0:1 a0:1 p0 "
     }
 }
 

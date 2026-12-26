@@ -27,7 +27,7 @@ priv fn work_both(mut seed: Session, mut leech: Session, time: u64, done: str, m
     while std.sys.Clock.now() < end {
         let _ = seed.wait_alerts(1_000_000)?
         let there = false
-        for a in leech.wait_alerts(5_000_000)? { said.push(a.alert.name()); if a.alert.name() == done { there = true } }
+        for a in leech.wait_alerts(5_000_000)? { if a.alert is .PeerDisconnected { error, .. } && error == Fault.of(.TorrentPaused) { said.push("dropped") }; said.push(a.alert.name()); if a.alert.name() == done { there = true } }
         if there { return }
     }
 }
@@ -132,4 +132,99 @@ test "a finished file that is removed before the next one is wanted is no error"
             assert (when, removed(when)?) == (when, "errors 0, finished 2, $ends, two right")
         }
     }
+}
+
+/// Like [[work_both]], with a second peer.
+priv fn work_all(mut seed: Session, mut more: Session, mut leech: Session, time: u64, done: str, mut said: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+    let end = std.sys.Clock.now() + time
+    while std.sys.Clock.now() < end && !said.contains(done) {
+        work_both(mut seed, mut leech, 1_000_000, done, mut said)?
+        let _ = more.wait_alerts(1_000_000)?
+    }
+}
+
+/// What comes from the peers when the first file is removed.
+@derive(Copy, Eq, Show)
+priv enum Incoming {
+    /// The one piece that both files share.
+    Alone
+    /// Pieces of both files all at once, also those of the first one alone.
+    Among
+}
+
+/// Loads two files from one slow peer or from two, skips the first one half loaded and removes it. Answers what kept the
+/// second from coming at once.
+priv fn goes_on(peers: u32, what: Incoming) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-stays-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-stays")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let (size, piece, rate, later): (u64, u32, u64, u64) = match what {
+        .Alone => (1_500_000, 1048576, 1_500_000, 250_000_000),
+        .Among => (2_000_000, 65536, 2_000_000, 300_000_000),
+    }
+    let p = torrent_of(from.path(), [("t/one", size), ("t/two", size)], CreateOptions { format: .V1, piece_length: piece })?
+    let config = quiet()
+    config.settings.allow_multiple_connections_per_ip = true
+    config.settings.close_redundant_connections = false
+    // Over TCP a lane writes each block as it comes.
+    config.settings.enable_outgoing_utp = false
+    config.settings.enable_incoming_utp = false
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    let said: Vec<str> = []
+    let out: Vec<str> = []
+    scope {
+        let seed_work = fork { seed_lanes.run() }
+        defer seed_work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let (more, more_lanes) = start(config.clone())?
+        defer more_lanes.close()
+        scope {
+            let more_work = fork { more_lanes.run() }
+            defer more_work.join_ok()
+            defer more.stop()
+            let _ = more.add(p.clone())?
+            while more.listen_port() == 0 { let _ = more.wait_alerts(1_000_000)? }
+            let (leech, leech_lanes) = start(config.clone())?
+            defer leech_lanes.close()
+            scope {
+                let work = fork { leech_lanes.run() }
+                defer work.join_ok()
+                defer leech.stop()
+                let q = p.clone()
+                q.have_pieces = .None
+                q.save_path = to.path()
+                let t = leech.add(q)?.torrent
+                leech.set_limits(t, rate, 0)?
+                if what != .Among { leech.set_sequential_from(t, 0)? }
+                leech.connect_peer(t, std.sys.SocketAddr.localhost(seed.listen_port()))?
+                if peers == 2 { leech.connect_peer(t, std.sys.SocketAddr.localhost(more.listen_port()))? }
+                let end = std.sys.Clock.now() + 10_000_000_000
+                while leech.status(t)?.pieces.count() < 1 && std.sys.Clock.now() < end { work_all(mut seed, mut more, mut leech, 5_000_000, "", mut said)? }
+                work_all(mut seed, mut more, mut leech, later, "", mut said)?
+                if leech.peers(t)?.len() < peers.to_u64() { out.push("only ${leech.peers(t)?.len()} peers came") }
+                leech.set_file_priorities(t, [Priority.SKIP, Priority.NORMAL])?
+                work_all(mut seed, mut more, mut leech, 5_000_000_000, "file_prio", mut said)?
+                std.sys.Fs.remove(to.join("t/one")?)?
+                said = []
+                // Less than `min_reconnect_time`, after which a peer that was dropped would be called again.
+                work_all(mut seed, mut more, mut leech, 20_000_000_000, "torrent_finished", mut said)?
+                if !said.contains("torrent_finished") { out.push("not finished with ${leech.status(t)?.pieces.count()} pieces and ${leech.peers(t)?.len()} peers") }
+                for name in ["dropped", "torrent_error", "file_error"] { if said.contains(name) { out.push(name.clone()) } }
+                if std.sys.Fs.read(to.join("t/two")?)? != std.sys.Fs.read(from.join("t/two")?)? { out.push("t/two is wrong") }
+            }
+        }
+    }
+    std.text.join(out, ", ")
+}
+
+test "a single peer stays when a skipped file is removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Incoming.Alone, .Among] { assert (what, goes_on(1, what)?) == (what, "") } }
+}
+
+test "two peers stay when a skipped file is removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Incoming.Alone, .Among] { assert (what, goes_on(2, what)?) == (what, "") } }
 }

@@ -47,7 +47,7 @@ pub fn Content.put(c: Content, torrent: btorrent.TorrentId, piece: u32, data: [u
             c.start_over(piece, turn)
             c.pieces.with({ mut p => p.release(piece, turn, block, false) })
             // Padding that isn't zero is wrong data, not a fault of the disk.
-            b.events.push(if x.fault == btorrent.Fault.of(.FailedHashCheck) { .Failed { torrent, piece, from: [] } } else { .DiskError { torrent, piece, file: x.file, operation: x.operation, fault: x.fault.clone(), tries: std.u32.MAX } })
+            b.events.push(if x.fault == btorrent.Fault.of(.FailedHashCheck) { .Failed { torrent, piece, from: [], turn: .Some(turn) } } else { .DiskError { torrent, piece, file: x.file, operation: x.operation, fault: x.fault.clone(), tries: std.u32.MAX, turn: .Some(turn) } })
             break
         }
     }

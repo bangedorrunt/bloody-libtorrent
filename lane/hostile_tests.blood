@@ -302,7 +302,7 @@ priv fn overtaken(eager: bool, whole: bool) -> (Vec<str>, bool) needs { std.sys.
     let passed = false
     for e in std.mem.take(mut s.l.b.events) {
         match e {
-            .Arrived { peer, lease } => for b in lease.first..lease.first + lease.count { said.push("${if peer == peers[0] { "1" } else { "2" }} brought $b") },
+            .Arrived { peer, lease, .. } => for b in lease.first..lease.first + lease.count { said.push("${if peer == peers[0] { "1" } else { "2" }} brought $b") },
             .Wasted { peer, request, asked } => said.push("${if peer == peers[0] { "1" } else { "2" }} wasted ${request.length}"),
             .Passed { .. } => { passed = true },
             _ => {},
