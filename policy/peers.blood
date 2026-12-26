@@ -184,7 +184,7 @@ priv struct History {
     freed: u8 = 0
     recall: bool = false
     parole: bool = false
-    /// The second in which we hung up on it ourselves, so that it is due at once. 0 if we didn't.
+    /// The second in which we hung up on it ourselves or it fell silent, so that it is due at once. 0 for any other end.
     spared: u32 = 0
 }
 
@@ -894,7 +894,7 @@ pub fn PeerList.closed(mut l: PeerList, p: Known, peer: btorrent.lane.Peer, how:
         h.recalls += 1
     }
     if recalled { h.freed += 1 }
-    h.spared = if how.ours { (now / 1_000_000_000).to_u32() } else { 0 }
+    h.spared = if how.ours || useful { (now / 1_000_000_000).to_u32() } else { 0 }
     if how.never || how.ours || useful || recalled || (how.again && h.again < 2) {
         if !how.never && !how.ours && !useful && !recalled { h.again += 1 }
         let rewind = std.num.min(rules.retry_after * rules.max_failures.to_u64(), 65535)
@@ -966,8 +966,8 @@ pub fn PeerList.retry_all(mut l: PeerList) {
     l.idle = 0
 }
 
-/// Peers that are due at once because we hung up on them ourselves wait like any other from now on, counted from when we did.
-/// For when we go another way, so that they don't see both addresses right after each other.
+/// Peers that are due at once because we hung up on them ourselves or they fell silent wait like any other from now on, counted
+/// from that moment. For when we go another way, so that they don't see both addresses right after each other.
 pub fn PeerList.wait_again(mut l: PeerList, now: u64) {
     let s = l.clock(now)
     for slot in l.history.keys() {

@@ -627,9 +627,9 @@ test "a peer that sends bad pieces is put on parole and then banned" {
     check_counts(d, 2, 0)
 }
 
-test "a peer that we hung up on is due at once, and waits out its minute after we go another way" {
+test "a peer that we hung up on or that fell silent is due at once, and waits out its minute after we go another way" {
     let second: u64 = 1_000_000_000
-    for how in [Ended { ours: true }, Ended { never: true }] {
+    for how in [Ended { ours: true }, Ended { lost: true, down: 5000 }, Ended { never: true }] {
         for reroutes in [false, true] {
             let d = desk(1)
             let p = d.add(sock("9.9.9.9", 80))
@@ -637,7 +637,7 @@ test "a peer that we hung up on is due at once, and waits out its minute after w
             d.l.closed(p, peer, how, d.rules, NOW + 100 * second, mut d.erased)
             if reroutes { d.l.wait_again(NOW + 120 * second) }
             // The proxy failed the other one, so it may be called at once by another.
-            let waits = reroutes && how.ours
+            let waits = reroutes && !how.never
             assert d.l.next(d.rules, NOW + 121 * second, mut d.erased) == if waits { Option.None } else { Option.Some(p) }
             assert !waits || (d.l.next(d.rules, NOW + 158 * second, mut d.erased) is .None && d.l.next(d.rules, NOW + 162 * second, mut d.erased) == .Some(p))
         }
