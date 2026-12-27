@@ -31,6 +31,8 @@ pub struct Link {
     pub busy: u64 = 0
     /// If it closes before the handshake is done, connect again at once.
     pub again: bool
+    /// How we greeted a peer that may be greeted either way: encrypted or not.
+    pub greeting: Option<bool> = .None
     /// The proxy failed it, and not the peer.
     pub blameless: bool
     /// It was called over TCP first, and may speak uTP.

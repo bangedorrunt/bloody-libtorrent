@@ -73,7 +73,7 @@ fn Session.entry_of(s: Session, i: u64, k: btorrent.session.Link) -> btorrent.po
     if k.known is .Some(x) && s.torrents[i].peers.get(x) is .Some(e) { return e }
     btorrent.policy.PeerEntry {
         known: btorrent.policy.Known { number: 0 }, address: .Ip(k.address), source: PeerSource { incoming: !k.outgoing }, failures: 0, hash_failures: 0, trust: 0,
-        connectable: false, seed: false, upload_only: false, encryption: false, utp: false, utp_confirmed: false, holepunch: false, v2: false, rtc: false, banned: false, parole: false, link: .None,
+        connectable: false, seed: false, upload_only: false, encryption: false, sealed: false, utp: false, utp_confirmed: false, holepunch: false, v2: false, rtc: false, banned: false, parole: false, link: .None,
     }
 }
 
@@ -271,7 +271,9 @@ fn Session.connect_to(mut s: Session, i: u64, p: btorrent.policy.PeerEntry, punc
     let before = s.torrents[i].peers.linked(p.known, move link, now)
     s.adopt(peer, p.known, before ?? (0, 0))
     if s.links.index(peer) is .Some(k) {
-        s.links.list[k].again = opening.reconnect || punch
+        // One that was called encrypted because it hung up is not called a third time.
+        s.links.list[k].again = (opening.reconnect && !p.sealed) || punch
+        if !ssl && !punch && s.config.settings.quick_encryption && s.config.settings.out_enc_policy == .Enabled { s.links.list[k].greeting = .Some(opening.encrypt) }
         s.links.list[k].punched = punch
         s.links.list[k].tcp_led = fallback is .Some(_) && !btorrent.lane.is_utp(way)
         s.classify(k)
@@ -417,6 +419,17 @@ priv fn Session.room_for(mut s: Session, i: u64, peer: btorrent.lane.Peer, addre
     let limit = s.classes.connection_limit(classes, most)
     s.classes.leave_all(mut classes)
     btorrent.policy.admit(peers, us.rank(address), most, limit)
+}
+
+/// Whether a peer hung up on our greeting because it takes only encrypted ones, as far as we can tell: over uTP it may
+/// say why it leaves. Never true twice for a peer.
+fn Session.wants_encryption(s: Session, k: u64, id: Option<PeerId>, operation: Operation, reason: u16) -> bool {
+    let link = s.links.list[k]
+    // Where TCP was only faster than uTP, it is called again at once anyway, and encrypted. When we go another way, it would
+    // see both addresses right after each other.
+    if s.rerouting || link.outran || link.greeting != .Some(false) || !link.connected || id is .Some(_) || link.id is .Some(_) || !(operation is .SockRead | .SockWrite) { return false }
+    if reason != 0 && reason != btorrent.wire.CloseReason.ProtocolBlocked.number() { return false }
+    if link.known is .Some(known) && s.torrent_of(k) is .Some(i) && s.torrents[i].peers.get(known) is .Some(p) { !p.sealed } else { false }
 }
 
 /// A peer hung up before the handshake. If TCP was only faster or first, the peer may still speak uTP.

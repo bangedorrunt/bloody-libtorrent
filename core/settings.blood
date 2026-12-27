@@ -721,6 +721,8 @@ pub struct Settings {
     pub dht_quick_start: bool = true
     /// Asks a new peer for 16 blocks at first instead of 4 and for more in batches, asks each peer for two metadata blocks at once, and gives blocks that a peer stopped sending or sends slowly to one that has nothing to do. Without it, requests grow from 4 and go out one by one, a late block stays with its peer while its piece has others to ask for, and nobody else gets it before the end, as in libtorrent.
     pub quick_requests: bool = true
+    /// Calls a peer again at once, encrypted, when it hangs up on a hello without encryption. Once for each peer, and only while `out_enc_policy` allows both. libtorrent waits for `min_reconnect_time`.
+    pub quick_encryption: bool = true
     /// Pieces with a deadline go to the peers that would deliver them soonest, a fast peer races a slow one for the
     /// end of them, and other requests make way for each that would come too late. When off, all of that is as in
     /// libtorrent: only the first deadline takes requests back, and the first pieces are random all the same.
@@ -763,6 +765,7 @@ pub fn Settings.like_libtorrent(mut s: Settings) {
     s.connect_race_delay = 0
     s.interleave_pieces = false
     s.quick_requests = false
+    s.quick_encryption = false
     s.deadline_race = false
     s.urlseed_urgent_connection = false
     s.follow_links = true
@@ -1082,6 +1085,7 @@ pub fn Settings.names() -> Vec<SettingName> {
     out.push(SettingName { name: "max_webtorrent_offers", kind: .Number })
     out.push(SettingName { name: "ascii_names", kind: .Flag })
     out.push(SettingName { name: "quick_requests", kind: .Flag })
+    out.push(SettingName { name: "quick_encryption", kind: .Flag })
     out.push(SettingName { name: "deadline_race", kind: .Flag })
     out.push(SettingName { name: "urlseed_urgent_connection", kind: .Flag })
     out.push(SettingName { name: "follow_links", kind: .Flag })
@@ -1211,6 +1215,7 @@ pub fn Settings.flag(s: Settings, name: str) -> Option<bool> {
         "apply_filter_to_dht" => .Some(s.apply_filter_to_dht),
         "ascii_names" => .Some(s.ascii_names),
         "quick_requests" => .Some(s.quick_requests),
+        "quick_encryption" => .Some(s.quick_encryption),
         "deadline_race" => .Some(s.deadline_race),
         "urlseed_urgent_connection" => .Some(s.urlseed_urgent_connection),
         "utp_quick_recovery" => .Some(s.utp_quick_recovery),
@@ -1294,6 +1299,7 @@ pub fn Settings.set_flag(mut s: Settings, name: str, value: bool) -> bool {
         "apply_filter_to_dht" => { s.apply_filter_to_dht = value },
         "ascii_names" => { s.ascii_names = value },
         "quick_requests" => { s.quick_requests = value },
+        "quick_encryption" => { s.quick_encryption = value },
         "deadline_race" => { s.deadline_race = value },
         "urlseed_urgent_connection" => { s.urlseed_urgent_connection = value },
         "utp_quick_recovery" => { s.utp_quick_recovery = value },

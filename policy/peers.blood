@@ -87,8 +87,10 @@ pub enum Arrival {
 /// disk or the computer may have stood still for so long that the peer gave us up. If it had sent data, it is due at once.
 /// refused says that it took a uTP connection and hung up before the handshake. A peer from an earlier session may hold a
 /// connection to the program that ran then, and lets go of it after some seconds. So it is called sooner, twice.
+/// sealed says that we greeted it encrypted, and unsealed that it hung up on a greeting that was not: then it is due at once,
+/// but only if it was never greeted encrypted.
 @derive(Copy, Eq)
-pub struct Ended { pub failed: bool = false, pub again: bool = false, pub never: bool = false, pub ours: bool = false, pub lost: bool = false, pub refused: bool = false, pub down: u64 = 0, pub up: u64 = 0 }
+pub struct Ended { pub failed: bool = false, pub again: bool = false, pub never: bool = false, pub ours: bool = false, pub lost: bool = false, pub refused: bool = false, pub sealed: bool = false, pub unsealed: bool = false, pub down: u64 = 0, pub up: u64 = 0 }
 
 /// All the list has on one peer.
 @derive(Eq)
@@ -104,6 +106,8 @@ pub struct PeerEntry {
     pub seed: bool
     pub upload_only: bool
     pub encryption: bool
+    /// It had its encrypted greeting, or is about to have it.
+    pub sealed: bool
     pub utp: bool
     pub utp_confirmed: bool
     pub holepunch: bool
@@ -183,8 +187,9 @@ priv struct History {
     /// How often it was because it had let go of one, and whether it has to be after this call.
     freed: u8 = 0
     recall: bool = false
+    sealed: bool = false
     parole: bool = false
-    /// The second in which we hung up on it ourselves or it fell silent, so that it is due at once. 0 for any other end.
+    /// The second in which its last connection ended, if it is due sooner than others because of how that ended. 0 otherwise.
     spared: u32 = 0
 }
 
@@ -889,18 +894,20 @@ pub fn PeerList.closed(mut l: PeerList, p: Known, peer: btorrent.lane.Peer, how:
     let useful = how.lost && how.down > 0
     let recalled = h.recall && !how.failed && l.records[slot].flags & UTP_CONFIRMED == 0
     h.recall = false
-    if how.refused && !recalled && !how.again && h.recalls < 2 && l.records[slot].flags & RESUME != 0 && l.records[slot].flags & UTP_CONFIRMED == 0 && l.sooner.len() < SOONER {
+    let unsealed = how.unsealed && !h.sealed
+    h.sealed = h.sealed || how.sealed || how.unsealed
+    if how.refused && !recalled && !unsealed && !how.again && h.recalls < 2 && l.records[slot].flags & RESUME != 0 && l.records[slot].flags & UTP_CONFIRMED == 0 && l.sooner.len() < SOONER {
         l.sooner.push((p, now + LETS_GO[h.recalls.to_u64()]))
         h.recalls += 1
     }
     if recalled { h.freed += 1 }
-    h.spared = if how.ours || useful { (now / 1_000_000_000).to_u32() } else { 0 }
-    if how.never || how.ours || useful || recalled || (how.again && h.again < 2) {
-        if !how.never && !how.ours && !useful && !recalled { h.again += 1 }
+    h.spared = if how.ours || useful || unsealed { (now / 1_000_000_000).to_u32() } else { 0 }
+    if how.never || how.ours || useful || recalled || unsealed || (how.again && h.again < 2) {
+        if !how.never && !how.ours && !useful && !recalled && !unsealed { h.again += 1 }
         let rewind = std.num.min(rules.retry_after * rules.max_failures.to_u64(), 65535)
         l.records[slot].last = earlier(s, rewind.to_u16())
     }
-    if h.down_kib > 0 || h.up_kib > 0 || h.again > 0 || h.recalls > 0 || h.freed > 0 || h.spared > 0 || l.history.contains(slot) { l.history.insert(slot, h) }
+    if h.down_kib > 0 || h.up_kib > 0 || h.again > 0 || h.recalls > 0 || h.freed > 0 || h.spared > 0 || h.sealed || l.history.contains(slot) { l.history.insert(slot, h) }
     let f = l.records[slot].flags & ~CONNECTED
     if how.failed && f & FAILURES < FAILURES { f += 1 }
     l.put(slot, f)
@@ -966,8 +973,8 @@ pub fn PeerList.retry_all(mut l: PeerList) {
     l.idle = 0
 }
 
-/// Peers that are due at once because we hung up on them ourselves or they fell silent wait like any other from now on, counted
-/// from that moment. For when we go another way, so that they don't see both addresses right after each other.
+/// Peers that are due sooner because of how their last connection ended wait like any other from now on, counted from that
+/// moment. For when we go another way, so that they don't see both addresses right after each other.
 pub fn PeerList.wait_again(mut l: PeerList, now: u64) {
     let s = l.clock(now)
     for slot in l.history.keys() {
@@ -1101,6 +1108,7 @@ priv fn PeerList.entry(l: PeerList, slot: u32) -> PeerEntry {
         seed: f & SEED != 0,
         upload_only: f & (SEED | UPLOAD_ONLY | MAYBE_UPLOAD_ONLY) != 0,
         encryption: f & ENCRYPTION != 0,
+        sealed: h.sealed,
         utp: f & UTP != 0,
         utp_confirmed: f & UTP_CONFIRMED != 0,
         holepunch: f & HOLEPUNCH != 0,

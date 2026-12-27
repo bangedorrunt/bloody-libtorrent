@@ -30,6 +30,7 @@ Decisions about peers and torrents: which addresses are allowed, who to connect 
 
 ## Differences from libtorrent
 
+- **Another call for a peer that takes only encrypted connections.** With `out_enc_policy` at its default a peer is greeted without encryption first. When it hangs up on that, or says over uTP that it leaves for this reason (13), it is called again at once and encrypted. That happens once for each peer, and never for SSL torrents, WebRTC or hole punching. `quick_encryption` turns it off.
 - **More attempts for a torrent in need.** libtorrent tries 30 peers at once (`torrent_connect_boost`) and then 30 a second. When most of them never answer, a stream waits for that. btorrent tries twice as many again after `connect_race_delay` (250 ms), and doubles that every 250 ms. It stops once 10 peers answered or half of `connections_limit` is in use. Only torrents without metadata, or with a deadline on a piece, do this. 0 turns it off and leaves libtorrent's pace. Until the first 5 MiB from a magnet on the network `goal`, in seconds, two rounds of 14 runs each:
 
   | Peers the tracker names | Of them alive | With the race | Without | libtorrent 2.1.2, TCP only |

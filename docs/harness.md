@@ -45,7 +45,7 @@ Both clients run with the same settings. `reference settings fetch 127.0.0.1:700
 
 What stays different, on purpose:
 
-- `user_agent` and `peer_fingerprint` name the client. `tracker_race_delay`, `utp_fallback_delay`, `quick_requests`, `deadline_race`, `urlseed_urgent_connection`, `ascii_names` and `follow_links` exist only in btorrent and keep their defaults.
+- `user_agent` and `peer_fingerprint` name the client. `tracker_race_delay`, `utp_fallback_delay`, `quick_requests`, `quick_encryption`, `deadline_race`, `urlseed_urgent_connection`, `ascii_names` and `follow_links` exist only in btorrent and keep their defaults.
 - libtorrent gets the seeds with `connect_peer`, btorrent in the parameters of the torrent.
 - For the first 5 MiB, libtorrent gets a deadline for each piece, 100 ms apart, and downloads the rest in order. btorrent has a call for a range, `want_range`, and picks the rest as usual.
 - libtorrent says a torrent is finished before its last writes are done, so its client also waits for `cache_flushed_alert`.

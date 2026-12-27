@@ -183,6 +183,63 @@ test "a peer that takes only encrypted connections is reached at the second try"
     }
 }
 
+test "a peer that hangs up on a plain hello is called again at once, encrypted, unless quick_encryption is off" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for (tcp, utp) in [(true, true), (true, false), (false, true)] {
+            for quick in [true, false] {
+                let seed = Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0", in_enc_policy: .Forced }
+                let leech = Settings { quick_encryption: quick, enable_outgoing_tcp: tcp, enable_outgoing_utp: utp, ..seed.clone() }
+                let (said, status) = meet_for(Meeting { seed, leech }, if quick { 20_000_000_000 } else { 1_500_000_000 })?
+                let calls = said.count({ a => a is .PeerConnect { .. } })
+                assert (status.state == .Seeding, calls) == (quick, if quick { 2u64 } else { 1u64 })
+            }
+        }
+    }
+}
+
+test "a peer that hangs up on every hello is called once more and then left in peace" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for (policy, calls) in [(EncryptionPolicy.Enabled, 2u32), (.Disabled, 1), (.Forced, 1)] {
+            let set = Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0", enable_outgoing_utp: false, out_enc_policy: policy }
+            assert mute_peer(set, 2_500_000_000)?.0 == calls
+        }
+    }
+}
+
+test "a peer that says over uTP that it left for another reason is not called again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let set = Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0", enable_outgoing_tcp: false }
+        let (s, lanes) = start(Config { settings: set.clone(), lanes: 1 })?
+        defer lanes.close()
+        scope {
+            let work = fork { lanes.run() }
+            defer work.join_ok()
+            defer s.stop()
+            let (other, more_lanes) = start(Config { settings: set, lanes: 1 })?
+            defer more_lanes.close()
+            scope {
+                let more = fork { more_lanes.run() }
+                defer more.join_ok()
+                defer other.stop()
+                // It has a torrent, but not the one it is asked for.
+                let _ = other.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [8; 20] })), save_path: "/tmp" })?
+                while other.listen_port() == 0 { let _ = other.wait_alerts(1_000_000)? }
+                let _ = s.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [9; 20] })), save_path: "/tmp", peers: [std.sys.SocketAddr.localhost(other.listen_port())] })?
+                let (calls, reasons): (u32, Vec<u16>) = (0, [])
+                let end = std.sys.Clock.now() + 2_000_000_000
+                while std.sys.Clock.now() < end {
+                    let _ = other.wait_alerts(1_000_000)?
+                    for a in s.wait_alerts(1_000_000)? {
+                        if a.alert is .PeerConnect { .. } { calls += 1 }
+                        if a.alert is .PeerDisconnected { reason, .. } { reasons.push(reason) }
+                    }
+                }
+                assert calls == 1 && reasons == [btorrent.wire.CloseReason.InvalidInfoHash.number()]
+            }
+        }
+    }
+}
+
 test "a peer that sends bad pieces is banned and not called again" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, status) = meet_for(Meeting { seed: direct(), leech: direct(), spoil: true }, 3_000_000_000)?
@@ -814,6 +871,8 @@ test "a peer is called again at once when uTP was what failed, whatever min_reco
         set.utp_fallback_delay = 0
         set.utp_connect_timeout = 300
         set.utp_syn_resends = 1
+        // It would get an encrypted call over TCP as well.
+        set.quick_encryption = false
         // Once over uTP and right after it over TCP. After that it has to wait.
         let went = mute_peer(set, 2_500_000_000)?
         assert went == (1, 1)

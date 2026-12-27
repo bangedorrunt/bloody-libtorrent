@@ -588,6 +588,25 @@ test "a connection that is to be tried again is due at once, twice" {
     assert d.l.next(d.rules, t, mut d.erased).is_none()
 }
 
+test "a peer that hung up on a plain greeting is due at once, unless it had an encrypted one before" {
+    for (first, due) in [(Ended { unsealed: true }, true), (Ended { sealed: true }, false), (Ended {}, false)] {
+        let d = desk(1)
+        let p = d.add(sock("9.9.9.9", 80))
+        let t = NOW + 3_600_000_000_000
+        let ends: [Ended; 3] = [first, Ended { unsealed: true }, Ended { unsealed: true }]
+        let calls: u32 = 0
+        for how in ends {
+            if d.l.next(d.rules, t, mut d.erased) is .None { break }
+            calls += 1
+            let peer = d.number()
+            let _ = d.l.linked(p, Link { peer, remote: at("9.9.9.9", 80), local: at("1.1.1.1", 1), outgoing: true }, t)
+            d.l.closed(p, peer, how, d.rules, t, mut d.erased)
+        }
+        assert calls == if due { 2 } else { 1 }
+        assert d.l.next(d.rules, t + 60_000_000_000, mut d.erased) == .Some(p)
+    }
+}
+
 test "times stay right when the clock is set back" {
     let d = desk(1)
     let p = d.add(sock("9.9.9.9", 80))
@@ -629,7 +648,7 @@ test "a peer that sends bad pieces is put on parole and then banned" {
 
 test "a peer that we hung up on or that fell silent is due at once, and waits out its minute after we go another way" {
     let second: u64 = 1_000_000_000
-    for how in [Ended { ours: true }, Ended { lost: true, down: 5000 }, Ended { never: true }] {
+    for how in [Ended { ours: true }, Ended { lost: true, down: 5000 }, Ended { unsealed: true }, Ended { never: true }] {
         for reroutes in [false, true] {
             let d = desk(1)
             let p = d.add(sock("9.9.9.9", 80))
