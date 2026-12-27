@@ -74,11 +74,20 @@ priv fn fill(h: Home, layout: btorrent.FileLayout, spoil: Option<u32>) needs { s
     }
 }
 
-/// A port nothing listens on. The probe is closed before the lane opens it.
+/// A port that nobody has over TCP or UDP. The probes are closed before the lane opens it.
 priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
-    let probe = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_port: !(std.os.target() is .Windows) })?
-    defer std.sys.Net.close_quiet(move probe)
-    std.sys.Net.local_port(probe)?
+    loop {
+        let probe = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_port: !(std.os.target() is .Windows) })?
+        defer std.sys.Net.close_quiet(move probe)
+        let port = std.sys.Net.local_port(probe)?
+        let other = std.sys.Net.socket(.V4, .Datagram)?
+        defer std.sys.Net.close_quiet(move other)
+        match (try std.sys.Net.bind(other, std.sys.SocketAddr.localhost(port))) {
+            .Ok(_) => { return port },
+            // Another program has it over UDP, or another test. Windows may also say that access to such a port is denied.
+            .Err(e) => if e != std.sys.io_of(std.os.EADDRINUSE, "") && !(std.os.target() is .Windows && e == std.sys.io_of(std.os.EACCES, "")) { fail e },
+        }
+    }
 }
 
 /// Takes the files from the lanes again and again, as moving or renaming them does.
@@ -256,8 +265,8 @@ test "a piece with one wrong byte fails its check" {
 }
 
 /// What a lane did when told to open four sockets. `ports` are those it listens on, and `reached` says that
-/// the peer it should connect to heard from it.
-priv struct Openings { refused: u32 = 0, ports: Vec<btorrent.Transport> = [], reached: bool = false, faults: Vec<btorrent.Fault> = [] }
+/// the peer it should connect to heard from it. `said` has each answer of the lane in words.
+priv struct Openings { refused: u32 = 0, ports: Vec<btorrent.Transport> = [], reached: bool = false, faults: Vec<btorrent.Fault> = [], said: Vec<str> = [] }
 
 /// Tells a lane to open four sockets, and answers how many it refused to open and how many it opened.
 priv fn refusals(settings: Option<btorrent.Settings>) -> (u32, u32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
@@ -284,12 +293,19 @@ priv fn openings(settings: Option<btorrent.Settings>) -> Openings needs { std.sy
     while side.events.try_recv() is .Ok(batch) {
         for e in batch {
             match e {
-                .ListenFailed { .. } => { out.refused += 1 },
+                .ListenFailed { address, transport, fault, .. } => {
+                    out.refused += 1
+                    out.said.push("$transport at $address did not open: $fault")
+                },
                 .Closed { fault, .. } => {
                     out.refused += 1
+                    out.said.push("a peer was closed: $fault")
                     out.faults.push(fault.clone())
                 },
-                .Listening { transport, .. } => out.ports.push(transport),
+                .Listening { address, transport } => {
+                    out.ports.push(transport)
+                    out.said.push("$transport opened at $address")
+                },
                 _ => {},
             }
         }
@@ -322,6 +338,7 @@ test "before a lane knows its proxy it opens only the UDP port that a relay need
     provide { std.sys.Host, btorrent.device.System } {
         for kind in [btorrent.ProxyType.Socks4, .Socks5, .Socks5Password, .Http, .HttpPassword] {
             let o = openings(.Some(btorrent.Settings { proxy_type: kind, proxy_hostname: "proxy.example", proxy_port: 1080 }))?
+            std.sys.Stdio.eprintln("$kind: ${o.said}, peer reached: ${o.reached}")
             assert o.ports == [btorrent.Transport.Utp]
             assert o.refused == 3
             assert !o.reached
