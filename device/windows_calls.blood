@@ -13,6 +13,8 @@ priv const WHOLE: i32 = 14
 /// `FileAllocationInfo` and `FileEndOfFileInfo`.
 priv const ALLOCATION: i32 = 5
 priv const END_OF_FILE: i32 = 6
+/// `FileStandardInfo`: the space it takes, its length, its links, whether it is to be deleted, and whether it is a folder.
+priv const STANDARD: i32 = 1
 
 /// Windows notes the mark, but writes it into packets only where an administrator allows programs to.
 priv fn mark_on_windows(fd: std.os.Fd, dscp: u8) needs { Sys } fails { std.os.Errno } { set_either(fd, TOS, TCLASS, (dscp & 63).to_i32() << 2)? }
@@ -39,6 +41,14 @@ priv fn allocate_on_windows(fd: std.os.Fd, size: u64) needs { Sys } fails { std.
             if (std.os.with_win32_handle(fd.borrow(), |h| Sys.tell_of_file(h, kind, raw, 8)) ?? 0) == 0 { fail refused_by_windows() }
         }
     }
+}
+
+priv fn is_deleted_on_windows(fd: std.os.Fd) -> bool needs { Sys } {
+    if std.os.target() is .Windows {
+        let raw: [u8; 24] = [0; 24]
+        return (std.os.with_win32_handle(fd.borrow(), |h| Sys.ask_of_file(h, STANDARD, mut raw, 24)) ?? 0) != 0 && raw[20] != 0
+    }
+    false
 }
 
 /// The error of the call before, as the number that Blood has for it.

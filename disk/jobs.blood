@@ -151,6 +151,16 @@ priv fn look_at(s: Store, file: u32) -> Option<std.sys.Stat> needs { std.sys.Fs 
     io(try look_below(base, name, s.links), .FileStat, if file == PART_FILE { .None } else { .Some(file) })?
 }
 
+/// Like [[look_at]] for a file that we may have open. Windows can keep the name of one that somebody deleted until every
+/// program has closed it, and tells of it only what the folder says, without a number. A file that is only held open or that
+/// cannot be looked at is not taken for deleted.
+priv fn look_past_deleted(s: Store, file: u32) -> Option<std.sys.Stat> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let there = try look_at(s, file)
+    let known = there is .Ok(x) && (x.is_none() || x is .Some(st) && st.file_id().is_some())
+    if !known && s.files.with({ f => files_lost(f, s.id, file) }) { return .None }
+    there?
+}
+
 /// What is at `name` below `base`, or `None` when that or a folder on the way is missing.
 priv fn look_below(base: str, name: str, links: bool) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
     match move (try parent_of(base, name, false, links)) {
@@ -383,7 +393,7 @@ priv fn change_each(s: Store, priorities: [btorrent.Priority], spares: Map<u32, 
             // Its bytes go to its own place again. Those of other files are still in the part file.
             s.renewed.with { mut r => r.retain(|at, _| at >> 32 != file.to_u64()) }
         } else if !was && now {
-            if look_at(s, file)? is .None {
+            if look_past_deleted(s, file)? is .None {
                 // Bytes that it had are gone.
                 if !bit(s.parted, file) && is_begun(s, file) { set_bit(s.sized, file) }
                 set_bit(s.parted, file)
@@ -397,7 +407,7 @@ priv fn change_each(s: Store, priorities: [btorrent.Priority], spares: Map<u32, 
 priv fn want(s: Store, file: u32, spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut foreign: Vec<u32>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     // One that was here and that somebody removed has to come again, also the blocks of pieces that have not passed.
     let begun = s.layout.files[file].size > 0 && (bit(s.sized, file) || !bit(s.parted, file) && is_begun(s, file))
-    let gone = begun && look_at(s, file)? is .None
+    let gone = begun && look_past_deleted(s, file)? is .None
     // Until the check, its bytes go to the part file and are read from there.
     if gone { set_bit(s.parted, file) }
     if gone || bit(s.parted, file) && !can_take_out(s, file)? { foreign.push(file) } else if bit(s.parted, file) && has_any_slot(s, file)? { moved.push(take_out(s, file, spares)?) } else {

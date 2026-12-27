@@ -663,7 +663,7 @@ pub fn finish(content: Content, torrent: btorrent.TorrentId, a: Arriving, move f
 }
 
 /// Looks whether the piece's files are still there before it passes. When a job has them, all of it is read again later.
-priv fn confirm(content: Content, torrent: btorrent.TorrentId, a: Arriving, mut b: Bench) needs { std.sys.Fs } fails { btorrent.disk.Failure } {
+priv fn confirm(content: Content, torrent: btorrent.TorrentId, a: Arriving, mut b: Bench) needs { std.sys.Fs, btorrent.device.Device } fails { btorrent.disk.Failure } {
     if (try content.store.confirm(a.piece)) is .Err(e) {
         if e.is_busy() { b.owed.push(Owed { torrent, from: a, first: 0, count: 0, sha: Digest.new() }) }
         fail e.clone()

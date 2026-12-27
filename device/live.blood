@@ -94,6 +94,8 @@ pub shareable extern service Sys {
     @target(os: "windows")
     fn length_of_file(file: u64, mut length: i64) -> i32 = "GetFileSizeEx";
     @target(os: "windows")
+    fn ask_of_file(file: u64, what: i32, @ptr mut value: [u8], len: u32) -> i32 = "GetFileInformationByHandleEx";
+    @target(os: "windows")
     fn tell_of_file(file: u64, what: i32, @ptr value: [u8], len: u32) -> i32 = "SetFileInformationByHandle";
     fn send(fd: i32, bytes: [u8], flags: i32) -> i64 fails { std.os.Errno } = "send";
     fn recv(fd: i32, mut into: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv";
@@ -831,6 +833,7 @@ pub layer Device.Live: Device needs { Sys, std.os.Libc, std.sys.Net } {
     fn allocate(fd: std.os.Fd, size: u64) fails { std.sys.IoError } {
         try { if std.os.target() is .Windows { allocate_on_windows(fd, size)? } else { std.os.preallocate(fd, size)? } } catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
     }
+    fn is_deleted(fd: std.os.Fd) -> bool { is_deleted_on_windows(fd) }
     fn allow_trust() fails { std.sys.IoError } {
         if std.os.target() is .Windows {
             let token: u64 = 0

@@ -152,6 +152,9 @@ pub shareable service Device default Device.None {
     fn allocate(fd: std.os.Fd, size: u64) fails { std.sys.IoError };
     /// Lets files that are opened from then on take `trust_length`. Windows lets only administrators do so.
     fn allow_trust() fails { std.sys.IoError };
+    /// Whether somebody deleted this open file, which only Windows is asked. Its name can stay there until every program
+    /// has closed it.
+    fn is_deleted(fd: std.os.Fd) -> bool;
     /// Has Windows count the first `size` bytes of a file as written, so that it never fills them with zeros. Until
     /// they are written, the file shows what was on that part of the disk before. No other system can do this.
     fn trust_length(fd: std.os.Fd, size: u64) fails { std.sys.IoError };
@@ -212,6 +215,7 @@ pub layer Device.None: Device needs { std.sys.Net } {
     fn receive_batch(fd: std.os.Fd, mut into: [u8], mut packets: [Packet]) -> u64 fails { std.sys.IoError } { receive_singly(fd, mut into, mut packets)? }
     fn allocate(_fd: std.os.Fd, _size: u64) fails { std.sys.IoError } { fail unsupported() }
     fn allow_trust() fails { std.sys.IoError } { fail unsupported() }
+    fn is_deleted(_fd: std.os.Fd) -> bool { false }
     fn trust_length(_fd: std.os.Fd, _size: u64) fails { std.sys.IoError } { fail unsupported() }
     fn skip_access_time(_fd: std.os.Fd) fails { std.sys.IoError } { fail unsupported() }
     fn no_copy_on_write(_fd: std.os.Fd) fails { std.sys.IoError } { fail unsupported() }

@@ -170,7 +170,7 @@ pub fn Store.flush(s: Store) needs { std.sys.Fs } fails { Failure } {
 
 /// Fails when somebody removed a file of the piece meanwhile. While it is open nothing else would notice, and all of it would
 /// count. It looks at the last piece of each file, and now and then before. Call it before the piece passes. Of two that pass at the same moment, one sees the other.
-pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs } fails { Failure } {
+pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if s.has(piece) { return }
     gate_enter(s.gate)?
     defer gate_leave(s.gate)
@@ -186,7 +186,7 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs } fails { Failure 
         let skipped = s.priority(x.file) == btorrent.Priority.SKIP
         if !skipped && !is_ending(s, x.file) && !is_due(s, x.file) { continue }
         // One that cannot be looked at may well be there.
-        if (try look_at(s, x.file)) is .Ok(.None) {
+        if (try look_past_deleted(s, x.file)) is .Ok(.None) {
             if skipped { fail lose_skipped(s, piece, x.file) }
             fail failed(std.sys.io_of(std.os.ENOENT, ""), .FileOpen, .Some(x.file))
         }

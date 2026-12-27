@@ -381,6 +381,19 @@ priv fn files_drop_where(f: Files, which: (Open) -> bool) needs { std.sys.Fs } {
     files_drop_folders(f, 0)
 }
 
+/// Whether somebody deleted a file that is open here. It stays open: what else is written has to go into that one, and not
+/// into a file that gets its name meanwhile.
+priv fn files_lost(f: Files, store: u64, file: u32) -> bool needs { btorrent.device.Device } {
+    f.stripes[stripe_of(store, file)].with { mut s =>
+        let at = s.find(store, file)
+        at < s.open.len() && s.open[at].handle.with { h =>
+            let fd = std.os.from_raw(h.raw)
+            defer forget(move fd)
+            btorrent.device.Device.is_deleted(fd)
+        }
+    }
+}
+
 /// Closes the folders kept for at least `age` nanoseconds.
 priv fn files_drop_folders(f: Files, age: u64) needs { std.sys.Fs } {
     let now = std.perf.now_ns()

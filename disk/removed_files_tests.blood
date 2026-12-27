@@ -475,3 +475,207 @@ test "a part file that is removed before the torrent moves is not made again wit
         if !goes { s.confirm(3)?; s.passed(3); assert wrong_pieces(s, data).is_empty() }
     } } } }
 }
+
+/// What Windows does with the name of `t/b` on some disks. Somebody deleted it, and its name stays until we close it.
+priv const LISTED: u64 = 1
+/// Another program has the deleted file open too.
+priv const SHARED: u64 = 2
+/// It is there and can't be opened.
+priv const LOCKED: u64 = 3
+/// It is there and can't be looked at either.
+priv const CLOSED: u64 = 4
+/// Another file has the name of the deleted one.
+priv const REPLACED: u64 = 5
+
+/// `raw` is the descriptor that we have of `t/b`, or 0.
+priv layer Listing(name: Shared<Atomic<u64>>, raw: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let now = if path.ends_with("/b") { read_from(name) } else { 0 }
+        if now == 0 || now == REPLACED { return std.sys.Fs.stat(path)? }
+        if now == CLOSED { fail std.sys.io_of(std.os.EACCES, "") }
+        // The folder tells of it, and that has no number of the file.
+        let st = std.sys.Fs.stat(if now == LOCKED { path } else { "/save/t/a" })?
+        st.inode = 0
+        st.inode_hi = 0
+        st
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let ours = path.ends_with("/b")
+        if ours && read_from(name) > 0 && read_from(name) != REPLACED { fail std.sys.io_of(std.os.EACCES, "") }
+        let fd = std.sys.Fs.open(path, how)?
+        if ours { let n = fd.borrow().raw_fd().to_u64(); raw.with { a => a.store(n, .Release) } }
+        move fd
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        let ours = path.to_str_lossy().ends_with("/b")
+        if ours && read_from(name) > 0 && read_from(name) != REPLACED { fail std.sys.io_of(std.os.EACCES, "") }
+        let fd = std.sys.Fs.open_mode_os(path, how, mode)?
+        if ours { let n = fd.borrow().raw_fd().to_u64(); raw.with { a => a.store(n, .Release) } }
+        move fd
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        if read_from(raw) == fd.borrow().raw_fd().to_u64() {
+            raw.with { a => a.store(0, .Release) }
+            if read_from(name) == LISTED { name.with { a => a.store(0, .Release) } }
+        }
+        std.sys.Fs.close(move fd)?
+    }
+    ..
+}
+
+priv layer Marking(name: Shared<Atomic<u64>>, raw: Shared<Atomic<u64>>): btorrent.device.Device needs { btorrent.device.Device } {
+    fn is_deleted(fd: std.os.Fd) -> bool { read_from(raw) == fd.borrow().raw_fd().to_u64() && read_from(name) > 0 && read_from(name) != LOCKED && read_from(name) != CLOSED }
+    ..
+}
+
+priv fn read_from(x: Shared<Atomic<u64>>) -> u64 { x.with { a => a.load(.Acquire) } }
+
+test "a deleted file whose name stays while it is open is noticed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let data = sample(520, 3)
+        // `t/b` goes before its last piece, or before one that comes some time later.
+        for kind in [LISTED, SHARED] { for at in [2u32, 3] {
+            let (name, raw) = (Shared.new_atomic(0u64), Shared.new_atomic(0u64))
+            defer Shared.release_atomic(move name)
+            defer Shared.release_atomic(move raw)
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Listing(name, raw), Marking(name, raw) } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                for p in 0..at { assert comes(s, p, 0, data[p.to_u64() * 64..p.to_u64() * 64 + 64])? }
+                std.sys.Fs.remove("/save/t/b")?
+                let had = read_from(raw)
+                name.with { a => a.store(kind, .Release) }
+                assert had > 0 && std.sys.Fs.stat("/save/t/b")?.file_id().is_none()
+                let seen: [std.sync.Atomic<u64>] = s.seen
+                if at == 2 { seen[1].store(1, .Relaxed) }
+                s.write(at, 0, data[at.to_u64() * 64..at.to_u64() * 64 + 64])?
+                assert (kind, at, (try s.confirm(at)) is .Err(e) && e.is_gone() && e.file == .Some(1), read_from(raw)) == (kind, at, true, had)
+                if kind == SHARED { name.with { a => a.store(0, .Release) } }
+                // A new look finds what is missing, and then it comes again.
+                assert s.perform(.Load { resume: Resume { have: .Some(s.pieces()) }, metainfo: torrent_of(moves_layout(), data), tasks: 1 }) is .Loaded { failure, .. } && failure.is_none()
+                write_rest(s, data)?
+                assert std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec() && wrong_pieces(s, data).is_empty()
+            } }
+        } }
+    }
+}
+
+test "a file that is only locked is never taken for deleted" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        for kind in [LOCKED, CLOSED] { for chosen in [false, true] {
+            let (name, raw) = (Shared.new_atomic(0u64), Shared.new_atomic(0u64))
+            defer Shared.release_atomic(move name)
+            defer Shared.release_atomic(move raw)
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Listing(name, raw), Marking(name, raw) } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                for p in 0u32..2 { assert comes(s, p, 0, data[p.to_u64() * 64..p.to_u64() * 64 + 64])? }
+                let had = read_from(raw)
+                name.with { a => a.store(kind, .Release) }
+                let seen: [std.sync.Atomic<u64>] = s.seen
+                for p in 2u32..4 {
+                    seen[1].store(1, .Relaxed)
+                    assert (kind, p, comes(s, p, 0, data[p.to_u64() * 64..p.to_u64() * 64 + 64])?) == (kind, p, true)
+                }
+                // It is dropped and chosen again meanwhile, which may fail and forgets nothing.
+                if chosen {
+                    let _ = try s.choose([yes, no, yes, yes])
+                    let _ = try s.choose([yes, yes, yes, yes])
+                }
+                assert (kind, chosen, s.pieces().count()) == (kind, chosen, 4) && had > 0 && read_from(raw) == had
+                name.with { a => a.store(0, .Release) }
+                assert !s.choose([yes, yes, yes, yes])?
+                write_rest(s, data)?
+                assert std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec() && wrong_pieces(s, data).is_empty()
+            } }
+        } }
+    }
+}
+
+test "a file that somebody put in the place of a deleted one is not written to" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        // It comes at once, or as soon as the look has found the other one deleted. That one may be dropped and chosen again.
+        for late in [false, true] { for chosen in [false, true] {
+            let (name, raw) = (Shared.new_atomic(0u64), Shared.new_atomic(0u64))
+            defer Shared.release_atomic(move name)
+            defer Shared.release_atomic(move raw)
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Listing(name, raw), Marking(name, raw) } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                for p in 0u32..2 { assert comes(s, p, 0, data[p.to_u64() * 64..p.to_u64() * 64 + 64])? }
+                let had = read_from(raw)
+                let seen: [std.sync.Atomic<u64>] = s.seen
+                std.sys.Fs.remove("/save/t/b")?
+                if late {
+                    name.with { a => a.store(LISTED, .Release) }
+                    seen[1].store(1, .Relaxed)
+                    s.write(2, 0, data[128..192])?
+                    assert (try s.confirm(2)) is .Err(e) && e.is_gone()
+                }
+                name.with { a => a.store(REPLACED, .Release) }
+                std.sys.Fs.write_os(std.path.OsPath.from_str("/save/t/b"), Vec.filled(150, 9u8))?
+                assert had > 0 && read_from(raw) == had && std.sys.Fs.stat("/save/t/b")?.file_id().is_some()
+                if chosen {
+                    let _ = s.choose([yes, no, yes, yes])?
+                    let _ = s.choose([yes, yes, yes, yes])?
+                }
+                for p in 2u32..4 {
+                    seen[1].store(1, .Relaxed)
+                    s.write(p, 0, data[p.to_u64() * 64..p.to_u64() * 64 + 64])?
+                    let _ = try s.confirm(p)
+                }
+                assert (late, chosen, std.sys.Fs.read("/save/t/b")? == Vec.filled(150, 9u8)) == (late, chosen, true)
+            } }
+        } }
+    }
+}
+
+test "a file that is dropped, deleted and chosen again comes again while its name stays" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
+        let data = sample(520, 3)
+        for kind in [LISTED, SHARED] { for before in [false, true] {
+            let (name, raw) = (Shared.new_atomic(0u64), Shared.new_atomic(0u64))
+            defer Shared.release_atomic(move name)
+            defer Shared.release_atomic(move raw)
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Listing(name, raw), Marking(name, raw) } {
+                let disk = Disk.new(btorrent.Settings {})
+                defer Disk.close(move disk)
+                let s = Store.open(disk, moves_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.prepare(Resume {})?
+                for p in 0u32..3 { assert comes(s, p, 0, data[p.to_u64() * 64..p.to_u64() * 64 + 64])? }
+                if !before { assert !s.choose([yes, no, yes, yes])? }
+                std.sys.Fs.remove("/save/t/b")?
+                assert read_from(raw) > 0
+                name.with { a => a.store(kind, .Release) }
+                if before { assert !s.choose([yes, no, yes, yes])? }
+                assert (kind, before, s.choose([yes, yes, yes, yes])?) == (kind, before, true)
+                let load = Job.Load { resume: Resume {}, metainfo: torrent_of(moves_layout(), data), tasks: 1 }
+                if kind == SHARED {
+                    // Until the other program closes it, nothing can be written in its place, and that is an error.
+                    let _ = s.perform(load)
+                    assert !s.has(1) && !s.has(2) && (try s.write(1, 0, data[64..128])).is_err()
+                    name.with { a => a.store(0, .Release) }
+                }
+                assert s.perform(load) is .Loaded { failure, .. } && failure.is_none()
+                assert s.has(0) && !s.has(1) && !s.has(2)
+                write_rest(s, data)?
+                assert std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec() && wrong_pieces(s, data).is_empty()
+            } }
+        } }
+    }
+}
