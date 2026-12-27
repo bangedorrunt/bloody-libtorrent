@@ -490,7 +490,7 @@ priv const REPLACED: u64 = 5
 /// `raw` is the descriptor that we have of `t/b`, or 0.
 priv layer Listing(name: Shared<Atomic<u64>>, raw: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
     fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
-        let now = if path.ends_with("/b") { read_from(name) } else { 0 }
+        let now = if is_b(path) { read_from(name) } else { 0 }
         if now == 0 || now == REPLACED { return std.sys.Fs.stat(path)? }
         if now == CLOSED { fail std.sys.io_of(std.os.EACCES, "") }
         // The folder tells of it, and that has no number of the file.
@@ -500,14 +500,14 @@ priv layer Listing(name: Shared<Atomic<u64>>, raw: Shared<Atomic<u64>>): std.sys
         st
     }
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
-        let ours = path.ends_with("/b")
+        let ours = is_b(path)
         if ours && read_from(name) > 0 && read_from(name) != REPLACED { fail std.sys.io_of(std.os.EACCES, "") }
         let fd = std.sys.Fs.open(path, how)?
         if ours { let n = fd.borrow().raw_fd().to_u64(); raw.with { a => a.store(n, .Release) } }
         move fd
     }
     fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
-        let ours = path.to_str_lossy().ends_with("/b")
+        let ours = is_b(path.to_str_lossy())
         if ours && read_from(name) > 0 && read_from(name) != REPLACED { fail std.sys.io_of(std.os.EACCES, "") }
         let fd = std.sys.Fs.open_mode_os(path, how, mode)?
         if ours { let n = fd.borrow().raw_fd().to_u64(); raw.with { a => a.store(n, .Release) } }
@@ -527,6 +527,9 @@ priv layer Marking(name: Shared<Atomic<u64>>, raw: Shared<Atomic<u64>>): btorren
     fn is_deleted(fd: std.os.Fd) -> bool { read_from(raw) == fd.borrow().raw_fd().to_u64() && read_from(name) > 0 && read_from(name) != LOCKED && read_from(name) != CLOSED }
     ..
 }
+
+/// Windows has a backslash between a folder and a file.
+priv fn is_b(path: str) -> bool { path.ends_with("/b") || path.ends_with("\\b") }
 
 priv fn read_from(x: Shared<Atomic<u64>>) -> u64 { x.with { a => a.load(.Acquire) } }
 
