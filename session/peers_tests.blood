@@ -729,31 +729,31 @@ priv fn goes_on_after(how: Break, utp: bool, time: u64 = 10_000_000_000, reroute
                 .Route => {},
             }
             end = std.sys.Clock.now() + 5_000_000_000
-            while how != .Route && !leech.peers(t)?.is_empty() && std.sys.Clock.now() < end {
-                let _ = seed.wait_alerts(1_000_000)?
-                let _ = leech.wait_alerts(1_000_000)?
-            }
+            while how != .Route && !leech.peers(t)?.is_empty() && std.sys.Clock.now() < end { done = hears_end(mut seed, mut leech)? || done }
             if rerouted {
                 let other = config.settings.clone()
                 other.outgoing_interfaces = "127.0.0.1"
                 leech.apply(move other)?
             }
-            for _ in 0..100 {
-                let _ = seed.wait_alerts(1_000_000)?
-                let _ = leech.wait_alerts(1_000_000)?
-            }
+            // After a check it may be over before this is. Windows waits longer each time than it is asked to.
+            for _ in 0..100 { done = hears_end(mut seed, mut leech)? || done }
             match how {
                 .Check | .Route => {},
                 .Pause | .Gracefully => leech.resume(t)?,
                 .Session => leech.resume_session(),
             }
             end = std.sys.Clock.now() + time
-            while !done && std.sys.Clock.now() < end {
-                let _ = seed.wait_alerts(1_000_000)?
-                for a in leech.wait_alerts(1_000_000)? { if a.alert is .TorrentFinished { .. } { done = true } }
-            }
+            while !done && std.sys.Clock.now() < end { done = hears_end(mut seed, mut leech)? }
         }
     }
+    done
+}
+
+/// Lets both work for a moment, and answers whether the download finished in it.
+priv fn hears_end(mut seed: Session, mut leech: Session) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+    let _ = seed.wait_alerts(1_000_000)?
+    let done = false
+    for a in leech.wait_alerts(1_000_000)? { if a.alert is .TorrentFinished { .. } { done = true } }
     done
 }
 
