@@ -86,11 +86,12 @@ pub enum Arrival {
 /// failed: it is due at once, however often that happens. lost says that it stopped answering, which can be our fault: the
 /// disk or the computer may have stood still for so long that the peer gave us up. If it had sent data, it is due at once.
 /// refused says that it took a uTP connection and hung up before the handshake. A peer from an earlier session may hold a
-/// connection to the program that ran then, and lets go of it after some seconds. So it is called sooner, twice.
+/// connection to the program that ran then, and lets go of it after some seconds. So it is called sooner, twice. duplicate says
+/// that the peer told us so itself. Then that goes for every peer.
 /// sealed says that we greeted it encrypted, and unsealed that it hung up on a greeting that was not: then it is due at once,
 /// but only if it was never greeted encrypted.
 @derive(Copy, Eq)
-pub struct Ended { pub failed: bool = false, pub again: bool = false, pub never: bool = false, pub ours: bool = false, pub lost: bool = false, pub refused: bool = false, pub sealed: bool = false, pub unsealed: bool = false, pub down: u64 = 0, pub up: u64 = 0 }
+pub struct Ended { pub failed: bool = false, pub again: bool = false, pub never: bool = false, pub ours: bool = false, pub lost: bool = false, pub refused: bool = false, pub sealed: bool = false, pub unsealed: bool = false, pub duplicate: bool = false, pub down: u64 = 0, pub up: u64 = 0 }
 
 /// All the list has on one peer.
 @derive(Eq)
@@ -896,7 +897,7 @@ pub fn PeerList.closed(mut l: PeerList, p: Known, peer: btorrent.lane.Peer, how:
     h.recall = false
     let unsealed = how.unsealed && !h.sealed
     h.sealed = h.sealed || how.sealed || how.unsealed
-    if how.refused && !recalled && !unsealed && !how.again && h.recalls < 2 && l.records[slot].flags & RESUME != 0 && l.records[slot].flags & UTP_CONFIRMED == 0 && l.sooner.len() < SOONER {
+    if how.refused && !recalled && !unsealed && !how.again && h.recalls < 2 && (how.duplicate || l.records[slot].flags & RESUME != 0) && l.records[slot].flags & UTP_CONFIRMED == 0 && l.sooner.len() < SOONER {
         l.sooner.push((p, now + LETS_GO[h.recalls.to_u64()]))
         h.recalls += 1
     }
@@ -987,6 +988,7 @@ pub fn PeerList.wait_again(mut l: PeerList, now: u64) {
     }
     // Some of those may be due no longer.
     l.found.clear()
+    l.sooner.clear()
 }
 
 /// The peer still had a uTP connection to a program that ran here before, and knows better now. If it turned us away

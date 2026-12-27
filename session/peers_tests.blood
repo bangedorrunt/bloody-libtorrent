@@ -240,6 +240,79 @@ test "a peer that says over uTP that it left for another reason is not called ag
     }
 }
 
+/// A seed has a connection from our address already, as after a crash of ours, and loses it after 1 s. Answers how
+/// often a second session called the seed within 20 s, which close reasons it heard, and whether it finished. The seed's
+/// address came from a tracker.
+priv fn come_back() -> (u32, Vec<u16>, bool) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let set = direct()
+    set.enable_outgoing_tcp = false
+    set.min_reconnect_time = 60
+    let (seed, lanes) = start(Config { settings: set.clone(), lanes: 1 })?
+    defer lanes.close()
+    scope {
+        let work = fork { lanes.run() }
+        defer work.join_ok()
+        defer seed.stop()
+        let p = sample_torrent(from.path(), .V1)?
+        let there = seed.add(p.clone())?.torrent
+        while seed.listen_port() == 0 || seed.status(there)?.state != .Seeding { let _ = seed.wait_alerts(1_000_000)? }
+        p.have_pieces = .None
+        p.save_path = to.path()
+        let door = std.sys.SocketAddr.localhost(seed.listen_port())
+        let (old, old_lanes) = start(Config { settings: set.clone(), lanes: 1 })?
+        defer old_lanes.close()
+        scope {
+            let more = fork { old_lanes.run() }
+            defer more.join_ok()
+            defer old.stop()
+            // The old one takes next to nothing, so it stays connected.
+            let q = p.clone()
+            q.download_limit = 1000
+            let first = old.add(q)?.torrent
+            old.connect_peer(first, door)?
+            while !old.peers(first)?.any({ x => !x.connecting && !x.handshaking }) {
+                let _ = seed.wait_alerts(1_000_000)?
+                let _ = old.wait_alerts(1_000_000)?
+            }
+            let (new, new_lanes) = start(Config { settings: set, lanes: 1 })?
+            defer new_lanes.close()
+            scope {
+                let most = fork { new_lanes.run() }
+                defer most.join_ok()
+                defer new.stop()
+                let t = new.add(p)?.torrent
+                new.connect_peer(t, door, PeerSource { tracker: true })?
+                let (calls, reasons): (u32, Vec<u16>) = (0, [])
+                let began = std.sys.Clock.now()
+                let gone = false
+                while new.status(t)?.state != .Seeding && std.sys.Clock.now() < began + 20_000_000_000 {
+                    if !gone && std.sys.Clock.now() > began + 1_000_000_000 {
+                        old.remove(first, false)?
+                        gone = true
+                    }
+                    let _ = seed.wait_alerts(1_000_000)?
+                    let _ = old.wait_alerts(1_000_000)?
+                    for a in new.wait_alerts(1_000_000)? {
+                        if a.alert is .PeerConnect { .. } { calls += 1 }
+                        if a.alert is .PeerDisconnected { reason, .. } { reasons.push(reason) }
+                    }
+                }
+                (calls, move reasons, new.status(t)?.state == .Seeding)
+            }
+        }
+    }
+}
+
+test "a peer that still has a connection from before a crash of ours is called again after five seconds, wherever we know it from" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        assert come_back()? == (2u32, [btorrent.wire.CloseReason.DuplicatePeerId.number()], true)
+    }
+}
+
 test "a peer that sends bad pieces is banned and not called again" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, status) = meet_for(Meeting { seed: direct(), leech: direct(), spoil: true }, 3_000_000_000)?

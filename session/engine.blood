@@ -950,6 +950,7 @@ fn Session.closed(mut s: Session, peer: btorrent.lane.Peer, id: Option<PeerId>, 
         if !unsealed { s.be_patient(k) }
         let how = s.verdict(k, fault, operation)
         how.unsealed = unsealed
+        how.duplicate = reason == btorrent.wire.CloseReason.DuplicatePeerId.number()
         how.sealed = s.links.list[k].greeting == .Some(true)
         s.unlist(k, how, now)
     }

@@ -480,7 +480,7 @@ fn Session.verdict(s: Session, k: u64, fault: Fault, operation: Operation) -> bt
     let broken = operation == .Bittorrent && !quiet
     // A finished torrent connects only for its missing hashes, and this peer did not give them.
     let useless = s.torrent_of(k) is .Some(i) && s.torrents[i].is_finished() && s.torrents[i].lacks_hashes()
-    let refused = link.outgoing && link.connected && link.id is .None && btorrent.lane.is_utp(link.transport) && operation is .SockRead | .SockWrite
+    let refused = !s.rerouting && link.outgoing && link.connected && link.id is .None && btorrent.lane.is_utp(link.transport) && operation is .SockRead | .SockWrite
     btorrent.policy.Ended { refused, failed: broken || useless || (link.id is .None && !(operation is .SockRead | .SockWrite | .Bittorrent)), again, lost: link.id is .Some(_) && fault == Fault.system(std.sys.io_of(std.os.ETIMEDOUT, "")) }
 }
 
