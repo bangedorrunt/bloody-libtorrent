@@ -663,6 +663,25 @@ test "a peer that we hung up on or that fell silent is due at once, and waits ou
     }
 }
 
+test "peers that are due sooner and were not called yet wait too after we go another way" {
+    let second: u64 = 1_000_000_000
+    for (how, lets_go) in [(Ended { refused: true, duplicate: true }, false), (Ended { again: true }, false), (Ended { refused: true }, true)] {
+        for reroutes in [false, true] {
+            let d = desk(1)
+            for n in 1..3u64 { let _ = d.add(sock("9.9.9.$n", 80)) }
+            for _ in 0..2 {
+                let (p, peer) = d.connect(at("1.1.1.1", 1))
+                d.l.closed(p, peer, how, d.rules, NOW + 100 * second, mut d.erased)
+                if lets_go { d.l.freed(p, d.rules, NOW + 101 * second) }
+            }
+            // Only one of them is called before we go another way.
+            assert d.l.next(d.rules, NOW + 106 * second, mut d.erased).is_some()
+            if reroutes { d.l.wait_again(NOW + 106 * second) }
+            assert d.l.next(d.rules, NOW + 107 * second, mut d.erased).is_some() == !reroutes
+        }
+    }
+}
+
 test "a WebRTC peer is never a candidate and gives way to one over another transport" {
     let d = desk(1)
     let a = d.l.add_rtc(sock("9.9.9.9", 80), btorrent.PeerSource { tracker: true }, d.rules, mut d.erased)

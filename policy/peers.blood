@@ -897,13 +897,15 @@ pub fn PeerList.closed(mut l: PeerList, p: Known, peer: btorrent.lane.Peer, how:
     h.recall = false
     let unsealed = how.unsealed && !h.sealed
     h.sealed = h.sealed || how.sealed || how.unsealed
-    if how.refused && !recalled && !unsealed && !how.again && h.recalls < 2 && (how.duplicate || l.records[slot].flags & RESUME != 0) && l.records[slot].flags & UTP_CONFIRMED == 0 && l.sooner.len() < SOONER {
+    let due = how.ours || useful || recalled || unsealed || (how.again && h.again < 2)
+    let soon = how.refused && !recalled && !unsealed && !how.again && h.recalls < 2 && (how.duplicate || l.records[slot].flags & RESUME != 0) && l.records[slot].flags & UTP_CONFIRMED == 0 && l.sooner.len() < SOONER
+    if soon {
         l.sooner.push((p, now + LETS_GO[h.recalls.to_u64()]))
         h.recalls += 1
     }
     if recalled { h.freed += 1 }
-    h.spared = if how.ours || useful || unsealed { (now / 1_000_000_000).to_u32() } else { 0 }
-    if how.never || how.ours || useful || recalled || unsealed || (how.again && h.again < 2) {
+    h.spared = if due || soon { (now / 1_000_000_000).to_u32() } else { 0 }
+    if how.never || due {
         if !how.never && !how.ours && !useful && !recalled && !unsealed { h.again += 1 }
         let rewind = std.num.min(rules.retry_after * rules.max_failures.to_u64(), 65535)
         l.records[slot].last = earlier(s, rewind.to_u16())
@@ -1003,6 +1005,7 @@ pub fn PeerList.freed(mut l: PeerList, p: Known, rules: Rules, now: u64) {
         h.freed += 1
         let rewind = std.num.min(rules.retry_after * rules.max_failures.to_u64(), 65535)
         l.records[slot].last = earlier(l.clock(now), rewind.to_u16())
+        h.spared = (now / 1_000_000_000).to_u32()
         l.idle = 0
     }
     l.history.insert(slot, h)
