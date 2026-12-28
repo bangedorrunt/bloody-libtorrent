@@ -92,6 +92,8 @@ pub shareable extern service Sys {
     @target(os: "windows")
     fn file_error() -> u32 = "GetLastError";
     @target(os: "windows")
+    fn move_wide(@ptr from: [u16], @ptr to: [u16], flags: u32) -> i32 = "MoveFileExW";
+    @target(os: "windows")
     fn length_of_file(file: u64, mut length: i64) -> i32 = "GetFileSizeEx";
     @target(os: "windows")
     fn ask_of_file(file: u64, what: i32, @ptr mut value: [u8], len: u32) -> i32 = "GetFileInformationByHandleEx";
@@ -109,6 +111,12 @@ pub shareable extern service Sys {
     fn recvmmsg(fd: i32, @ptr mut messages: [Message], count: u32, flags: i32, timeout: u64) -> i32 fails { std.os.Errno } = "recvmmsg";
     @target(os: "linux")
     fn sync_file_range(fd: i32, offset: i64, length: i64, flags: u32) -> i32 fails { std.os.Errno } = "sync_file_range";
+    @target(os: "linux")
+    fn lseek(fd: i32, offset: i64, whence: i32) -> i64 fails { std.os.Errno } = "lseek";
+    @target(os: "linux")
+    fn renameat2(number: i64, ...old_folder: i64, @ptr from: [u8], new_folder: i64, @ptr to: [u8], flags: i64) -> i64 fails { std.os.Errno } = "syscall";
+    @target(os: "macos")
+    fn renamex(@ptr from: [u8], @ptr to: [u8], flags: u32) -> i32 fails { std.os.Errno } = "renamex_np";
     @target(os: "linux")
     fn ioctl(fd: i32, request: u64, ...@ptr mut value: [u8]) -> i32 fails { std.os.Errno } = "ioctl";
     @target(os: "linux")
@@ -137,6 +145,14 @@ pub bundle System = { Device.Live, Sys }
 
 /// `SYNC_FILE_RANGE_WRITE`.
 priv const START_WRITING: u32 = 2
+/// What `lseek` looks for.
+priv const SEEK_DATA: i32 = 3
+priv const SEEK_HOLE: i32 = 4
+/// Its answer when only a hole is left.
+priv const ENXIO: i32 = 6
+/// `RENAME_NOREPLACE` and `RENAME_EXCL`.
+priv const NO_REPLACE: i64 = 1
+priv const EXCLUSIVE: u32 = 4
 /// `O_NOATIME`, and what reads and writes a file's marks (`FS_IOC_GETFLAGS`, `FS_IOC_SETFLAGS`).
 priv const NO_ACCESS_TIME: i32 = 0x40000
 priv const GET_MARKS: u64 = 0x8008_6601
@@ -875,6 +891,28 @@ pub layer Device.Live: Device needs { Sys, std.os.Libc, std.sys.Net } {
         if offset > std.i64.MAX.to_u64() || length > std.i64.MAX.to_u64() { fail std.sys.io_of(std.os.EINVAL, "") }
         try {
             if std.os.target() is .Linux { let _ = Sys.sync_file_range(fd.borrow().raw_fd(), offset.to_i64(), length.to_i64(), START_WRITING)? } else { std.os.sync_as(fd, .Ordered)? }
+        } catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
+    }
+    fn data_from(fd: std.os.Fd, offset: u64) -> Option<(u64, u64)> fails { std.sys.IoError } {
+        if offset > std.i64.MAX.to_u64() { fail std.sys.io_of(std.os.EINVAL, "") }
+        try {
+            if std.os.target() is .Linux {
+                let n = fd.borrow().raw_fd()
+                let from = Sys.lseek(n, offset.to_i64(), SEEK_DATA)?
+                .Some((from.to_u64(), Sys.lseek(n, from, SEEK_HOLE)?.to_u64()))
+            } else { fail std.os.Errno { code: std.os.ENOTSUP } }
+        } catch { std.os.Errno { code } => if code == ENXIO { .None } else { fail std.sys.io_of(code, "") } }
+    }
+    fn rename_new(from: [u8], to: [u8]) fails { std.sys.IoError } {
+        if std.os.target() is .Windows { return rename_on_windows(from, to)? }
+        let (old, new) = (ended(from)?, ended(to)?)
+        try {
+            if std.os.target() is .Linux {
+                // Not every C library has a function for it.
+                let number: i64 = match std.os.host_arch_raw() { .Some(.X86_64) => 316, .Some(.Aarch64) => 276, .None => fail std.os.Errno { code: std.os.ENOSYS } }
+                let here = std.os.AT_FDCWD.to_i64()
+                let _ = Sys.renameat2(number, here, old, here, new, NO_REPLACE)?
+            } else if std.os.target() is .MacOs { let _ = Sys.renamex(old, new, EXCLUSIVE)? } else { fail std.os.Errno { code: std.os.ENOTSUP } }
         } catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
     }
     fn link_target(path: [u8]) -> Vec<u8> fails { std.sys.IoError } {

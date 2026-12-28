@@ -31,6 +31,12 @@ pub fn raw_rename(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoErr
     if btorrent.codec.is_text(from) && btorrent.codec.is_text(to) { std.sys.Fs.rename(from, to)? } else { std.sys.Fs.rename_os(bytes_of(from), bytes_of(to))? }
 }
 
+/// Like [[raw_rename]], and fails when something has the new name.
+pub fn raw_rename_new(from: str, to: str) needs { btorrent.device.Device } fails { std.sys.IoError } {
+    let (old, new) = if std.os.target() is .Windows { (from.replace("/", "\\"), to.replace("/", "\\")) } else { (from.clone(), to.clone()) }
+    btorrent.device.Device.rename_new(btorrent.codec.path_bytes(old), btorrent.codec.path_bytes(new))?
+}
+
 pub fn raw_hard_link(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.link_os(bytes_of(from), bytes_of(to))? }
 
 pub fn raw_make_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {

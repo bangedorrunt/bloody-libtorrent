@@ -55,7 +55,7 @@ priv fn is_deleted_on_windows(fd: std.os.Fd) -> bool needs { Sys } {
 priv fn refused_by_windows() -> std.os.Errno needs { Sys } {
     let code = if std.os.target() is .Windows { Sys.file_error() } else { 0 }
     std.os.Errno { code: match code {
-        2 | 3 => std.os.ENOENT, 5 | 1314 => std.os.EACCES, 80 | 183 => std.os.EEXIST, 39 | 112 => std.os.ENOSPC,
+        2 | 3 => std.os.ENOENT, 5 | 32 | 33 | 1314 => std.os.EACCES, 80 | 183 => std.os.EEXIST, 39 | 112 => std.os.ENOSPC,
         // A file system without links, or one that can't reserve space.
         1 | 50 => std.os.ENOTSUP,
         _ => std.os.EIO,
@@ -73,6 +73,12 @@ priv fn link_on_windows(target: [u8], path: [u8], folder: bool) needs { Sys } fa
         if Sys.file_error() == 87 && Sys.symlink_wide(own, to, kind) != 0 { return }
         fail std.sys.io_of(refused_by_windows().code, "")
     }
+}
+
+/// Gives a file another name, unless something has it.
+priv fn rename_on_windows(from: [u8], to: [u8]) needs { Sys } fails { std.sys.IoError } {
+    let (old, new) = (ended_wide(from)?, ended_wide(to)?)
+    if std.os.target() is .Windows { if Sys.move_wide(old, new, 0) == 0 { fail std.sys.io_of(refused_by_windows().code, "") } }
 }
 
 /// A path for Windows' functions, with the zero that ends it.

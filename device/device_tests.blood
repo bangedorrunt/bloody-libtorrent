@@ -733,3 +733,38 @@ priv fn refused(post: btorrent.carrier.Post, at: std.sys.SocketAddr) -> std.sys.
         .Err(e) => e,
     }
 }
+
+test "a file takes a name only when nobody has it" {
+    provide { std.sys.Host, System } {
+        let dir = std.r#test.TempDir.with_prefix("btorrent-device")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (old, new): (str, str) = (dir.join("old-ü")?, dir.join("new-ü")?)
+        std.sys.Fs.write(old, b"ours".to_vec())?
+        std.sys.Fs.write(new, b"theirs".to_vec())?
+        let said = try Device.rename_new(old, new)
+        // Few file systems lack this call. They say so and change nothing.
+        assert said.is_err() && std.sys.Fs.read(old)? == b"ours".to_vec() && std.sys.Fs.read(new)? == b"theirs".to_vec()
+        std.sys.Fs.remove(new)?
+        if said is .Err(e) && !(e.kind is .Exists) { return skipped("this file system can't do that") }
+        Device.rename_new(old, new)?
+        assert !std.sys.Fs.exists(old)? && std.sys.Fs.read(new)? == b"ours".to_vec()
+        assert (try Device.rename_new(old, dir.join("other")?)) is .Err(e) && e.kind is .NotFound
+    }
+}
+
+test "a file says where its holes are, or that it can't" {
+    provide { std.sys.Host, System } {
+        let dir = std.r#test.TempDir.with_prefix("btorrent-device")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let fd = std.sys.Fs.open(dir.join("a")?, .ReadWriteCreate)?
+        defer std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
+        std.sys.Fs.truncate(fd, 4_194_304)?
+        let _ = std.sys.Fs.write_at(fd, 2_097_152, Vec.filled(65536, 1u8))?
+        let got = try Device.data_from(fd, 0)
+        if got is .Err(_) || got == .Ok(.Some((0, 4_194_304))) { return skipped("this file system names no holes") }
+        let .Ok(.Some((from, to))) = got else { assert false; return }
+        // They come in steps of the file system's choice.
+        assert from <= 2_097_152 && from > 1_000_000 && to >= 2_162_688 && to < 3_200_000
+        assert Device.data_from(fd, to)? == .None && Device.data_from(fd, 2_100_000)? == .Some((2_100_000, to))
+    }
+}

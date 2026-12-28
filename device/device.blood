@@ -166,6 +166,12 @@ pub shareable service Device default Device.None {
     fn no_copy_on_write(fd: std.os.Fd) fails { std.sys.IoError };
     /// Starts to write out these bytes of a file. On Linux it does not wait for the disk.
     fn write_out(fd: std.os.Fd, offset: u64, length: u64) fails { std.sys.IoError };
+    /// Where the next bytes of an open file are that take up space on the disk, from `offset` on, and where they end. `None`
+    /// when only a hole is left. Where the file system can't name holes, it fails or takes the whole file for bytes.
+    fn data_from(fd: std.os.Fd, offset: u64) -> Option<(u64, u64)> fails { std.sys.IoError };
+    /// Gives a file another name, and fails when something has that name already. Not every file system can do that in one step,
+    /// and then it fails too.
+    fn rename_new(from: [u8], to: [u8]) fails { std.sys.IoError };
     /// Where the link at `path` leads, for paths that are not UTF-8. Blood's own call takes and gives text.
     fn link_target(path: [u8]) -> Vec<u8> fails { std.sys.IoError };
     /// Makes a link at `path`, for paths that are not UTF-8 and for Windows, where Blood makes none. Windows has to be told
@@ -220,6 +226,8 @@ pub layer Device.None: Device needs { std.sys.Net } {
     fn skip_access_time(_fd: std.os.Fd) fails { std.sys.IoError } { fail unsupported() }
     fn no_copy_on_write(_fd: std.os.Fd) fails { std.sys.IoError } { fail unsupported() }
     fn write_out(_fd: std.os.Fd, _offset: u64, _length: u64) fails { std.sys.IoError } { fail unsupported() }
+    fn data_from(_fd: std.os.Fd, _offset: u64) -> Option<(u64, u64)> fails { std.sys.IoError } { fail unsupported() }
+    fn rename_new(_from: [u8], _to: [u8]) fails { std.sys.IoError } { fail unsupported() }
     fn link_target(_path: [u8]) -> Vec<u8> fails { std.sys.IoError } { fail unsupported() }
     fn make_link(_target: [u8], _path: [u8], _folder: bool) fails { std.sys.IoError } { fail unsupported() }
 }
