@@ -3,8 +3,8 @@ namespace btorrent.harness
 
 /// What a test shows when it fails.
 priv fn tell(r: Outcome) {
-    let _ = std.dbg("ended ${r.ended}, ${r.complete} complete, ${r.said.len()} alerts, went wrong: '${r.wrong}'", 0)
-    for a in r.said { if a is .PeerDisconnected { peer, error, .. } { let _ = std.dbg("$peer left: ${error.message}", 0) } else { let _ = std.dbg(a.name(), 0) } }
+    let _ = dbg("ended ${r.ended}, ${r.complete} complete, ${r.said.len()} alerts, went wrong: '${r.wrong}'")
+    for a in r.said { if a is .PeerDisconnected { peer, error, .. } { let _ = dbg("$peer left: ${error.message}") } else { let _ = dbg(a.name()) } }
 }
 
 priv fn seeding(s: btorrent.Session, t: btorrent.TorrentId) -> bool { match (try s.status(t)) { .Ok(x) => x.state is .Seeding, .Err(_) => false } }
@@ -250,7 +250,7 @@ priv fn shaken(upload: bool) -> u32 needs { std.sys.Host, std.tasks.Tasks, btorr
                 wrong || turn > 88
             })?
             if r.wrong != "" || wrong || (!r.ended && !upload) {
-                let _ = std.dbg("${names[a]} and ${names[b]}, upload $upload: '${r.wrong}' after $turn", 0)
+                let _ = dbg("${names[a]} and ${names[b]}, upload $upload: '${r.wrong}' after $turn")
                 return runs
             }
             runs += 1
@@ -295,7 +295,7 @@ test "a seed suggests pieces it just read" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = Swarm { nodes: 10, upload: true, remote: true, pieces: 50, rate: 1_000_000, settings: btorrent.Settings { suggest_mode: .ReadCache, max_suggest_pieces: 10, unchoke_slots_limit: 3, ..quiet() } }.run({ mut _s, _t, _new => false })?
         tell(r)
-        let _ = std.dbg(r.suggested, 0)
+        let _ = dbg(r.suggested)
         assert r.wrong == "" && r.complete == 9
         assert r.suggested > 0
     }
@@ -353,7 +353,7 @@ test "TCP and UDP listen on the same port of an address" {
             defer work.join_ok()
             defer s.stop()
             let end = std.sys.Clock.now() + 10_000_000_000
-            while std.sys.Clock.now() < end && (at.len() < 2 || at.any { a => at.count({ b => b == a }) != 2 }) { for a in s.wait_alerts(10_000_000)? { if a.alert is .ListenSucceeded { address, .. } { at.push(address) } } }
+            while std.sys.Clock.now() < end && (at.len() < 2 || at.clone().any { a => at.count({ b => b == a }) != 2 }) { for a in s.wait_alerts(10_000_000)? { if a.alert is .ListenSucceeded { address, .. } { at.push(address) } } }
             for _ in 0..50 { for a in s.wait_alerts(10_000_000)? { if a.alert is .ListenSucceeded { address, .. } { at.push(address) } } }
         }
         // libtorrent's simulated machine has a single address. Here there may be more, each with its own port.

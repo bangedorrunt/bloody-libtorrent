@@ -1,12 +1,12 @@
 namespace btorrent.codec
 
 test "numbers are written and read with the high byte first" {
-    let out = std.bytes.Writer.new()
-    out.push_u8(0x10)
+    let out = Vec.new<u8>()
+    out.push(0x10)
     out.push_u16_be(0x2010)
     out.push_u32_be(0x40302010)
     out.push_u64_be(0x8070605040302010)
-    let b = std.bytes.Bytes.from_vec(out.into_vec())
+    let b = std.bytes.Bytes.from_vec(out)
     assert b.view_of() == b"\x10\x20\x10\x40\x30\x20\x10\x80\x70\x60\x50\x40\x30\x20\x10"
     let r = std.bytes.Reader.new(b.view_of())
     assert r.u8() == .Some(0x10) && r.remaining() == 14

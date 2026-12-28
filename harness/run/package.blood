@@ -1,0 +1,10 @@
+Package {
+    name: "btorrent.harness.run"
+    version: "0.1.0"
+    entry: "btorrent.harness.run.main"
+    deps: [
+        Dep { name: "btorrent", source: .Path { path: "../.." }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "btorrent.harness", source: .Path { path: ".." }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true },
+    ]
+    ffi: Ffi {}
+}

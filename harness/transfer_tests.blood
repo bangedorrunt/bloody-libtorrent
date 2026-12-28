@@ -19,8 +19,8 @@ priv fn whole(e: Ended) -> Vec<str> {
         if a is .PeerError { peer, operation, error, .. } { wrong.push("peer error from $peer during $operation: ${error.message}") }
     }
     if !wrong.is_empty() {
-        for a in e.said { let _ = std.dbg(a.name(), 0) }
-        for w in wrong { let _ = std.dbg(w.clone(), 0) }
+        for a in e.said { let _ = dbg(a.name()) }
+        for w in wrong { let _ = dbg(w.clone()) }
     }
     wrong
 }

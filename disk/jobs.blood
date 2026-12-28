@@ -1033,7 +1033,7 @@ priv fn move_entry(s: Store, base: str, name: str, new_base: str, new_name: str,
     let done = try from.rename(old, to, new)
     let .Err(e) = done else { note_moved(s, file, st, new_base, new_name); return .Renamed }
     if e.kind is .NotFound { return .Missing }
-    if e.kind is .Invalid || e.kind is .Denied { fail failed(e, if file == PART_FILE { .PartfileMove } else { .FileRename }, what) }
+    if e.kind is .Invalid || e.kind is .Denied | .NotPermitted { fail failed(e, if file == PART_FILE { .PartfileMove } else { .FileRename }, what) }
     let target = if file == PART_FILE { Option<str>.None } else { s.layout.files[file].symlink.clone() }
     if (st.kind is .Symlink) != target.is_some() { fail refused(.MismatchingFileType, .FileStat, what) }
     match target {

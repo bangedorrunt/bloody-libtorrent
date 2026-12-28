@@ -240,7 +240,7 @@ priv fn hook_all(whats: Vec<str>, kept: bool) -> Vec<str> needs { std.sys.Net, s
             for t in move all { for w in t.join_ok() { out.push(w.clone()) } }
         }
     }
-    for w in out { let _ = std.dbg(w.clone(), 0) }
+    for w in out { let _ = dbg(w.clone()) }
     out
 }
 

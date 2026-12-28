@@ -427,7 +427,7 @@ priv fn spot_of(s: Store, piece: u32, part: btorrent.FileSlice, write: bool) -> 
 priv fn slot_of(s: Store, piece: u32, file: u32, write: bool) -> u64 needs { std.sys.Fs } fails { Failure } {
     // The slot may be there for another file.
     if !write && file != PART_FILE && has_lost(s, piece, file) { fail failed(std.sys.io_of(std.os.ENOENT, ""), .PartfileRead, .Some(file)) }
-    Mutex.with_try(s.slots, |mut have| {
+    s.slots.with(|mut have| {
         let slots = std.mem.replace(mut have, .None) ?? load_slots(s)?
         let at = if write { Option.Some(slots_claim(mut slots, piece)) } else { slots_find(slots, piece) }
         have = .Some(move slots)
@@ -453,7 +453,7 @@ priv fn load_slots(s: Store) -> Slots needs { std.sys.Fs } fails { Failure } {
 
 /// Writes the part file's header when it changed, or removes the file when no piece is in it.
 priv fn flush_slots(s: Store) needs { std.sys.Fs } fails { Failure } {
-    Mutex.with_try(s.slots, |mut have| {
+    s.slots.with(|mut have| {
         if std.mem.replace(mut have, .None) is .Some(slots) {
             let done = try save_slots(s, mut slots)
             have = .Some(move slots)

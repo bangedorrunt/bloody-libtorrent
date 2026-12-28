@@ -83,7 +83,7 @@ priv fn others(field: Field, nodes: u32) needs { std.sys.Net, std.sys.Poll, std.
 /// Runs one of the others until the test is over.
 priv fn other(field: Field, number: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
     try { play_other(field, number)? } catch {
-        btorrent.Error { message, .. } => { let _ = std.dbg(message, 0) },
+        btorrent.Error { message, .. } => { let _ = dbg(message) },
     }
 }
 
@@ -162,7 +162,7 @@ priv struct Pipe { near: std.os.Fd, far: std.os.Fd, up: std.bytes.Bytes, down: s
 /// Takes connections for the session at `target` and passes them on at the swarm's rate.
 priv fn pace(target: std.sys.SocketAddr, number: u32, field: Field) needs { std.sys.Net, std.sys.Clock } {
     if field.rate == 0 { return }
-    try { pass_on(target, number, field)? } catch { std.sys.IoError { path, .. } => { let _ = std.dbg("a slow link failed on $path", 0) } }
+    try { pass_on(target, number, field)? } catch { std.sys.IoError { path, .. } => { let _ = dbg("a slow link failed on $path") } }
 }
 
 priv fn pass_on(target: std.sys.SocketAddr, number: u32, field: Field) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {

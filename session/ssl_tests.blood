@@ -411,7 +411,7 @@ priv fn calls_differ() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs
 test "certificates that can't be used are reported and SSL ports are listed apart" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let wrong = calls_differ()?
-        std.dbg("$wrong", 0)
+        dbg("$wrong")
         assert wrong.is_empty()
     }
 }

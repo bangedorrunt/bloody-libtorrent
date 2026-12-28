@@ -5,7 +5,7 @@ namespace btorrent
 priv fn classes_now(s: Session, step: str) -> str {
     let (local, global) = (btorrent.policy.LOCAL_CLASS, btorrent.policy.GLOBAL_CLASS)
     let none = btorrent.policy.PeerClass { label: "" }
-    let (l, g) = (s.peer_class(local) ?? none, s.peer_class(global) ?? none)
+    let (l, g) = (s.peer_class(local) ?? none.clone(), s.peer_class(global) ?? none)
     let out = "$step|local ${l.upload_limit} ${l.download_limit}|global ${g.upload_limit} ${g.download_limit}|"
     let gap = ""
     for a in ["8.8.8.8", "10.1.1.1", "172.16.0.1", "192.168.1.1", "169.254.1.1", "127.0.0.1", "2001:db8::1", "fc00::1", "fe80::1", "::1"] {

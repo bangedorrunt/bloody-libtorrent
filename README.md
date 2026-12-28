@@ -8,10 +8,10 @@ It speaks TCP, uTP and WebRTC, v1, v2 and hybrid torrents, magnet links, the DHT
 
 ## Use it
 
-You need Linux on x86-64, `clang` and `lld` 16 or newer (`sudo apt install clang lld`), and exactly version 0.0.19 of [Blood](https://github.com/anomalyco/blood). btorrent doesn't build with newer versions yet (0.0.21 and 0.0.22 were tried), and Blood's installer takes the newest by itself:
+You need Linux on x86-64, `clang` and `lld` 16 or newer (`sudo apt install clang lld`), and exactly version 0.0.26 of [Blood](https://github.com/anomalyco/blood). btorrent doesn't build with older versions, newer ones aren't tried, and Blood's installer takes the newest by itself:
 
 ```sh
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh --version 0.0.19
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh --version 0.0.26
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 

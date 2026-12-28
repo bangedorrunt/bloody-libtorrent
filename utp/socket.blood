@@ -314,7 +314,8 @@ fn Socket.nudge(mut s: Socket, mut c: Shared, now: u64, mut out: Output) {
     let first = s.sent.first
     s.nudged = s.resend(mut c, first, true, now, mut out)
     // It does not count among the resends after which the peer is given up.
-    if s.sent.at(first) is .Some(p) && p.sends > 1 {
+    if s.sent.at(first) is .Some(was) && was.sends > 1 {
+        let p = was
         p.sends -= 1
         let _ = s.sent.insert(first, p)
     }
@@ -339,7 +340,8 @@ fn Socket.find_lost(mut s: Socket, mut c: Shared, now: u64) {
     let any = false
     for _ in 0..s.sent.span() {
         if !all && !before(seq, s.fast_resend) { break }
-        if s.sent.at(seq) is .Some(p) && !p.lost && (all || p.sends > 1) && p.time + slack < s.newest && p.time < old && !(p.kind is .Fin) {
+        if s.sent.at(seq) is .Some(was) && !was.lost && (all || was.sends > 1) && was.time + slack < s.newest && was.time < old && !(was.kind is .Fin) {
+            let p = was
             if s.probe == seq { s.probe = 0 }
             p.lost = true
             p.probe = false
@@ -1069,7 +1071,8 @@ fn Socket.tick(mut s: Socket, mut c: Shared, now: u64, mut out: Output) {
         let seq = s.sent.first
         s.lost_from = seq
         for _ in 0..s.sent.span() {
-            if s.sent.at(seq) is .Some(p) && !p.lost {
+            if s.sent.at(seq) is .Some(was) && !was.lost {
+                let p = was
                 p.lost = true
                 s.in_flight -= p.size.to_i64()
                 if !(p.kind is .Fin) { s.lost += 1 }

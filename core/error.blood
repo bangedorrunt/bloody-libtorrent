@@ -22,6 +22,7 @@ pub fn Fault.system(e: std.sys.IoError) -> Fault {
     let code: i32 = match e.kind {
         .NotFound => std.os.ENOENT,
         .Denied => std.os.EACCES,
+        .NotPermitted => std.os.EPERM,
         .Exists => std.os.EEXIST,
         .NotDir => std.os.ENOTDIR,
         .IsDir => std.os.EISDIR,

@@ -10,7 +10,7 @@ pub fn loopback() -> str needs { Device } {
 }
 
 /// Says that a test, or the rest of one, does nothing on this system, and why. `session/check/macos.sh` collects these.
-pub fn skipped(why: str) { let _ = std.dbg("skipped here: $why", 0) }
+pub fn skipped(why: str) { let _ = dbg("skipped here: $why") }
 
 /// Receives a datagram that was just sent. macOS brings them to a socket of the same machine a moment later.
 priv fn next(fd: std.os.Fd, mut into: [u8]) -> Received needs { Device, std.sys.Clock } fails { std.sys.IoError } {

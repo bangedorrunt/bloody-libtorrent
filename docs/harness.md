@@ -1,6 +1,6 @@
 # The harness
 
-`harness/` is a package of its own, so its programs may start processes and read arguments without the library asking for that. Build it with `blood build btorrent.harness.main -o .blood/harness`.
+`harness/` is a package of its own, so its programs may start processes and read arguments without the library asking for that. Build it with `blood build btorrent.harness.run.main -o .blood/harness`.
 
 ## A seed that is never the slow side
 

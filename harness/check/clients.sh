@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 if [ -z "${INSIDE:-}" ]; then
   work=$(mktemp -d /dev/shm/btorrent-clients.XXXX)
   trap 'sudo rm -rf "$work"' EXIT
-  blood build btorrent.harness.main -o "$work/harness" >/dev/null
+  blood build btorrent.harness.run.main -o "$work/harness" >/dev/null
   blood build btorrent.tools.make_torrent.main -o "$work/make_torrent" >/dev/null
   blood build btorrent.tools.torrent2magnet.main -o "$work/torrent2magnet" >/dev/null
   sudo env INSIDE=1 WORK="$work" LIBTORRENT="${LIBTORRENT:-}" unshare -n --kill-child -pf --mount-proc bash "$0" "$@"

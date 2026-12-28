@@ -3,7 +3,8 @@ Package {
     version: "0.1.0"
     entry: "btorrent.http.bench.main"
     deps: [
-        Dep { name: "btorrent", source: .Path { path: "../.." }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] },
-        Dep { name: "btorrent.harness", source: .Path { path: "../../harness" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] },
+        Dep { name: "btorrent", source: .Path { path: "../.." }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "btorrent.harness", source: .Path { path: "../../harness" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true },
     ]
+    ffi: Ffi {}
 }

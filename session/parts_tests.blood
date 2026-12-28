@@ -109,7 +109,7 @@ test "a bloom filter knows what was put in it" {
 /// The letters of a queue from its front.
 priv fn letters(d: std.VecDeque<u8>) -> str {
     let out: Vec<u8> = []
-    for i in 0..d.len() { if d.get(i) is .Some(b) { out.push(b.to_owned()) } }
+    for i in 0..d.len() { if d.get(i) is .Some(b) { out.push(b) } }
     std.text.from_utf8_lossy(out)
 }
 

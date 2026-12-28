@@ -136,7 +136,7 @@ priv fn ask_late(a: LateAsk, port: u16) -> Late needs { std.sys.TlsRoots, std.sy
 
 /// Shows everything when it is not `right`.
 priv fn Late.is(l: Late, right: bool) -> bool {
-    if !right { let _ = std.dbg("${l.reads} reads, start ${l.start}, longest ${l.longest}, finished ${l.finished}, ${l.said}, ${l.requests}", 0) }
+    if !right { let _ = dbg("${l.reads} reads, start ${l.start}, longest ${l.longest}, finished ${l.finished}, ${l.said}, ${l.requests}") }
     right
 }
 

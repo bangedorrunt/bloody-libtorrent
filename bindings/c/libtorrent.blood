@@ -402,7 +402,7 @@ pub fn session_pop_alerts(ses: u64, dest: Option<std.ffi.MutPtr<u64>>, array_siz
     }
 }
 
-priv fn with_alert<R>(alert: u64, f: |btorrent.Posted| -> R) -> Option<R> needs { std.sys.Clock } {
+priv fn with_alert<R: std.Storable>(alert: u64, f: |btorrent.Posted| -> R) -> Option<R> needs { std.sys.Clock } {
     let (batch, i) = alert_place(alert)
     let found = held<Batch, Option<R>>(batch, BATCH, { mut b => if i < b.alerts.len() { .Some(f(b.alerts[i])) } else { .None } })
     match move found { .Some(x) => move x, .None => .None }
