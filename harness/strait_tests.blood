@@ -21,11 +21,12 @@ priv fn cross(strait: Strait) -> (Counted, Vec<str>) needs { std.sys.Host, std.t
     let e = Pair { files: [(819_200, false)], piece_length: 16384, format: .V1, utp: true, strait: .Some(strait), limit: 20 }.run()?
     let c = e.counted
     // The leech closes first. When one packet acks its last bytes and its end, it is gone before the seed's end
-    // comes, and the seed sends that once more after a timeout. Nothing of the download goes again then.
+    // comes, and the seed sends that once more after a timeout. Nothing of the download goes again then, and two
+    // answers come that say nothing new.
     let unheard = std.num.max(0i64, e.farewells - 1)
     (Counted {
         lost: c.get(.UtpPacketLoss), timeouts: std.num.max(0i64, c.get(.UtpTimeout) - unheard), fast: c.get(.UtpFastRetransmit), again: std.num.max(0i64, c.get(.UtpPacketResend) - unheard), invalid: c.get(.UtpInvalidPktsIn)
-        redundant: c.get(.UtpRedundantPktsIn), above: c.get(.UtpSamplesAboveTarget), below: c.get(.UtpSamplesBelowTarget), sent: c.get(.UtpPayloadPktsOut)
+        redundant: std.num.max(0i64, c.get(.UtpRedundantPktsIn) - 2 * unheard), above: c.get(.UtpSamplesAboveTarget), below: c.get(.UtpSamplesBelowTarget), sent: c.get(.UtpPayloadPktsOut)
     }, whole(e))
 }
 
