@@ -227,6 +227,7 @@ tests.more_test.DhtTest.test_spy
 tests.more_test.FixedTest.test_bans_of_a_session
 tests.more_test.FixedTest.test_buffers
 tests.more_test.FixedTest.test_dht_state
+tests.more_test.FixedTest.test_dht_state_of_a_session
 tests.more_test.FixedTest.test_file_entry_flags
 tests.more_test.FixedTest.test_full_pipe
 tests.more_test.FixedTest.test_magnet_not_text

@@ -409,6 +409,25 @@ class FixedTest(MoreTest):
         self.assertEqual(back, state)
         self.assertNotEqual(back, lt.dht_state())
 
+    def test_dht_state_of_a_session(self):
+        """The state of a session has the id and the nodes of its DHT, and the next session starts with them."""
+        settings = {"enable_dht": True, "listen_interfaces": "127.0.0.1:0", "enable_lsd": False, "enable_upnp": False,
+                    "enable_natpmp": False, "dht_bootstrap_nodes": "", "dht_restrict_routing_ips": False}
+        one, two = lt.session(settings), lt.session(settings)
+        end = time.monotonic() + 15
+        while time.monotonic() < end and not (one.listen_port() and two.listen_port()):
+            time.sleep(0.02)
+        other = ("127.0.0.1", two.listen_port())
+        one.add_dht_node(other)
+        while time.monotonic() < end and other not in one.session_state().dht_state.nodes:
+            time.sleep(0.05)
+        saved = one.session_state()
+        self.assertEqual(saved.dht_state.nodes, [other])
+        self.assertEqual([ip for ip, _ in saved.dht_state.nids], ["127.0.0.1"])
+        self.assertEqual(one.session_state(lt.save_state_flags_t.save_settings).dht_state, lt.dht_state())
+        next_one = lt.session(lt.read_session_params(lt.write_session_params_buf(saved)))
+        self.assertEqual(next_one.session_state().dht_state.nids, saved.dht_state.nids)
+
     def test_session_params_settings(self):
         p = lt.session_params()
         p.settings["user_agent"] = "me"

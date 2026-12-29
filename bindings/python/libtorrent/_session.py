@@ -1149,7 +1149,6 @@ class session:
         paused = _flags(flags) & 4
         self._core = _Core(params._settings, _native.encode(_state_entry(params, _SAVE_DHT | _SAVE_EXTENSIONS | _SAVE_FILTER)))
         self._extensions = params._extensions
-        self._dht = params._dht
         if paused:
             self.pause()
 
@@ -1268,7 +1267,7 @@ class session:
         if x & _SAVE_SETTINGS:
             p._settings = dict(self._core.given)
         if x & _SAVE_DHT:
-            p._dht = self._dht
+            p._dht = _params_of(_values.parse(self._ask("save_state")), _SAVE_DHT)._dht
         if x & _SAVE_FILTER:
             p._filter = self.get_ip_filter()
         p._extensions = dict(self._extensions)
@@ -1277,8 +1276,9 @@ class session:
     def save_state(self, flags=0xFFFFFFFF):
         x = u32(flags)
         deprecated("save_state() is deprecated")
-        e = _state_entry(self.session_state(x), x & (_SAVE_SETTINGS | _SAVE_DHT_SETTINGS | _SAVE_DHT), self._core.given)
-        if not self._dht._nids:
+        p = self.session_state(x)
+        e = _state_entry(p, x & (_SAVE_SETTINGS | _SAVE_DHT_SETTINGS | _SAVE_DHT), self._core.given)
+        if not p._dht._nids:
             e.pop(b"dht state", None)
         return e
 
