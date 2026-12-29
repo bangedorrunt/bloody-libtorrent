@@ -734,3 +734,58 @@ test "a torrent whose maker seeds it without a check starts at once, also while 
         }
     }
 }
+
+test "a small file that somebody changed before the update stays as it is beside a right one that lacks another piece" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+        defer std.r#test.TempDir.close_quiet(move from)
+        let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+        defer std.r#test.TempDir.close_quiet(move to)
+        // The first was still loading and can't be told. The second was changed, so the third lacks the piece that it shares with it.
+        let p = torrent_of(from.path(), [("t/zero", 200_000), ("t/one", 300_000), ("t/two", 600_000), ("t/small", 3_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+        let files = ["t/zero", "t/one", "t/two", "t/small"]
+        std.sys.Fs.make_dir_all("${to.path()}/t")?
+        let there: Vec<Vec<u8>> = []
+        for i in 0u64..4 {
+            let b = std.sys.Fs.read("${from.path()}/${files[i]}")?
+            if i == 0 { b = Vec.filled(b.len(), 7u8) }
+            if i == 1 { for k in 150_000u64..150_100 { b[k] = b[k] ^ 255u8 } }
+            if i == 3 { for k in 1_000u64..1_100 { b[k] = b[k] ^ 255u8 } }
+            std.sys.Fs.write("${to.path()}/${files[i]}", b)?
+            there.push(b)
+        }
+        let config = quiet()
+        config.settings.min_reconnect_time = 0
+        let (seed, seed_lanes) = start(config.clone())?
+        defer seed_lanes.close()
+        scope {
+            let seed_work = fork { seed_lanes.run() }
+            defer seed_work.join_ok()
+            defer seed.stop()
+            let _ = seed.add(p.clone())?
+            while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+            let door = std.sys.SocketAddr.localhost(seed.listen_port())
+            let q = p.clone()
+            q.save_path = to.path()
+            // The last piece of the first is the first of the second.
+            let have = Bitfield.new(34)
+            for i in 6u64..34 { have.insert(i) }
+            q.have_pieces = .Some(have)
+            let (leech, lanes) = start(config.clone())?
+            defer lanes.close()
+            scope {
+                let work = fork { lanes.run() }
+                defer work.join_ok()
+                defer leech.stop()
+                let said: Vec<str> = []
+                let t = leech.add(q)?.torrent
+                work_both(mut seed, mut leech, 300_000_000, "", mut said)?
+                leech.resume(t)?
+                let _ = try leech.connect_peer(t, door)
+                work_both(mut seed, mut leech, 1_500_000_000, "", mut said)?
+                for i in 0u64..4 { assert std.sys.Fs.read("${to.path()}/${files[i]}")? == there[i] }
+                assert said_times(said, "file_error") > 0
+            }
+        }
+    }
+}

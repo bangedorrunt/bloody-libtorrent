@@ -614,14 +614,18 @@ priv fn is_lost(s: Store, piece: u32, file: u32) -> bool needs { std.sys.Fs, bto
     is_blank(fd, from, to)
 }
 
-/// Whether a piece speaks against the file, of those that lie in it as a whole, or of the `shared` ones.
-priv fn has_wrong(s: Store, m: btorrent.Metainfo, file: u32, shared: bool, checked: bool) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+/// Adds the file to `wrong` if a piece speaks against it, of those that lie in it as a whole, or of the `shared` ones. Such a
+/// shared one speaks against the others in it too, also against those that lack nothing yet.
+priv fn find_wrong(s: Store, m: btorrent.Metainfo, file: u32, shared: bool, checked: bool, mut wrong: Vec<u32>) needs { std.sys.Fs, btorrent.device.Device } {
     let (first, end) = range_of(s, file)
     for p in first..end {
         let (from, to) = range_in(s, p, file)
-        if (to - from != s.layout.piece_size(p).to_u64()) == shared && is_against(s, m, p, file, checked) { return true }
+        if (to - from != s.layout.piece_size(p).to_u64()) != shared || !is_against(s, m, p, file, checked) { continue }
+        for x in s.layout.slices(p.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(p).to_u64()) {
+            if (x.file == file || is_kept(s, x.file) && is_unseen(s, x.file)) && !wrong.contains(x.file) { wrong.push(x.file) }
+        }
+        if !shared { return }
     }
-    false
 }
 
 /// Takes the file for somebody else's from here on, so that nothing of it counts.
@@ -646,7 +650,7 @@ priv fn look_into(s: Store, m: btorrent.Metainfo, checked: bool) needs { std.sys
                 let (file, turn) = (i.to_u32(), if shared { 1u64 } else { 0u64 })
                 if !is_kept(s, file) || bit(seen[turn], file) || !is_unseen(s, file) || !(checked || lacks_piece(s, file)) { continue }
                 set_bit(seen[turn], file)
-                if has_wrong(s, m, file, shared, checked) { wrong.push(file) }
+                find_wrong(s, m, file, shared, checked, mut wrong)
             }
             for file in wrong {
                 // With a time that it doesn't have, it is judged as one that changed from now on.
