@@ -875,6 +875,48 @@ priv fn goes_on_updated(what: Before, few: u64) -> str needs { std.sys.Net, std.
     if wrong.is_empty() { "" } else { "$what, $few: ${std.text.join(wrong, "; ")}" }
 }
 
+priv fn hear_for(mut s: Session, mut said: Vec<str>, time: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+    let end = std.sys.Clock.now() + time
+    while std.sys.Clock.now() < end { for a in s.wait_alerts(5_000_000)? { said.push(a.alert.name()) } }
+}
+
+test "a file that is chosen during a pause doesn't have the others checked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+        defer std.r#test.TempDir.close_quiet(move from)
+        let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+        defer std.r#test.TempDir.close_quiet(move to)
+        let p = torrent_of(from.path(), [("t/one", 200_000), ("t/two", 300_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+        std.sys.Fs.make_dir_all("${to.path()}/t")?
+        std.sys.Fs.write("${to.path()}/t/one", std.sys.Fs.read("${from.path()}/t/one")?)?
+        let have = Bitfield.new(16)
+        for i in 0u64..6 { have.insert(i) }
+        p.save_path = to.path()
+        p.have_pieces = .Some(have)
+        p.file_priorities = [Priority.NORMAL, Priority.SKIP]
+        let (s, lanes) = start(quiet())?
+        defer lanes.close()
+        scope {
+            let work = fork { lanes.run() }
+            defer work.join_ok()
+            defer s.stop()
+            let t = s.add(p)?.torrent
+            let said: Vec<str> = []
+            hear_for(mut s, mut said, 300_000_000)?
+            s.pause(t)?
+            // Right after the start nothing would be looked at.
+            hear_for(mut s, mut said, 1_200_000_000)?
+            s.set_file_priorities(t, [Priority.NORMAL, Priority.NORMAL])?
+            hear_for(mut s, mut said, 200_000_000)?
+            assert std.sys.Fs.stat("${to.path()}/t/two")?.len == 300_000
+            said = []
+            s.resume(t)?
+            hear_for(mut s, mut said, 500_000_000)?
+            assert said.contains("torrent_resumed") && !said.contains("torrent_checked")
+        }
+    }
+}
+
 test "a changed file stays as it is after an update, and a file that has only bytes of a piece beside it goes on" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for few in [799u64, 30_000] { for what in [Before.Nothing, .End, .Start, .Swapped] { assert goes_on_updated(what, few)? == "" } }

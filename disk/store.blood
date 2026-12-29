@@ -617,6 +617,8 @@ priv fn open_file(s: Store, file: u32, write: bool, begun: bool = false) -> std.
         shut(move fd)
         fail e.clone()
     }
+    // It got its size since.
+    if new && (try std.sys.Fs.stat_fd(fd)) is .Ok(st) { set_note(s, file, seen_as(note_of(s, file), st)) }
     fd
 }
 
