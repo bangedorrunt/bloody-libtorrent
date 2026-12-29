@@ -528,6 +528,34 @@ test "what a kill left of a file that was just made is the torrent's, and somebo
     }
 }
 
+test "a piece that a skipped file shares still counts when somebody's file has its name, since the bytes are in the part file" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let m = torrent_of(loss_layout(), data)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        // The fifth file lies in a piece that it shares with the fourth and the sixth.
+        let wanted: Vec<btorrent.Priority> = [if i == 4 { btorrent.Priority.SKIP } else { btorrent.Priority.NORMAL } for i in 0..LIFE_FILES.len]
+        let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+        for run in 0u32..3 {
+            let s = Store.open(disk, loss_layout(), "/save", Options { known, priorities: wanted.clone() })?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: if run == 0 { Resume {} } else { Resume { have: .Some(have) } }, metainfo: m.clone(), tasks: 1 })
+            if run == 0 { for p in 0u32..6 { bring(s, p, piece_of(data, p))? } }
+            assert (run, s.pieces().count()) == (run, 6)
+            let got = std.bytes.Bytes.new()
+            s.read(5, 0, 32768, mut got)?
+            let same = got.view_range(0, got.len()).to_vec() == piece_of(data, 5).to_vec()
+            assert same
+            s.release()?
+            known = s.known_files()
+            have = s.pieces()
+            if run == 0 { std.sys.Fs.write("/save/${LIFE_FILES[4].0}", Vec.filled(3_001, 90u8))? }
+        }
+        assert std.sys.Fs.read("/save/${LIFE_FILES[4].0}")? == Vec.filled(3_001, 90u8)
+    } }
+}
+
 test "one replaced file doesn't keep the others from their start" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)

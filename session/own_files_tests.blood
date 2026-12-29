@@ -699,7 +699,8 @@ priv fn after_update(what: Update) -> str needs { std.sys.Net, std.sys.Poll, std
                 work_both(mut seed, mut leech, 700_000_000, "", mut said)?
                 if !fine && std.sys.Fs.read(two)? != theirs[0] { wrong.push("again $again: it was written to at the start") }
                 if what == .Loading && (said_times(said, "file_error") != 0 || leech.status(t)?.pieces.count() < 38) { wrong.push("${said_times(said, "file_error")} files refused at the start") }
-                if what == .TheirsAndLoading && said_times(said, "file_error") != 2 { wrong.push("again $again: ${said_times(said, "file_error")} files refused at the start") }
+                // Claims of the earlier version count unread until something is checked.
+                if what == .TheirsAndLoading && said_times(said, "file_error") != (if again { 2u64 } else { 0u64 }) { wrong.push("again $again: ${said_times(said, "file_error")} files refused at the start") }
                 for round in 0u32..2 {
                     if !again && what == .TheirsLater { break }
                     said = []
@@ -707,7 +708,7 @@ priv fn after_update(what: Update) -> str needs { std.sys.Net, std.sys.Poll, std
                     work_both(mut seed, mut leech, 8_000_000_000, "torrent_checked", mut said)?
                     let _ = try leech.connect_peer(t, door)
                     work_both(mut seed, mut leech, 1_000_000_000, "", mut said)?
-                    let errors = if fine { 0u64 } else if what is .TheirsAndKilled | .SmallEdited { 3u64 } else if what == .TheirsAndLoading { 2u64 } else { 1u64 }
+                    let errors = if fine { 0u64 } else if what == .SmallEdited { 3u64 } else if what is .TheirsAndKilled | .TheirsAndLoading { 2u64 } else { 1u64 }
                     if said_times(said, "file_error") != errors || said_times(said, "torrent_error") != 0 { wrong.push("again $again, check $round: ${said_times(said, "file_error")} file errors, ${said_times(said, "torrent_error")} torrent errors") }
                     if !fine && leech.status(t)?.state is .Seeding | .Finished { wrong.push("${leech.status(t)?.state} with their file") }
                 }
@@ -763,6 +764,130 @@ test "a torrent whose maker seeds it without a check starts at once, also while 
             }
         }
     }
+}
+
+/// What somebody did to the files before the update.
+@derive(Copy, Eq, Show)
+priv enum Before {
+    Nothing
+    /// Changed the last bytes of the second file, which are in the piece that it shares with the third.
+    End
+    /// Changed the first bytes of the second file, which are in the piece that it shares with the first.
+    Start
+    /// Put another file of the same size in the place of the second.
+    Swapped
+    /// Put a shorter one there, and changed the last bytes of the first.
+    ShorterAndEnd
+    /// The same as `End`, and a kill came before the piece was saved. So it is loaded again, over the change.
+    EndAndKilled
+    /// Nothing, but a kill came when the third had only a block of its first own piece, and nobody had saved that.
+    Killed
+    /// Changed a claimed piece of the third.
+    Loading
+    /// The same, and no other piece of the third is claimed, though one is there.
+    LoadingAlone
+}
+
+/// The first two files are whole, and the third was loading. `few` of its bytes are in the piece that it shares with the second.
+/// Starts with resume data that says nothing of whose files they are, resumes, and starts again. Answers what went wrong.
+priv fn goes_on_updated(what: Before, few: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let names = ["t/one", "t/two", "t/three"]
+    let p = torrent_of(from.path(), [("t/one", 200_000), ("t/two", 455_360 - few), ("t/three", 300_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+    // The third begins in piece 19, and that is all it has unless it is changed itself.
+    let own = what is .Loading | .LoadingAlone
+    let have = Bitfield.new(30)
+    for i in 0u64..(if own { 22 } else { 20 }) { if !(what == .LoadingAlone && (i == 19 || i == 20)) && !(what == .EndAndKilled && i == 19) { have.insert(i) } }
+    let right: Vec<Vec<u8>> = []
+    let there: Vec<Vec<u8>> = []
+    std.sys.Fs.make_dir_all("${to.path()}/t")?
+    for i in 0u64..3 {
+        let b = std.sys.Fs.read("${from.path()}/${names[i]}")?
+        right.push(b.clone())
+        let n = b.len()
+        if i == 0 && what == .ShorterAndEnd || i == 1 && what is .End | .EndAndKilled { for k in n - 9..n { b[k] = b[k] ^ 255u8 } }
+        if i == 1 && what == .Start { for k in 0u64..9 { b[k] = b[k] ^ 255u8 } }
+        if i == 1 && what == .Swapped { b = Vec.filled(n, 91u8) }
+        if i == 1 && what == .ShorterAndEnd { b = Vec.filled(n / 2, 91u8) }
+        if i == 2 {
+            for k in (if own { few + 65_536 } else if what == .Killed { few + 16_384 } else { few })..n { b[k] = 0u8 }
+            if own { for k in few + 40_000..few + 40_009 { b[k] = b[k] ^ 255u8 } }
+        }
+        std.sys.Fs.write("${to.path()}/${names[i]}", b)?
+        there.push(b)
+    }
+    let refused: u64 = if what is .ShorterAndEnd | .LoadingAlone { 1 } else { 0 }
+    let config = quiet()
+    config.settings.min_reconnect_time = 0
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    let wrong: Vec<str> = []
+    scope {
+        let seed_work = fork { seed_lanes.run() }
+        defer seed_work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let door = std.sys.SocketAddr.localhost(seed.listen_port())
+        let q = p.clone()
+        q.save_path = to.path()
+        q.have_pieces = .Some(have)
+        for again in [false, true] {
+            let (leech, lanes) = start(config.clone())?
+            defer lanes.close()
+            scope {
+                let work = fork { lanes.run() }
+                defer work.join_ok()
+                defer leech.stop()
+                let t = leech.add(q.clone())?.torrent
+                for round in 0u32..2 {
+                    let said: Vec<str> = []
+                    if round == 1 { leech.pause(t)?; work_both(mut seed, mut leech, 200_000_000, "", mut said)?; leech.resume(t)? }
+                    let end = std.sys.Clock.now() + (if refused > 0 { 1_500_000_000 } else { 8_000_000_000 })
+                    while std.sys.Clock.now() < end && !(leech.status(t)?.state is .Seeding | .Finished) {
+                        if leech.links.list.len() == 0 { let _ = try leech.connect_peer(t, door) }
+                        work_both(mut seed, mut leech, 50_000_000, "torrent_finished", mut said)?
+                    }
+                    if said_times(said, "file_error") != refused { wrong.push("again $again, round $round: ${said_times(said, "file_error")} files refused") }
+                    if refused == 0 && !(leech.status(t)?.state is .Seeding | .Finished) { wrong.push("again $again, round $round: ${leech.status(t)?.state}") }
+                }
+                if !again { q = saved_of(mut leech, t)? }
+            }
+        }
+    }
+    for i in 0u64..2 { if std.sys.Fs.read("${to.path()}/${names[i]}")? != (if what == .EndAndKilled { right[i] } else { there[i] }) { wrong.push("${names[i]} was written to") } }
+    let last = std.sys.Fs.read("${to.path()}/t/three")?
+    if what == .LoadingAlone { if last != there[2] { wrong.push("t/three was written to") } } else {
+        let want = right[2].clone()
+        if own { for k in few + 40_000..few + 40_009 { want[k] = there[2][k] } }
+        if last != want { wrong.push("t/three is wrong in the end") }
+    }
+    if wrong.is_empty() { "" } else { "$what, $few: ${std.text.join(wrong, "; ")}" }
+}
+
+test "a changed file stays as it is after an update, and a file that has only bytes of a piece beside it goes on" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for few in [799u64, 30_000] { for what in [Before.Nothing, .End, .Start, .Swapped] { assert goes_on_updated(what, few)? == "" } }
+    }
+}
+
+test "a file goes on after an update when it has only bytes of a shared piece that is wrong and that nobody claims" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.EndAndKilled, few)? == "" } }
+}
+
+test "a file goes on after an update when a kill left only some blocks of its first piece" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [0u64, 799, 30_000] { assert goes_on_updated(.Killed, few)? == "" } }
+}
+
+test "what somebody changed before the update in a piece that a refused file shares stays as it is, also after resume and another start" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.ShorterAndEnd, few)? == "" } }
+}
+
+test "a file that was loading and that somebody changed before the update stays as it is, also after resume and another start" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Before.Loading, .LoadingAlone] { assert goes_on_updated(what, 30_000)? == "" } }
 }
 
 test "a small file that somebody changed before the update stays as it is beside a right one that lacks another piece" {

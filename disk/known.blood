@@ -414,13 +414,13 @@ priv fn take_places(s: Store, fd: std.os.Fd, piece: u32, file: u32) -> Vec<Noted
 priv const TRIES: u64 = 32
 
 /// Whether a file that nobody noted can be the torrent's: it has its full size, and one of its pieces is right. Answers what
-/// to note of it, and which piece.
-priv fn proves(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.Stat) -> Option<(Note, u32)> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+/// to note of it.
+priv fn proves(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.Stat) -> Option<Note> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if st.len != s.layout.files[file].size || s.trusts() { return .None }
     let (first, end) = range_of(s, file)
     // A claimed piece that another file shares can be wrong because of that one.
     let any = false
-    for p in first..end { let (from, to) = range_in(s, p, file); if claimed(r, p) && to - from == s.layout.piece_size(p).to_u64() { any = true; break } }
+    for p in first..end { if claimed(r, p) && is_whole_in(s, p, file) { any = true; break } }
     let left = TRIES
     let fd = open_seen(s, file)?
     defer shut(move fd)
@@ -431,7 +431,7 @@ priv fn proves(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys
         // One of two may be there without a claim.
         if any && !claimed(r, p) && end - first > 2 || !has_bytes(s, fd, p, file) { continue }
         match (try is_right(s, m, p)) {
-            .Ok(good) => if good { return .Some((seen_as(Note { taken: true, places: take_places(s, fd, p, file) }, st), p)) }
+            .Ok(good) => if good { return .Some(seen_as(Note { taken: true, places: take_places(s, fd, p, file) }, st)) }
             .Err(e) => if e.file == .Some(file) && !e.is_gone() && e.fault != btorrent.Fault.of(.FileTooShort) { fail e.clone() }
         }
         left -= 1
@@ -490,8 +490,6 @@ priv enum Is {
     Ours
     /// It is ours, but what is claimed of it has to be read.
     Changed
-    /// It is ours by a piece that nobody claimed, and those that are claimed didn't tell it.
-    Found
     /// Nothing of it was there before.
     Fresh
     Theirs
@@ -522,15 +520,40 @@ priv fn judge(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.
         if (s.trusts() || k.taken && st.file_id() == k.id) && k.state == .Made && k.places.is_empty() && is_untouched(k, st) { set_note(s, file, seen_as(k, st)); return .Ours }
         if k.state == .Made { return .Theirs }
     }
-    let .Some((new, by)) = proves(s, m, r, file, st)? else {
+    let .Some(new) = proves(s, m, r, file, st)? else {
         // Another program or an earlier version may know only of blocks in a small file. No piece can tell those.
-        if told || st.len != s.layout.files[file].size || claims_any(s, r, file) || !has_begun(s, r, file) { return .Theirs }
+        // Nor can they tell one that has no whole piece of its own yet.
+        if told || st.len != s.layout.files[file].size || (claims_any(s, r, file) || !has_begun(s, r, file)) && is_full(s, r, file)? { return .Theirs }
         set_note(s, file, seen_as(Note { taken: true }, st))
         return .Ours
     }
     set_note(s, file, new)
     // Resume data of another program or of an earlier version counts as it did there.
-    if told { .Changed } else if claimed(r, by) || !claims_any(s, r, file) { .Ours } else { .Found }
+    if told { .Changed } else { .Ours }
+}
+
+/// Whether all of the piece is in this file.
+priv fn is_whole_in(s: Store, piece: u32, file: u32) -> bool { let (from, to) = range_in(s, piece, file); to - from == s.layout.piece_size(piece).to_u64() }
+
+/// Whether a piece that is only in this file is claimed, or whether the file looks like a whole one. One that was loading when
+/// the program was killed can have bytes that `r` doesn't know of, but then its first such piece is right or lacks a block. A
+/// few more are looked at, for somebody can have changed that one.
+priv fn is_full(s: Store, r: Resume, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let (first, end) = range_of(s, file)
+    let own = [p for p in first..end if is_whole_in(s, p, file)]
+    if own.any({ p => claimed(r, p) }) { return true }
+    let fd = open_seen(s, file)?
+    defer shut(move fd)
+    for i in 0..std.num.min(own.len(), TRIES) {
+        let (at, to) = range_in(s, own[i], file)
+        if r.started.any({ x => x.piece == own[i] }) { return false }
+        while at < to {
+            let next = std.num.min(at + btorrent.BLOCK.to_u64(), to)
+            if is_blank(fd, at, next) { return false }
+            at = next
+        }
+    }
+    !own.is_empty()
 }
 
 /// Whether `r` has blocks of an unfinished piece of the file.
@@ -632,6 +655,21 @@ priv fn find_wrong(s: Store, m: btorrent.Metainfo, file: u32, shared: bool, chec
     }
 }
 
+/// The note of a refused file. With a time that it doesn't have, it is judged as a whole one that changed from now on.
+priv fn as_refused(k: Note, modified: i64, size: u64) -> Note { Note { state: .Made, whole: true, taken: k.taken, size, modified: modified - 86_400_000_000_000, turn: k.turn, made: k.made, places: k.places.clone() } }
+priv fn is_refused(k: Note) -> bool { k.state == .Made && k.whole && k.id is .None && k.changed == 0 }
+
+/// Whether the claim to a piece of a refused file stays, unread, because a file beside it has bytes of the piece. Without the
+/// claim it would be loaded over what somebody may have changed there.
+priv fn is_spared(s: Store, piece: u32, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+    if !is_refused(note_of(s, file)) { return false }
+    for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
+        if x.file == file || !is_kept(s, x.file) || bit(s.foreign, x.file) || bit(s.parted, x.file) { continue }
+        if (try look_at(s, x.file)) is .Ok(.Some(st)) && st.len > 0 && !is_lost(s, piece, x.file) { return true }
+    }
+    false
+}
+
 /// Takes the file for somebody else's from here on, so that nothing of it counts.
 priv fn refuse(s: Store, file: u32) {
     set_bit(s.foreign, file)
@@ -657,12 +695,8 @@ priv fn look_into(s: Store, m: btorrent.Metainfo, checked: bool) needs { std.sys
                 find_wrong(s, m, file, shared, checked, mut wrong)
             }
             for file in wrong {
-                // With a time that it doesn't have, it is judged as one that changed from now on.
                 let k = note_of(s, file)
-                k.id = .None
-                k.modified -= 86_400_000_000_000
-                k.changed = 0
-                set_note(s, file, k)
+                set_note(s, file, as_refused(k, k.modified, k.size))
                 refuse(s, file)
                 any = true
             }
@@ -690,6 +724,7 @@ priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut look
     // Claims from before this entry say nothing of what came after it.
     let known = if anew { last } else { s.claims.load(.Relaxed) }
     let (read, lost) = (bits(pieces.to_u64()), bits(pieces.to_u64()))
+    let (refused, spared): (Vec<u32>, Vec<Atomic<u64>>) = ([], bits(pieces.to_u64()))
     let doubts: Map<u32, bool> = Map.new()
     for i in 0..s.layout.files.len() {
         let file = i.to_u32()
@@ -726,14 +761,12 @@ priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut look
             clear_bit(s.parted, file)
             // What a skipped one had in the part file is still there.
             if !wanted { set_bit(s.parted, file); if was.state != .Made { continue } }
-            for p in first..end { set_bit(lost, p) }
+            // Once its pieces aren't claimed any more, nothing else says that it was refused.
+            if was.state == .Unknown { set_note(s, file, as_refused(Note { taken: true }, st.modified.ns, s.layout.files[file].size)) }
+            refused.push(file)
             continue
         }
-        if !told {
-            // One that it shares is wrong or empty then, and what is wrong with it can be the file beside it.
-            if is == .Found { for p in [first, end - 1] { if claimed(r, p) { set_bit(read, p) } } }
-            continue
-        }
+        if !told { continue }
         let now = note_of(s, file)
         let all = is == .Changed || gone || now.made > known || !ended && (now.taken && !now.whole || stored && !holes)
         let data: Option<Vec<(u64, u64)>> = .None
@@ -759,6 +792,11 @@ priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut look
         }
         doubts.insert(file, all)
     }
+    // What a file has of a piece that it shares with one of those can be changed too, and nobody read it.
+    for file in refused {
+        let (first, end) = range_of(s, file)
+        for p in first..end { if claimed(r, p) && !is_whole_in(s, p, file) && is_spared(s, p, file) { set_bit(spared, p) } else { set_bit(lost, p) } }
+    }
     // What is in the part file may never have got there.
     if stored && (!ended || !safe || gone) {
         for i in 0..s.layout.files.len() {
@@ -772,7 +810,7 @@ priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut look
     let less = false
     for p in 0..pieces {
         if !claimed(r, p) { continue }
-        if !bit(lost, p) && bit(read, p) && !s.trusts() && !((try is_right(s, m, p)).ok() ?? false) { set_bit(lost, p) }
+        if !bit(lost, p) && bit(read, p) && !bit(spared, p) && !s.trusts() && !((try is_right(s, m, p)).ok() ?? false) { set_bit(lost, p) }
         if bit(lost, p) { have.remove(p.to_u64()); less = true } else if bit(read, p) { s.notes.with { mut n => { let _ = n.again.remove(p) } } }
     }
     // A seed that lacks something is looked at as a whole.
@@ -808,7 +846,7 @@ priv fn settle_files(s: Store, m: btorrent.Metainfo, looks: Map<u32, Option<std.
         let (first, end) = range_of(s, file)
         if bit(s.foreign, file) {
             if bit(s.parted, file) { continue }
-            for p in first..end { s.forget(p) }
+            for p in first..end { if !s.has(p) || !is_spared(s, p, file) { s.forget(p) } }
             set_bit(s.parted, file)
             s.place.with { mut p => { p.priorities[i] = btorrent.Priority.SKIP } }
             out.push(taken(file))

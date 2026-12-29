@@ -225,7 +225,8 @@ priv fn misses(s: Store, r: Resume, looks: Map<u32, Option<std.sys.Stat>>) -> Op
     for i in 0..s.layout.files.len() {
         let file = i.to_u32()
         let f = s.layout.files[i]
-        if f.pad || f.symlink is .Some(_) || (!seed && f.size == 0) { continue }
+        // A refused one can have any size, and nothing of it counts.
+        if f.pad || f.symlink is .Some(_) || (!seed && f.size == 0) || bit(s.foreign, file) { continue }
         if s.priority(file) == btorrent.Priority.SKIP && !r.seed { continue }
         if !seed && !(if r.have is .Some(b) { claims(s, b, file) } else { false }) { continue }
         match look_once(s, file, looks)? {
