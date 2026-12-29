@@ -246,7 +246,7 @@ fn Session.heed_made(mut s: Session, torrent: TorrentId, done: btorrent.disk.Don
     s.torrents[i].learn([all.clone()])
     if !knows_pieces(s.torrents[i].trees[w.file.to_u64()]) {
         // Either the root in the metadata is wrong or the file has changed. A check finds out which.
-        let _ = try s.check_all(torrent)
+        let _ = try s.recheck_own(torrent)
         return
     }
     s.torrents[i].unsaved.metadata = true

@@ -6,6 +6,8 @@ namespace btorrent
 priv enum Swapped {
     /// While the torrent is paused.
     Paused
+    /// The same, and then everything is checked again without a word from a person.
+    Verified
     /// While it is paused once it is done.
     Rests
     /// The same, and then btorrent checks everything again by itself.
@@ -110,7 +112,7 @@ priv fn own_file(when: Swapped, o: Own, alone: bool) -> str needs { std.sys.Net,
                 if !again {
                     leech.connect_peer(t, door)?
                     if when is .Unloaded | .Before | .Finished | .Rests | .Rechecked { work_both(mut seed, mut leech, 10_000_000_000, "torrent_finished", mut said)? } else { work_until(mut seed, mut leech, t, 20, mut said)? }
-                    if when is .Paused | .Rests | .Rechecked | .Closed | .Finished { leech.pause(t)?; work_both(mut seed, mut leech, 5_000_000_000, "torrent_paused", mut said)? }
+                    if when is .Paused | .Verified | .Rests | .Rechecked | .Closed | .Finished { leech.pause(t)?; work_both(mut seed, mut leech, 5_000_000_000, "torrent_paused", mut said)? }
                     if when is .Skipped | .SkippedAndClosed { leech.set_file_priorities(t, first.to_vec())?; work_both(mut seed, mut leech, 5_000_000_000, "file_prio", mut said)? }
                     if when is .Closed | .Finished | .SkippedAndClosed { q = saved_of(mut leech, t)?; q.flags.paused = false; continue }
                 }
@@ -119,11 +121,12 @@ priv fn own_file(when: Swapped, o: Own, alone: bool) -> str needs { std.sys.Net,
                 if when == .Skipped { leech.set_limits(t, 0, 0)?; work_both(mut seed, mut leech, 500_000_000, "", mut said)? }
                 if !(when is .Closed | .Finished | .SkippedAndClosed | .Before) { swap_in(two, o)? }
                 if when is .Skipped | .SkippedAndClosed | .Unloaded | .Before { said = []; leech.set_file_priorities(t, both.to_vec())? }
-                if when == .Rechecked { leech.check_all(t)? }
-                if when is .Paused | .Rests | .Rechecked { leech.resume(t)? }
+                if when is .Rechecked | .Verified { said = []; leech.recheck_own(t)? }
+                if when is .Paused | .Verified | .Rests | .Rechecked { leech.resume(t)? }
                 leech.set_limits(t, 0, 0)?
                 let _ = try leech.connect_peer(t, door)
                 work_both(mut seed, mut leech, 8_000_000_000, if alone { "torrent_error" } else { "file_error" }, mut said)?
+                if when is .Rechecked | .Verified { work_both(mut seed, mut leech, 300_000_000, "", mut said)?; if said_times(said, "torrent_checked") != 1 { wrong.push("the check ended ${said_times(said, "torrent_checked")} times") } }
                 if when is .Skipped | .SkippedAndClosed | .Unloaded | .Before && said_times(said, "file_prio") != 1 { wrong.push("${said_times(said, "file_prio")} answers to the choice") }
                 // The other file goes on, also when somebody chooses something about it.
                 for choice in [false, true] {
@@ -200,6 +203,10 @@ test "somebody's own file under the name of one that was loading stays as it is 
 
 test "a whole file that somebody changed stays as it is when the torrent is resumed, and the others go on" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rests)? == "" }
+}
+
+test "somebody's own file under the name of one that was loading stays as it is when everything is checked again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Verified)? == "" }
 }
 
 test "a whole file that somebody changed stays as it is when btorrent checks everything again by itself" {

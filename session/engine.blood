@@ -591,7 +591,7 @@ fn Session.heed(mut s: Session, e: btorrent.lane.Event, now: u64) needs { std.sy
             if turn is .Some(t) { let _ = s.torrents[i].ends(piece, t) }
             if s.torrents[i].flags.seed_mode {
                 s.alerts.post(.HashFailed { torrent, piece })
-                let _ = try s.check_all(torrent)
+                let _ = try s.recheck_own(torrent)
                 return
             }
             s.failed(i, piece, from, now)

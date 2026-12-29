@@ -93,7 +93,7 @@ A file that isn't the torrent's is never written to, and none of its bytes count
 
 `resume` has the torrent look again, and so does choosing the file again after it was skipped. Once the file is out of the way, the torrent's own is loaded.
 
-In doubt a file is refused. After a power cut the torrent's own file can lack the noted bytes, and then it is refused too. `Session.recheck` takes it back: it is the word of a person that whatever has the names of the wanted files is the torrent's. Pieces that don't match are loaded again, which writes over what is there. So a program should call it only when a person asks, and say what it does. Checks that btorrent starts by itself leave other files alone.
+In doubt a file is refused. After a power cut the torrent's own file can lack the noted bytes, and then it is refused too. `Session.recheck` takes it back: it is the word of a person that whatever has the names of the wanted files is the torrent's. Pieces that don't match are loaded again, which writes over what is there. So a program should call it only when a person asks, and say what it does. `Session.recheck_own` checks everything too and leaves other files alone, for a program that only wants to know what is right. So do the checks that btorrent starts by itself.
 
 A few cases let other bytes in:
 

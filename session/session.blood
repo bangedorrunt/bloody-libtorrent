@@ -554,7 +554,7 @@ pub fn Session.set_flags(mut s: Session, id: TorrentId, flags: TorrentFlags) nee
     if was != now { s.torrents[i].unsaved.config = true }
     if was.auto_managed != now.auto_managed { s.sort_soon() }
     if now.apply_ip_filter && !was.apply_ip_filter { s.sift(i) }
-    if s.torrents[i].metainfo is .Some(_) && was_seeding && !now.seed_mode { s.check_all(id)? }
+    if s.torrents[i].metainfo is .Some(_) && was_seeding && !now.seed_mode { s.recheck_own(id)? }
     s.set_order(i)
     if was_super != now.super_seeding { s.switch_shows(i) }
     if (was_sharing != now.share_mode || was.i2p_torrent != now.i2p_torrent) && s.torrents[i].attached { s.shape(i) }
