@@ -58,6 +58,19 @@ priv fn swap_in(path: str, o: Own) needs { std.sys.Fs, std.sys.Clock } fails { s
     std.sys.Fs.rename("$path.other", path)?
 }
 
+/// Writes a new file where one was just removed. On exFAT and FAT32, Windows keeps the name until the paused session has closed the
+/// old one.
+priv fn write_new(mut s: Session, path: str, bytes: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Error } {
+    let end = std.sys.Clock.now() + 10_000_000_000
+    loop {
+        match (try std.sys.Fs.write(path, bytes.to_vec())) {
+            .Ok(_) => return
+            .Err(e) => { if !(std.os.target() is .Windows) || std.sys.Clock.now() > end { fail e.clone() } }
+        }
+        let _ = s.wait_alerts(5_000_000)?
+    }
+}
+
 /// Whether a piece with bytes of the first file is missing.
 priv fn lacks_first(p: Bitfield) -> bool {
     for piece in 0u64..7 { if !p.has(piece) { return true } }
@@ -119,7 +132,12 @@ priv fn own_file(when: Swapped, o: Own, alone: bool) -> str needs { std.sys.Net,
                 if again && when == .SkippedAndClosed { work_both(mut seed, mut leech, 300_000_000, "", mut said)? }
                 // What was asked for before it was skipped still gets in.
                 if when == .Skipped { leech.set_limits(t, 0, 0)?; work_both(mut seed, mut leech, 500_000_000, "", mut said)? }
-                if !(when is .Closed | .Finished | .SkippedAndClosed | .Before) { swap_in(two, o)? }
+                if !(when is .Closed | .Finished | .SkippedAndClosed | .Before) {
+                    if when == .Running && o is .Another | .Shorter && std.os.target() is .Windows {
+                        // On exFAT and FAT32, Windows lets nobody put a file in the place of one that is open.
+                        if (try swap_in(two, o)).is_err() { btorrent.device.skipped("this file system doesn't replace a file that is open"); break }
+                    } else { swap_in(two, o)? }
+                }
                 if when is .Skipped | .SkippedAndClosed | .Unloaded | .Before { said = []; leech.set_file_priorities(t, both.to_vec())? }
                 if when is .Rechecked | .Verified { said = []; leech.recheck_own(t)? }
                 if when is .Paused | .Verified | .Rests | .Rechecked { leech.resume(t)? }
@@ -505,7 +523,7 @@ test "a file that somebody replaces right after the start is found at resume, an
             assert s.torrents[s.index(t)?].attached != queued
             s.pause(t)?
             std.sys.Fs.remove(to.join("t/one")?)?
-            std.sys.Fs.write(to.join("t/one")?, Vec.filled(12_345, 90u8))?
+            write_new(mut s, to.join("t/one")?, Vec.filled(12_345, 90u8))?
             s.resume(t)?
             while refused.is_empty() && std.sys.Clock.now() < end { for a in s.wait_alerts(1_000_000)? { if a.alert is .FileError { error, .. } { refused.push(error.message.clone()) } } }
             assert (queued, refused) == (queued, ["File exists"])
