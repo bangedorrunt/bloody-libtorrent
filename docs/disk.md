@@ -101,8 +101,9 @@ A few cases let other bytes in:
 - Somebody writes over a file, with the same size, within a few milliseconds after the torrent wrote to it. Many file systems keep times in steps of that length, so the file looks unchanged and the torrent goes on with it.
 - Somebody changes part of an unfinished file, and the noted bytes stay where they are.
 - Somebody copies a backup over an unfinished file, in place and within ten seconds after a kill. The pieces that counted before then count without a look, also those that the backup lacks.
-- A torrent that is added for the first time takes the files that are there for its own and writes to them. Removing a torrent with its files removes what has their names. Both are as in libtorrent.
-- Resume data of libtorrent and of earlier versions says nothing about whose files they are. At the first start with it a finished file of the right size is taken for the torrent's without a look, and so is one of the full size when only blocks of an unfinished piece of it are known.
+- A torrent that is added for the first time takes the files that are there for its own and writes to them. Removing a torrent with its files removes what has their names.
+- `move_storage` with `MoveMode.Keep`, `Reset` or `ResetUnchecked` takes the files in the new folder that have the torrent's names for its own, and writes over what doesn't match. `Refuse` is the safe one: it fails when one is there, and changes nothing.
+- Resume data of libtorrent and of earlier versions says nothing about whose files they are. At the first start with it a finished file of the right size is taken for the torrent's without a look, and so is one of the full size when only blocks of an unfinished piece of it are known. When that start has to check everything, or `Session.recheck_own` does it later, such a finished file is refused if a piece of it is wrong and isn't only zeros. A piece that it shares with another file doesn't count for that. An unfinished one is loaded over.
 
 ### What counts after a kill or a power cut
 

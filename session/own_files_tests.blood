@@ -587,3 +587,99 @@ test "the other files go on at once when somebody replaced one during a pause, t
         for utp in [false, true] { assert (utp, goes_on_without(utp)?) == (utp, true) }
     }
 }
+
+/// What was there when a version that keeps notes started for the first time.
+@derive(Copy, Eq, Show)
+priv enum Update {
+    /// Somebody's own file of the same size is in the place of a finished one.
+    Theirs
+    /// The same, and everything is checked only after another start.
+    TheirsLater
+    /// The same, and the file before it is gone, so that the start has to check everything.
+    TheirsAndGone
+    /// The same with a file of another size.
+    ShorterAndGone
+    /// Somebody changed a part of a finished file.
+    Edited
+    /// The same, and the file before it is gone.
+    EditedAndGone
+    /// A finished file lost the bytes of a piece.
+    Lost
+}
+
+/// Starts with resume data that says everything is there and nothing about whose files they are, and has everything checked
+/// without a word from a person. The third file lies in a piece that it shares with the second. Answers what went wrong.
+priv fn after_update(what: Update) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let names = ["t/one", "t/three", "t/two"]
+    let o = if what == .ShorterAndGone { Own.Shorter } else { Own.Another }
+    let p = torrent_of(from.path(), [("t/one", 200_000), ("t/two", 1_000_000), ("t/three", 3_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+    let two = "${to.path()}/t/two"
+    let config = quiet()
+    config.settings.min_reconnect_time = 0
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    let wrong: Vec<str> = []
+    scope {
+        let seed_work = fork { seed_lanes.run() }
+        defer seed_work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let door = std.sys.SocketAddr.localhost(seed.listen_port())
+        std.sys.Fs.make_dir_all("${to.path()}/t")?
+        for name in names { if !(name == "t/one" && what is .TheirsAndGone | .ShorterAndGone | .EditedAndGone) { std.sys.Fs.write("${to.path()}/$name", std.sys.Fs.read("${from.path()}/$name")?)? } }
+        if what is .Edited | .EditedAndGone | .Lost {
+            let fd = std.sys.Fs.open(two, .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move fd)
+            // Just the piece that begins there.
+            let _ = std.sys.Fs.write_at(fd, 488_128, Vec.filled(32768, if what == .Lost { 0u8 } else { 90u8 }))?
+        } else { swap_in(two, o)? }
+        let theirs = std.sys.Fs.read(two)?
+        let q = p.clone()
+        q.save_path = to.path()
+        q.have_pieces = .Some(Bitfield.full(37))
+        for again in [false, true] {
+            if again && what == .Lost { break }
+            let (leech, lanes) = start(config.clone())?
+            defer lanes.close()
+            scope {
+                let work = fork { lanes.run() }
+                defer work.join_ok()
+                defer leech.stop()
+                let said: Vec<str> = []
+                let t = leech.add(q.clone())?.torrent
+                work_both(mut seed, mut leech, 500_000_000, "", mut said)?
+                for round in 0u32..2 {
+                    if !again && what == .TheirsLater { break }
+                    said = []
+                    leech.recheck_own(t)?
+                    work_both(mut seed, mut leech, 8_000_000_000, "torrent_checked", mut said)?
+                    let _ = try leech.connect_peer(t, door)
+                    work_both(mut seed, mut leech, 1_000_000_000, "", mut said)?
+                    let errors = if what == .Lost { 0u64 } else { 1u64 }
+                    if said_times(said, "file_error") != errors || said_times(said, "torrent_error") != 0 { wrong.push("again $again, check $round: ${said_times(said, "file_error")} file errors, ${said_times(said, "torrent_error")} torrent errors") }
+                    if what != .Lost && leech.status(t)?.state is .Seeding | .Finished { wrong.push("${leech.status(t)?.state} with their file") }
+                }
+                if what != .Lost && std.sys.Fs.read(two)? != theirs { wrong.push("again $again: it was written to") }
+                if !again && what != .Lost { q = saved_of(mut leech, t)?; continue }
+                if what != .Lost { leech.recheck(t)? }
+                let end = std.sys.Clock.now() + 10_000_000_000
+                while !(leech.status(t)?.state is .Seeding | .Finished) && std.sys.Clock.now() < end { let _ = try leech.connect_peer(t, door); work_both(mut seed, mut leech, 300_000_000, "torrent_finished", mut said)? }
+                for name in names { if (std.sys.Fs.read("${to.path()}/$name") ?? []) != std.sys.Fs.read("${from.path()}/$name")? { wrong.push("$name is wrong in the end") } }
+            }
+        }
+    }
+    if wrong.is_empty() { "" } else { "$what: ${std.text.join(wrong, "; ")}" }
+}
+
+test "a finished file that somebody replaced before the update stays as it is when everything is checked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.Theirs, .TheirsLater, .TheirsAndGone, .ShorterAndGone] { assert after_update(what)? == "" } }
+}
+
+test "a finished file that somebody changed before the update stays as it is when everything is checked, and one that lost bytes gets them again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.Edited, .EditedAndGone, .Lost] { assert after_update(what)? == "" } }
+}

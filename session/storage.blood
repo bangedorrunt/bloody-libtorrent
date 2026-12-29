@@ -278,6 +278,9 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
                         s.torrents[i].done = pieces.clone()
                         s.torrents[i].origin.have_pieces = .Some(pieces.clone())
                         s.torrents[i].waits = .Some(n)
+                        // The files are opened again for the rest, and the resume data doesn't count any more. What it said of whose
+                        // they are still does.
+                        if rejected is .Some(_) { s.torrents[i].origin.known_files = s.known_files(i) }
                         s.enter(i, .CheckingFiles)
                         s.hush(i)
                         return

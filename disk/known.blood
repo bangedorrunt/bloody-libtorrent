@@ -587,6 +587,22 @@ priv fn is_blank(fd: std.os.Fd, from: u64, to: u64) -> bool needs { std.sys.Fs }
     true
 }
 
+/// Whether a file that only resume data without notes called finished has a wrong piece that didn't just lose its bytes, now
+/// that everything was read. A piece that it shares says nothing, because the file beside it can be the wrong one.
+priv fn is_unproven(s: Store, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+    let k = note_of(s, file)
+    if k.state != .Made || !k.taken || !k.whole || !k.places.is_empty() { return false }
+    let (first, end) = range_of(s, file)
+    for p in first..end {
+        let (from, to) = range_in(s, p, file)
+        if s.has(p) || to - from != s.layout.piece_size(p).to_u64() { continue }
+        let .Ok(fd) = try open_seen(s, file) else { return true }
+        defer shut(move fd)
+        if !is_blank(fd, from, to) { return true }
+    }
+    false
+}
+
 /// Looks whose files those on disk are, before anything of them counts. Answers `r` without what isn't there any more or is
 /// somebody else's. `looks` gets what is there, by file, as far as it could be looked at. With `anew` the claims are those of
 /// this very session. The notes were read before: see [[read_notes]].
@@ -625,7 +641,7 @@ priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut look
         if !told || r.mine { let (first, end) = range_of(s, file); for p in first..end { if !claimed(r, p) { set_bit(s.stale, p) } } }
         // A person, or whoever adds a torrent for the first time, gives it the files that are there.
         if r.mine && wanted || !told && !any { if wanted { set_note(s, file, seen_as(Note { taken: true }, st)) }; continue }
-        if !told && st.len == s.layout.files[file].size && claims_file(s, r, file) { set_note(s, file, seen_as(Note { taken: true }, st)); continue }
+        if !told && st.len == s.layout.files[file].size && claims_file(s, r, file) { set_note(s, file, seen_as(Note { taken: true, whole: true }, st)); continue }
         let (first, end) = range_of(s, file)
         let .Ok(is) = try judge(s, m, r, file, st, told, holes) else {
             // Nothing of a file that was still to be made can count without a look at it.
@@ -707,6 +723,17 @@ priv fn settle_files(s: Store, looks: Map<u32, Option<std.sys.Stat>>, checked: b
         let (first, end) = range_of(s, file)
         // One of ours was noted anew when it was judged. This one changed, and nobody could look into it.
         if !bit(s.foreign, file) && !bit(s.parted, file) && (try look_once(s, file, looks)) is .Ok(.Some(st)) && st.kind is .File && st.len > 0 && is_edited(note_of(s, file), st) {
+            set_bit(s.foreign, file)
+            if !wanted { for p in first..end { s.forget(p) }; set_bit(s.parted, file) }
+        }
+        // Nobody looked into this one when it was taken for a finished one of ours. With a time that it doesn't have, it is judged
+        // as one that changed from now on.
+        if checked && !bit(s.foreign, file) && !bit(s.parted, file) && is_unproven(s, file) {
+            let k = note_of(s, file)
+            k.id = .None
+            k.modified -= 86_400_000_000_000
+            k.changed = 0
+            set_note(s, file, k)
             set_bit(s.foreign, file)
             if !wanted { for p in first..end { s.forget(p) }; set_bit(s.parted, file) }
         }
