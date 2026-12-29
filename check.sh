@@ -17,6 +17,8 @@ for t in "" " when half of it is on the disk" " when the files on the disk are a
 done
 # Their disk stands still for 20 of the 30 seconds.
 for t in uTP WebRTC; do slow+=(--timeout="btorrent.a $t download outlasts a disk that stands still for 20 seconds=90"); done
+# These end a move at every one of its calls, and take 24 seconds alone.
+for t in "skipped file that is wanted again is whole or missing, wherever the move of its bytes" "file that was held open is whole or missing, wherever the next try"; do slow+=(--timeout="btorrent.disk.a $t ends=90"); done
 ./offline.sh blood test "${slow[@]}" ${skip[@]+"${skip[@]}"}
 blood build btorrent.parity.main -o .blood/parity >/dev/null
 .blood/parity

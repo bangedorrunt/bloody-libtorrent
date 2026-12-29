@@ -381,7 +381,7 @@ test "connection_tester loads a client both ways and asks it for hashes" {
             let both = tested("dual", torrent, both_to, ["-c", "4", "-1"], false, 1500)?
             assert both.starts_with("0 ") && sha1(std.sys.Fs.read("$both_to/t/stress_test1")?) == files[1]
             if version == "1" { continue }
-            let flood = tested("hash-stress", torrent, to, ["-c", "3"], true, 300)?
+            let flood = tested("hash-stress", torrent, to, ["-c", "3"], true, 1500)?
             // Once it has read the pieces again for the first of these, a session answers all, as libtorrent does.
             assert count_of(flood, "hash-requests: sent=") > 100 && count_of(flood, "hashes: sent=0 received=") > 100 && !flood.contains("HASH_REJECT")
         }

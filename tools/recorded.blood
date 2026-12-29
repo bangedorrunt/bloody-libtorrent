@@ -131,7 +131,9 @@ priv fn at(b: [u8], i: u64, what: [u8]) -> bool { i + what.len() <= b.len() && b
 /// apart a time that is there from one that is not.
 priv struct Varies { mark: str, keep: bool }
 
-priv const VARY: [Varies; 4] = [
+priv const VARY: [Varies; 7] = [
+    // Whole seconds of running, 0 unless the disk is slow.
+    Varies { mark: "11:active_timei", keep: false }, Varies { mark: "13:finished_timei", keep: false }, Varies { mark: "12:seeding_timei", keep: false },
     Varies { mark: "13:creation datei", keep: false }, Varies { mark: "10:added_timei", keep: true },
     Varies { mark: "14:completed_timei", keep: true }, Varies { mark: "9:save_path", keep: false },
 ]

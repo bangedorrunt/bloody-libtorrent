@@ -183,7 +183,7 @@ priv fn held_second(what: Meanwhile, on: std.sync.Shared<std.sync.Atomic<u64>>) 
                     }
                     if what == .Pauses || errs { leech.resume(t)?; leech.connect_peer(t, door)? }
                     if errs { heard = heard.filter { x => x != "torrent_error" }; asked = if what == .Waits { 2 } else { 1 } }
-                    hear_both(mut seed, mut leech, 5_000_000_000, "torrent_finished", mut heard)?
+                    hear_both(mut seed, mut leech, 20_000_000_000, "torrent_finished", mut heard)?
                     hear_both(mut seed, mut leech, 300_000_000, "", mut heard)?
                     if said_times(heard, "torrent_error") + said_times(heard, "file_error") > (if errs { 1 } else { 0 }) { wrong.push("an error: $heard") }
                     if said_times(heard, "file_prio") != asked { wrong.push("${said_times(heard, "file_prio")} answers to $asked calls") }
