@@ -714,6 +714,9 @@ class torrent_handle:
         return 0xFFFFFF if n is None else n
 
     def move_storage(self, path, flags=None):
+        """Moves the files to another folder. With `dont_replace`, `reset_save_path` and `reset_save_path_unchecked`, files there
+        that have the torrent's names become the torrent's, whoever made them, and what doesn't match is written over. The safe
+        one is `fail_if_exist`: it fails when one is there, and changes nothing. Without `flags` they are replaced."""
         path = path_of(path)
         mode = 0 if flags is None else int(_values.member("move_flags_t")(flags))
         self._ask("move_storage", path, mode)

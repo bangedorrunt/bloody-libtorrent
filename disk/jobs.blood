@@ -1051,11 +1051,13 @@ priv fn move_entry(s: Store, base: str, name: str, new_base: str, new_name: str,
 pub enum MoveMode {
     /// They are replaced.
     Replace
-    /// The move fails before it changes anything.
+    /// The move fails before it changes anything. This is the safe one when other files can be there.
     Refuse
-    /// They stay and become the torrent's, and the torrent's own stay behind.
+    /// They become the torrent's, whoever made them, and the torrent's own stay behind. Pieces that don't match are loaded again,
+    /// which writes over what was there. `Refuse` leaves them alone.
     Keep
-    /// No file moves. The torrent only looks for its files there from now on.
+    /// No file moves. The torrent only looks for its files there from now on. Those that have their names become the torrent's
+    /// and can be written over, as with `Keep`.
     Reset
     /// Like `Reset`, and the pieces are taken to be there.
     ResetUnchecked
