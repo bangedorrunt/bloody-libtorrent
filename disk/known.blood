@@ -414,12 +414,14 @@ priv fn take_places(s: Store, fd: std.os.Fd, piece: u32, file: u32) -> Vec<Noted
 priv const TRIES: u64 = 32
 
 /// Whether a file that nobody noted can be the torrent's: it has its full size, and one of its pieces is right. Answers what
-/// to note of it.
-priv fn proves(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.Stat) -> Option<Note> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+/// to note of it, and which piece.
+priv fn proves(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.Stat) -> Option<(Note, u32)> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if st.len != s.layout.files[file].size || s.trusts() { return .None }
     let (first, end) = range_of(s, file)
-    let any = claims_any(s, r, file)
-    let left = if any { TRIES } else { TRIES / 8 }
+    // A claimed piece that another file shares can be wrong because of that one.
+    let any = false
+    for p in first..end { let (from, to) = range_in(s, p, file); if claimed(r, p) && to - from == s.layout.piece_size(p).to_u64() { any = true; break } }
+    let left = TRIES
     let fd = open_seen(s, file)?
     defer shut(move fd)
     // The pieces are read from it, and not from the part file.
@@ -429,7 +431,7 @@ priv fn proves(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys
         // One of two may be there without a claim.
         if any && !claimed(r, p) && end - first > 2 || !has_bytes(s, fd, p, file) { continue }
         match (try is_right(s, m, p)) {
-            .Ok(good) => if good { return .Some(seen_as(Note { taken: true, places: take_places(s, fd, p, file) }, st)) }
+            .Ok(good) => if good { return .Some((seen_as(Note { taken: true, places: take_places(s, fd, p, file) }, st), p)) }
             .Err(e) => if e.file == .Some(file) && !e.is_gone() && e.fault != btorrent.Fault.of(.FileTooShort) { fail e.clone() }
         }
         left -= 1
@@ -488,6 +490,8 @@ priv enum Is {
     Ours
     /// It is ours, but what is claimed of it has to be read.
     Changed
+    /// It is ours by a piece that nobody claimed, and those that are claimed didn't tell it.
+    Found
     /// Nothing of it was there before.
     Fresh
     Theirs
@@ -518,7 +522,7 @@ priv fn judge(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.
         if (s.trusts() || k.taken && st.file_id() == k.id) && k.state == .Made && k.places.is_empty() && is_untouched(k, st) { set_note(s, file, seen_as(k, st)); return .Ours }
         if k.state == .Made { return .Theirs }
     }
-    let .Some(new) = proves(s, m, r, file, st)? else {
+    let .Some((new, by)) = proves(s, m, r, file, st)? else {
         // Another program or an earlier version may know only of blocks in a small file. No piece can tell those.
         if told || st.len != s.layout.files[file].size || claims_any(s, r, file) || !has_begun(s, r, file) { return .Theirs }
         set_note(s, file, seen_as(Note { taken: true }, st))
@@ -526,7 +530,7 @@ priv fn judge(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.
     }
     set_note(s, file, new)
     // Resume data of another program or of an earlier version counts as it did there.
-    if told { .Changed } else { .Ours }
+    if told { .Changed } else if claimed(r, by) || !claims_any(s, r, file) { .Ours } else { .Found }
 }
 
 /// Whether `r` has blocks of an unfinished piece of the file.
@@ -725,7 +729,11 @@ priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut look
             for p in first..end { set_bit(lost, p) }
             continue
         }
-        if !told { continue }
+        if !told {
+            // One that it shares is wrong or empty then, and what is wrong with it can be the file beside it.
+            if is == .Found { for p in [first, end - 1] { if claimed(r, p) { set_bit(read, p) } } }
+            continue
+        }
         let now = note_of(s, file)
         let all = is == .Changed || gone || now.made > known || !ended && (now.taken && !now.whole || stored && !holes)
         let data: Option<Vec<(u64, u64)>> = .None
