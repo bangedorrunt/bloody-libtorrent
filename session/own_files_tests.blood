@@ -793,11 +793,14 @@ priv enum Before {
     Loading
     /// The same, and no other piece of the third is claimed, though one is there.
     LoadingAlone
+    /// Put a shorter file in the place of the third.
+    ShorterThird
 }
 
 /// The first two files are whole, and the third was loading. `few` of its bytes are in the piece that it shares with the second.
-/// Starts with resume data that says nothing of whose files they are, resumes, and starts again. Answers what went wrong.
-priv fn goes_on_updated(what: Before, few: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+/// Starts with resume data that says nothing of whose files they are, resumes, and starts again. With `cut` the third ends with
+/// its last block, as libtorrent leaves it on Windows. Answers what went wrong.
+priv fn goes_on_updated(what: Before, few: u64, cut: bool = false) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -822,11 +825,13 @@ priv fn goes_on_updated(what: Before, few: u64) -> str needs { std.sys.Net, std.
         if i == 2 {
             for k in (if own { few + 65_536 } else if what == .Killed { few + 16_384 } else { few })..n { b[k] = 0u8 }
             if own { for k in few + 40_000..few + 40_009 { b[k] = b[k] ^ 255u8 } }
+            if what == .ShorterThird { b = Vec.filled(100_000, 91u8) }
+            if cut { b = b[0..few + (if own { 65_536u64 } else if what == .Killed { 16_384 } else { 0 })].to_vec() }
         }
         std.sys.Fs.write("${to.path()}/${names[i]}", b)?
         there.push(b)
     }
-    let refused: u64 = if what is .ShorterAndEnd | .LoadingAlone { 1 } else { 0 }
+    let refused: u64 = if what is .ShorterAndEnd | .LoadingAlone | .ShorterThird { 1 } else { 0 }
     let config = quiet()
     config.settings.min_reconnect_time = 0
     let (seed, seed_lanes) = start(config.clone())?
@@ -867,7 +872,7 @@ priv fn goes_on_updated(what: Before, few: u64) -> str needs { std.sys.Net, std.
     }
     for i in 0u64..2 { if std.sys.Fs.read("${to.path()}/${names[i]}")? != (if what == .EndAndKilled { right[i] } else { there[i] }) { wrong.push("${names[i]} was written to") } }
     let last = std.sys.Fs.read("${to.path()}/t/three")?
-    if what == .LoadingAlone { if last != there[2] { wrong.push("t/three was written to") } } else {
+    if what is .LoadingAlone | .ShorterThird { if last != there[2] { wrong.push("t/three was written to") } } else {
         let want = right[2].clone()
         if own { for k in few + 40_000..few + 40_009 { want[k] = there[2][k] } }
         if last != want { wrong.push("t/three is wrong in the end") }
@@ -937,6 +942,74 @@ test "what somebody changed before the update in a piece that a refused file sha
 
 test "a file that was loading and that somebody changed before the update stays as it is, also after resume and another start" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Before.Loading, .LoadingAlone] { assert goes_on_updated(what, 30_000)? == "" } }
+}
+
+test "a file that libtorrent left shorter on Windows while it loaded goes on after an update" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for few in [0u64, 799, 30_000] { assert goes_on_updated(.Killed, few, true)? == "" }
+        for few in [799u64, 30_000] { for what in [Before.Nothing, .End, .Loading, .LoadingAlone] { assert goes_on_updated(what, few, true)? == "" } }
+    }
+}
+
+/// A film by itself, of which the first `whole` pieces and one far behind are there, and one more block that nobody saved. It ends
+/// with that block. Answers what went wrong at two starts.
+priv fn short_film(whole: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let p = torrent_of(from.path(), [("film", 1_000_005)], CreateOptions { format: .V1, piece_length: 32768 })?
+    let have = Bitfield.new(31)
+    let b = std.sys.Fs.read("${from.path()}/film")?
+    let right = b.clone()
+    for i in 0u64..whole { have.insert(i) }
+    if whole > 0 { have.insert(20) }
+    for k in whole * 32768..24 * 32768 { if !(whole > 0 && k / 32768 == 20) { b[k] = 0u8 } }
+    std.sys.Fs.write("${to.path()}/film", b[..24 * 32768 + 16_384].to_vec())?
+    let config = quiet()
+    config.settings.min_reconnect_time = 0
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    let wrong: Vec<str> = []
+    scope {
+        let seed_work = fork { seed_lanes.run() }
+        defer seed_work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let door = std.sys.SocketAddr.localhost(seed.listen_port())
+        let q = p.clone()
+        q.save_path = to.path()
+        q.have_pieces = .Some(have)
+        for again in [false, true] {
+            let (leech, lanes) = start(config.clone())?
+            defer lanes.close()
+            scope {
+                let work = fork { lanes.run() }
+                defer work.join_ok()
+                defer leech.stop()
+                let t = leech.add(q.clone())?.torrent
+                let said: Vec<str> = []
+                let end = std.sys.Clock.now() + 8_000_000_000
+                while std.sys.Clock.now() < end && !(leech.status(t)?.state is .Seeding | .Finished) && !said.contains("file_error") {
+                    if leech.links.list.len() == 0 { let _ = try leech.connect_peer(t, door) }
+                    work_both(mut seed, mut leech, 50_000_000, "torrent_finished", mut said)?
+                }
+                if said.contains("file_error") || !(leech.status(t)?.state is .Seeding | .Finished) { wrong.push("again $again: ${leech.status(t)?.state}, ${said_times(said, "file_error")} files refused") }
+                if !again { q = saved_of(mut leech, t)? }
+            }
+        }
+    }
+    if std.sys.Fs.read("${to.path()}/film")? != right { wrong.push("it is wrong in the end") }
+    if wrong.is_empty() { "" } else { "film with $whole: ${std.text.join(wrong, "; ")}" }
+}
+
+test "a film goes on after an update when libtorrent left it short on Windows" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for whole in [0u64, 1, 9] { assert short_film(whole)? == "" } }
+}
+
+test "somebody's shorter file in the place of one that was loading before the update stays as it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.ShorterThird, few)? == "" } }
 }
 
 test "a small file that somebody changed before the update stays as it is beside a right one that lacks another piece" {
