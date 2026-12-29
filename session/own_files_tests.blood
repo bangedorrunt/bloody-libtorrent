@@ -135,7 +135,14 @@ priv fn own_file(when: Swapped, o: Own, alone: bool) -> str needs { std.sys.Net,
                 if !(when is .Closed | .Finished | .SkippedAndClosed | .Before) {
                     if when == .Running && o is .Another | .Shorter && std.os.target() is .Windows {
                         // On exFAT and FAT32, Windows lets nobody put a file in the place of one that is open.
-                        if (try swap_in(two, o)).is_err() { btorrent.device.skipped("this file system doesn't replace a file that is open"); break }
+                        match (try swap_in(two, o)) {
+                            .Ok(_) => ()
+                            .Err(e) => {
+                                if !btorrent.is_errno(e, std.os.EACCES) { fail e.clone() }
+                                btorrent.device.skipped("this file system doesn't replace a file that is open")
+                                break
+                            }
+                        }
                     } else { swap_in(two, o)? }
                 }
                 if when is .Skipped | .SkippedAndClosed | .Unloaded | .Before { said = []; leech.set_file_priorities(t, both.to_vec())? }
