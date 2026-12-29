@@ -97,7 +97,7 @@ In doubt a file is refused. After a power cut the torrent's own file can lack th
 
 A few cases let other bytes in:
 
-- Somebody copies over a file while it loads, or right after it was skipped. Up to five seconds of blocks can still be written into it.
+- Somebody copies over a file while it loads, or right after it was skipped. Up to five seconds of blocks can still be written into it. The same can happen to a new file that somebody makes after deleting the one that loads, because the system can give it the old file's number.
 - Somebody writes over a file, with the same size, within a few milliseconds after the torrent wrote to it. Many file systems keep times in steps of that length, so the file looks unchanged and the torrent goes on with it.
 - Somebody changes part of an unfinished file, and the noted bytes stay where they are.
 - Somebody copies a backup over an unfinished file, in place and within ten seconds after a kill. The pieces that counted before then count without a look, also those that the backup lacks.
