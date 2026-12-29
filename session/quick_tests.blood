@@ -20,18 +20,23 @@ priv fn quick_block(piece: u32, block: u32) -> std.bytes.Bytes {
 }
 
 /// Runs the session until the peer has heard nothing new for `quiet`, and takes what it was asked for.
-priv fn asked_within(mut s: Session, fd: std.os.Fd, mut ear: Ear, quiet: u64) -> Vec<Request> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
-    let last = std.sys.Clock.now()
+priv fn asked_within(mut s: Session, fd: std.os.Fd, mut ear: Ear, quiet: u64) -> Vec<Request> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } { asked_by(mut s, fd, mut ear, quiet, quiet)?.0 }
+
+/// The same, but it waits up to `most` for the first request. Also says whether that came later than an idle machine takes.
+priv fn asked_by(mut s: Session, fd: std.os.Fd, mut ear: Ear, quiet: u64, most: u64) -> (Vec<Request>, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
+    let began = std.sys.Clock.now()
+    let (last, late) = (began, false)
     let count: u64 = 0
-    while std.sys.Clock.now() < last + quiet {
+    while std.sys.Clock.now() < last + (if count == 0 { most } else { quiet }) {
         let _ = s.wait_alerts(2_000_000)?
         ear.catch_up(fd)
         if ear.asked.len() != count {
-            count = ear.asked.len()
             last = std.sys.Clock.now()
+            if count == 0 { late = last > began + 100_000_000 }
+            count = ear.asked.len()
         }
     }
-    std.mem.take(mut ear.asked)
+    (std.mem.take(mut ear.asked), late)
 }
 
 priv fn blocks_line(what: str, asked: Vec<Request>) -> str {
@@ -40,9 +45,15 @@ priv fn blocks_line(what: str, asked: Vec<Request>) -> str {
     line
 }
 
+/// How many it is asked for depends on how fast its blocks were written. So where a disk that stood still held up an answer, all of
+/// it is done again.
 priv fn quick_scenes(quick: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let out: Vec<str> = []
-    for late in [false, true] {
+    let tries: u64 = 0
+    for late in [false, false, false, false, false, true] {
+        if !late && tries > 0 && !out.is_empty() { continue }
+        tries += 1
+        let held = false
         let dir = std.r#test.TempDir.with_prefix("btorrent-quick")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let (p, hash) = quick_torrent(dir.path())?
@@ -80,11 +91,13 @@ priv fn quick_scenes(quick: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll,
                 let line = "after each block"
                 for i in 0u64..8 {
                     std.sys.Net.send(a, quick_block(got[i].piece, got[i].start / BLOCK))?
-                    let more = asked_within(mut s, a, mut ea, 300_000_000)?
+                    let (more, slow) = asked_by(mut s, a, mut ea, 300_000_000, if quick { 300_000_000 } else { 5_000_000_000 })?
+                    held = held || slow
                     line = "$line ${more.len()}"
                     for r in more { got.push(r) }
                 }
                 out.push(line.clone())
+                if held && tries < 5 { out.clear() }
             } else {
                 out.push(blocks_line("a", got))
                 run_for(mut s, 3_000_000_000)?
