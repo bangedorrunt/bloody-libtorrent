@@ -587,21 +587,85 @@ priv fn is_blank(fd: std.os.Fd, from: u64, to: u64) -> bool needs { std.sys.Fs }
     true
 }
 
-/// Whether a file that only resume data without notes called finished has a wrong piece that didn't just lose its bytes, now
-/// that everything was read. A piece that it shares says nothing, because the file beside it can be the wrong one.
-priv fn is_unproven(s: Store, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+/// Whether only resume data without notes called the file finished, and nobody looked into it yet.
+priv fn is_unseen(s: Store, file: u32) -> bool {
     let k = note_of(s, file)
-    if k.state != .Made || !k.taken || !k.whole || !k.places.is_empty() { return false }
+    k.state == .Made && k.taken && k.whole && k.places.is_empty() && !bit(s.foreign, file) && !bit(s.parted, file)
+}
+
+/// Whether a piece speaks against the file: it is wrong, the file's part of it didn't just lose its bytes, and nothing about
+/// another file in it explains that. Those that count were read if everything was `checked`.
+priv fn is_against(s: Store, m: btorrent.Metainfo, piece: u32, file: u32, checked: bool) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+    if checked && s.has(piece) || !checked && (!knows_hash(s, m, piece) || ((try is_right(s, m, piece)).ok() ?? false)) { return false }
+    let at = piece.to_u64() * s.layout.piece_length.to_u64()
+    for x in s.layout.slices(at, s.layout.piece_size(piece).to_u64()) {
+        if x.file == file || !is_kept(s, x.file) { continue }
+        if bit(s.foreign, x.file) || bit(s.parted, x.file) || !note_of(s, x.file).whole { return false }
+        if !((try look_at(s, x.file)) is .Ok(.Some(st)) && st.len == s.layout.files[x.file].size) || is_lost(s, piece, x.file) { return false }
+    }
+    !is_lost(s, piece, file)
+}
+
+/// Whether the file's part of the piece is only zeros. One that can't be read isn't.
+priv fn is_lost(s: Store, piece: u32, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+    let .Ok(fd) = try open_seen(s, file) else { return false }
+    defer shut(move fd)
+    let (from, to) = range_in(s, piece, file)
+    is_blank(fd, from, to)
+}
+
+/// Whether a piece speaks against the file, of those that lie in it as a whole, or of the `shared` ones.
+priv fn has_wrong(s: Store, m: btorrent.Metainfo, file: u32, shared: bool, checked: bool) -> bool needs { std.sys.Fs, btorrent.device.Device } {
     let (first, end) = range_of(s, file)
     for p in first..end {
         let (from, to) = range_in(s, p, file)
-        if s.has(p) || to - from != s.layout.piece_size(p).to_u64() { continue }
-        let .Ok(fd) = try open_seen(s, file) else { return true }
-        defer shut(move fd)
-        if !is_blank(fd, from, to) { return true }
+        if (to - from != s.layout.piece_size(p).to_u64()) == shared && is_against(s, m, p, file, checked) { return true }
     }
     false
 }
+
+/// Takes the file for somebody else's from here on, so that nothing of it counts.
+priv fn refuse(s: Store, file: u32) {
+    set_bit(s.foreign, file)
+    let (first, end) = range_of(s, file)
+    for p in first..end { s.forget(p) }
+    if s.priority(file) == btorrent.Priority.SKIP { set_bit(s.parted, file) }
+}
+
+/// Looks into the files that nobody looked into when they were taken for finished ones of ours: into all once everything was
+/// `checked`, and else into those that lack a piece now, before it is written to them.
+priv fn look_into(s: Store, m: btorrent.Metainfo, checked: bool) needs { std.sys.Fs, btorrent.device.Device } {
+    let seen = [bits(s.layout.files.len()), bits(s.layout.files.len())]
+    loop {
+        let any = false
+        // A piece of its own tells more than one that another file can have spoiled. Where nothing tells which of several files
+        // did, it is all of them.
+        for shared in [false, true] {
+            let wrong: Vec<u32> = []
+            for i in 0..s.layout.files.len() {
+                let (file, turn) = (i.to_u32(), if shared { 1u64 } else { 0u64 })
+                if !is_kept(s, file) || bit(seen[turn], file) || !is_unseen(s, file) || !(checked || lacks_piece(s, file)) { continue }
+                set_bit(seen[turn], file)
+                if has_wrong(s, m, file, shared, checked) { wrong.push(file) }
+            }
+            for file in wrong {
+                // With a time that it doesn't have, it is judged as one that changed from now on.
+                let k = note_of(s, file)
+                k.id = .None
+                k.modified -= 86_400_000_000_000
+                k.changed = 0
+                set_note(s, file, k)
+                refuse(s, file)
+                any = true
+            }
+            if any { break }
+        }
+        // The files beside those lack the pieces that they share with them.
+        if !any { return }
+    }
+}
+
+priv fn lacks_piece(s: Store, file: u32) -> bool { let (first, end) = range_of(s, file); for p in first..end { if !s.has(p) { return true } }; false }
 
 /// Looks whose files those on disk are, before anything of them counts. Answers `r` without what isn't there any more or is
 /// somebody else's. `looks` gets what is there, by file, as far as it could be looked at. With `anew` the claims are those of
@@ -713,30 +777,23 @@ priv fn is_doubtful(s: Store, piece: u32, doubts: Map<u32, bool>) -> bool {
 }
 
 /// Notes what came of the look at the files, now that it is known which pieces count. Answers a failure for each wanted file
-/// that is somebody else's. From here on the disk takes those for skipped. `checked` says that every piece was read.
-priv fn settle_files(s: Store, looks: Map<u32, Option<std.sys.Stat>>, checked: bool) -> Vec<Failure> needs { std.sys.Fs, btorrent.device.Device } {
+/// that is somebody else's. From here on the disk takes those for skipped. `checked` says that every piece was read, and
+/// `unproven` that the torrent is a seed whose pieces nobody checked.
+priv fn settle_files(s: Store, m: btorrent.Metainfo, looks: Map<u32, Option<std.sys.Stat>>, checked: bool, unproven: bool) -> Vec<Failure> needs { std.sys.Fs, btorrent.device.Device } {
+    for i in 0..s.layout.files.len() {
+        let file = i.to_u32()
+        if !is_kept(s, file) || bit(s.foreign, file) || bit(s.parted, file) { continue }
+        // One of ours was noted anew when it was judged. This one changed, and nobody could look into it.
+        if (try look_once(s, file, looks)) is .Ok(.Some(st)) && st.kind is .File && st.len > 0 && is_edited(note_of(s, file), st) { refuse(s, file) }
+    }
+    // Nobody read a piece of an unproven seed yet, and none is missing.
+    if !unproven { look_into(s, m, checked) }
     let out: Vec<Failure> = []
     for i in 0..s.layout.files.len() {
         let file = i.to_u32()
         if !is_kept(s, file) { continue }
         let wanted = s.priority(file) != btorrent.Priority.SKIP
         let (first, end) = range_of(s, file)
-        // One of ours was noted anew when it was judged. This one changed, and nobody could look into it.
-        if !bit(s.foreign, file) && !bit(s.parted, file) && (try look_once(s, file, looks)) is .Ok(.Some(st)) && st.kind is .File && st.len > 0 && is_edited(note_of(s, file), st) {
-            set_bit(s.foreign, file)
-            if !wanted { for p in first..end { s.forget(p) }; set_bit(s.parted, file) }
-        }
-        // Nobody looked into this one when it was taken for a finished one of ours. With a time that it doesn't have, it is judged
-        // as one that changed from now on.
-        if checked && !bit(s.foreign, file) && !bit(s.parted, file) && is_unproven(s, file) {
-            let k = note_of(s, file)
-            k.id = .None
-            k.modified -= 86_400_000_000_000
-            k.changed = 0
-            set_note(s, file, k)
-            set_bit(s.foreign, file)
-            if !wanted { for p in first..end { s.forget(p) }; set_bit(s.parted, file) }
-        }
         if bit(s.foreign, file) {
             if bit(s.parted, file) { continue }
             for p in first..end { s.forget(p) }

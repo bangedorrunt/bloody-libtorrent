@@ -343,7 +343,7 @@ priv fn work(s: Store, job: Job) -> Done needs { std.sys.Fs, std.tasks.Tasks, bt
             let started: Vec<btorrent.PartialPiece> = if ready.check { [] } else { s.still_there(resume.started)? }
             // After a check they may have changed.
             if ready.check { looks = Map.new() }
-            let taken: Vec<Failure> = if end.next is .None && end.failure is .None { settle_files(s, looks, ready.check) } else { [] }
+            let taken: Vec<Failure> = if end.next is .None && end.failure is .None { settle_files(s, metainfo, looks, ready.check, unproven) } else { [] }
             // A check that goes on hasn't said yet what is missing, but no space may be taken before the notes name the files.
             if end.next is .None || s.mode == .Allocate { keep_notes(s, said) }
             if end.failure is .None { allocate_all(s)? }
@@ -359,7 +359,7 @@ priv fn work(s: Store, job: Job) -> Done needs { std.sys.Fs, std.tasks.Tasks, bt
             }
             let layers: Vec<Layer> = []
             let end = check_and_learn(s, metainfo, tasks, from, mut layers)
-            let taken: Vec<Failure> = if end.next is .None && end.failure is .None { settle_files(s, Map.new(), true) } else { [] }
+            let taken: Vec<Failure> = if end.next is .None && end.failure is .None { settle_files(s, metainfo, Map.new(), true, false) } else { [] }
             if end.next is .None { keep_notes(s, Resume {}) }
             s.viewed.store(std.perf.now_ns(), .Relaxed)
             Done.Loaded { pieces: s.pieces(), checked: true, unproven: false, oversized: [], layers, rejected: .None, failure: end.failure.clone(), next: end.next, taken }

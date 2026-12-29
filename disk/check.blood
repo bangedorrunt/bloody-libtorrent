@@ -300,6 +300,9 @@ priv fn v2_hash(s: Store, m: btorrent.Metainfo, piece: u32) -> Option<V2> {
     .Some(V2 { hash, size: v2.size, leaves: v2.leaves })
 }
 
+/// Whether there is anything to compare the piece with.
+priv fn knows_hash(s: Store, m: btorrent.Metainfo, piece: u32) -> bool { m.piece_hash(piece) is .Some(_) || (if v2_hash(s, m, piece) is .Some(x) { x.hash is .Some(_) } else { false }) }
+
 /// Like [[v2_hash]] without the metadata, so that only a file of one piece has its hash.
 priv fn v2_shape(s: Store, piece: u32) -> Option<V2> {
     let at = piece.to_u64() * s.layout.piece_length.to_u64()
