@@ -37,6 +37,9 @@ pub fn Fault.system(e: std.sys.IoError) -> Fault {
     Fault { category: "system", code, message: (std.os.Errno { code }).message() }
 }
 
+/// Whether a call failed with this number of the system's. The error can also name a path or an address.
+pub fn is_errno(e: std.sys.IoError, code: i32) -> bool { e.kind == std.sys.io_of(code, "").kind }
+
 @derive(Copy, Eq, Show)
 pub enum ErrorKind {
     /// No torrent in the session has this id.
@@ -78,4 +81,11 @@ test "an error keeps libtorrent's number and words" {
     assert e.message == "hash check failed"
     assert e.fault == .Some(Fault { category: "libtorrent", code: 2, message: "hash check failed" })
     assert Code.from_number(219) == .Some(.TorrentDirectoryTooDeep)
+}
+
+test "an error is told by its number, whatever it names" {
+    for path in ["", "127.0.0.1:80"] {
+        assert is_errno(std.sys.io_of(std.os.EADDRINUSE, path), std.os.EADDRINUSE) && is_errno(std.sys.io_of(std.os.EPERM, path), std.os.EPERM)
+        assert !is_errno(std.sys.io_of(std.os.EADDRINUSE, path), std.os.EADDRNOTAVAIL) && !is_errno(std.sys.io_of(std.os.EACCES, path), std.os.EPERM)
+    }
 }

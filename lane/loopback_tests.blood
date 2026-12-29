@@ -85,7 +85,7 @@ priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
         match (try std.sys.Net.bind(other, std.sys.SocketAddr.localhost(port))) {
             .Ok(_) => { return port },
             // Another program has it over UDP, or another test. Windows may also say that access to such a port is denied.
-            .Err(e) => if e != std.sys.io_of(std.os.EADDRINUSE, "") && !(std.os.target() is .Windows && e == std.sys.io_of(std.os.EACCES, "")) { fail e },
+            .Err(e) => if !btorrent.is_errno(e, std.os.EADDRINUSE) && !(std.os.target() is .Windows && btorrent.is_errno(e, std.os.EACCES)) { fail e },
         }
     }
 }

@@ -88,7 +88,7 @@ priv fn Lane.start_rival(mut l: Lane, slot: u64, mut poller: std.sys.Poller) nee
     } catch {
         e => {
             // The connection fails later, with what uTP says, so the session does not hear of this.
-            if l.b.warns && l.settings.outgoing_port != 0 && e == std.sys.io_of(std.os.EADDRINUSE, "") { l.warn(slot, .TooFewOutgoingPorts) }
+            if l.b.warns && l.settings.outgoing_port != 0 && btorrent.is_errno(e, std.os.EADDRINUSE) { l.warn(slot, .TooFewOutgoingPorts) }
             l.drop_rival(slot, mut poller)
         },
     }

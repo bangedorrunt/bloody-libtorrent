@@ -312,7 +312,7 @@ test "on Windows two sockets share a port, and both hear what is sent to their g
         let one = std.sys.Net.socket(.V4, .Datagram)?
         defer std.sys.Net.close_quiet(move one)
         if !(std.os.target() is .Windows) {
-            assert (try Device.bind_shared(one, .unspecified(0))) is .Err(e) && e == std.sys.io_of(std.os.ENOTSUP, "")
+            assert (try Device.bind_shared(one, .unspecified(0))) is .Err(e) && btorrent.is_errno(e, std.os.ENOTSUP)
             return
         }
         Device.bind_shared(one, .unspecified(0))?
@@ -687,16 +687,15 @@ test "a reserved port is only for those who share it" {
         let place = post.reserve(std.sys.SocketAddr.localhost(0))?
         defer std.sys.Net.close_quiet(move place)
         let at = std.sys.SocketAddr.localhost(std.sys.Net.local_port(place)?)
-        let busy = std.sys.io_of(std.os.EADDRINUSE, "")
         // Nobody else gets the port, neither before nor after our lanes listen there.
         for _ in 0..2 {
-            assert refused(post, at) == busy
+            assert btorrent.is_errno(refused(post, at), std.os.EADDRINUSE)
         }
         let one = post.listen(at, true, 16)?
         defer std.sys.Net.close_quiet(move one)
         let two = post.listen(at, true, 16)?
         defer std.sys.Net.close_quiet(move two)
-        assert refused(post, at) == busy
+        assert btorrent.is_errno(refused(post, at), std.os.EADDRINUSE)
         // Whoever connects reaches one of the two that listen.
         std.sys.Net.set_nonblocking(one, true)?
         std.sys.Net.set_nonblocking(two, true)?

@@ -45,7 +45,7 @@ priv fn straight(to: std.sys.SocketAddr, from: Option<std.sys.IpAddr>) -> i32 ne
     let began: Result<(), std.sys.IoError> = try {
         std.sys.Net.set_nonblocking(own, true)?
         if from is .Some(ip) { std.sys.Net.bind(own, std.sys.SocketAddr.from_ip(ip, 0))? }
-        try { std.sys.Net.connect_fd(own, to)? } catch { e => if !(e.kind is .WouldBlock) && e != std.sys.io_of(std.os.EINPROGRESS, "") { fail e } }
+        try { std.sys.Net.connect_fd(own, to)? } catch { e => if !(e.kind is .WouldBlock) && !btorrent.is_errno(e, std.os.EINPROGRESS) { fail e } }
     }
     let _ = std.os.into_raw(move own)
     if began is .Err(e) {

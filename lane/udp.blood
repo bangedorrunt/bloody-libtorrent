@@ -126,7 +126,7 @@ priv fn open_shared(address: std.sys.SocketAddr, post: btorrent.carrier.Post) ->
     for _ in 0..TRIES {
         match (try open_socket(address, post, false)) {
             .Ok(raw) => { return raw },
-            .Err(e) => if e != std.sys.io_of(std.os.EADDRINUSE, "") { fail e },
+            .Err(e) => if !btorrent.is_errno(e, std.os.EADDRINUSE) { fail e },
         }
         // Nothing is registered, so only the time ends this.
         let poller = std.sys.Poll.open()?
@@ -389,7 +389,7 @@ priv fn Port.receive(p: Port, mut rx: std.bytes.Bytes) -> btorrent.device.Receiv
 
 /// Whether only nothing was there to read. A datagram that is longer than any can be is not an error of the port either.
 priv fn is_empty(e: std.sys.IoError) -> bool {
-    for code in [std.os.EAGAIN, std.os.EINTR, std.os.EMSGSIZE] { if e == std.sys.io_of(code, "") { return true } }
+    for code in [std.os.EAGAIN, std.os.EINTR, std.os.EMSGSIZE] { if btorrent.is_errno(e, code) { return true } }
     false
 }
 
@@ -601,7 +601,7 @@ priv fn Port.send_wrapped(mut p: Port, fd: std.os.Fd, to: std.sys.SocketAddr, r:
             }
             // What the proxy does not get is lost on the way, and uTP sends it again. Only a probe has to hear
             // that it was too large.
-            if r.probe && e == std.sys.io_of(std.os.EMSGSIZE, "") {
+            if r.probe && btorrent.is_errno(e, std.os.EMSGSIZE) {
                 let bad = p.out.packets.bytes.view_range(r.start + p.at, r.start + p.at + std.num.min(r.segment, r.len - p.at)).to_vec()
                 p.u.refused(r.to, bad, e, now, mut p.out)
             }

@@ -153,8 +153,7 @@ priv fn leave_by(raw: i32, name: str, port: u16, tuning: Tuning, to: std.sys.Soc
     reached = .Connect
     try { std.sys.Net.connect_fd(fd, to)? } catch {
         x => {
-            if x.kind is .Denied { fail std.sys.io(.Other { code: btorrent.device.Device.denial(fd, to) }, "") }
-            if !(x.kind is .WouldBlock) && x != std.sys.io_of(std.os.EINPROGRESS, "") { fail x }
+            if !(x.kind is .WouldBlock) && !btorrent.is_errno(x, std.os.EINPROGRESS) { fail x }
         },
     }
 }

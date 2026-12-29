@@ -287,7 +287,7 @@ priv fn make_link(s: Store, file: u32, target: str) needs { std.sys.Fs, btorrent
 
 /// Windows lets only administrators make links unless its developer mode is on, and none on some disks. Then we leave them
 /// out, as libtorrent always does there.
-priv fn link_is_barred(e: std.sys.IoError) -> bool { std.os.windows() && (e == std.sys.io_of(std.os.EACCES, "") || e == std.sys.io_of(std.os.ENOTSUP, "")) }
+priv fn link_is_barred(e: std.sys.IoError) -> bool { std.os.windows() && (btorrent.is_errno(e, std.os.EACCES) || btorrent.is_errno(e, std.os.ENOTSUP)) }
 
 /// Whether a link to `target` leads to a folder of the torrent, maybe over other links of it. Only Windows wants to know.
 priv fn leads_to_folder(l: btorrent.FileLayout, target: str) -> bool {

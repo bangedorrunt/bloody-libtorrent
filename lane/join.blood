@@ -71,7 +71,7 @@ pub fn Lane.accept(mut l: Lane, listener: u64, mut poller: std.sys.Poller) needs
 
 /// Whether the system has no descriptor or memory left for a connection, which then goes on waiting.
 priv fn lacks_room(e: std.sys.IoError) -> bool {
-    for code in [std.os.EMFILE, std.os.ENFILE, std.os.ENOBUFS, std.os.ENOMEM] { if e == std.sys.io_of(code, "") { return true } }
+    for code in [std.os.EMFILE, std.os.ENFILE, std.os.ENOBUFS, std.os.ENOMEM] { if btorrent.is_errno(e, code) { return true } }
     false
 }
 

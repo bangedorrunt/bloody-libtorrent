@@ -471,7 +471,7 @@ priv fn start_connect(fd: std.os.Fd, l: Link, to: std.sys.SocketAddr) needs { st
     if !l.way.reaches(to.ip()) { fail std.sys.io_of(std.os.EAFNOSUPPORT, "") }
     if !l.way.interface.is_empty() { btorrent.device.Device.bind_to(fd, l.way.interface)? }
     if l.way.from is .Some(ip) { std.sys.Net.bind(fd, std.sys.SocketAddr.from_ip(ip, 0))? }
-    try { std.sys.Net.connect_fd(fd, to)? } catch { e => if !(e.kind is .WouldBlock) && e != std.sys.io_of(std.os.EINPROGRESS, "") { fail e } }
+    try { std.sys.Net.connect_fd(fd, to)? } catch { e => if !(e.kind is .WouldBlock) && !btorrent.is_errno(e, std.os.EINPROGRESS) { fail e } }
 }
 
 /// A connection that was being opened is open, or failed.

@@ -197,7 +197,7 @@ priv fn Conn.connect(mut c: Conn, j: Job, t: Tally, i: u64, mut poller: std.sys.
     }
     let went = try {
         std.sys.Net.set_nonblocking(own, true)?
-        try { std.sys.Net.connect_fd(own, j.address)? } catch { e => if !(e.kind is .WouldBlock) && e != std.sys.io_of(std.os.EINPROGRESS, "") { fail e } }
+        try { std.sys.Net.connect_fd(own, j.address)? } catch { e => if !(e.kind is .WouldBlock) && !btorrent.is_errno(e, std.os.EINPROGRESS) { fail e } }
         std.sys.Poll.register(mut poller, c.fd, std.sys.Token { raw: i }, std.sys.Interest.of(.Readable).with(.Writable))?
     }
     if (try btorrent.device.Device.local(own)) is .Ok(a) { c.local = a.text() }

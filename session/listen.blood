@@ -107,7 +107,7 @@ fn Session.open_listeners(mut s: Session) needs { std.sys.Net, btorrent.device.D
             },
             .Err(x) => {
                 // An address is there for a moment before it can be used, and macOS doesn't tell when it can.
-                if x == std.sys.io_of(std.os.EADDRNOTAVAIL, "") {
+                if is_errno(x, std.os.EADDRNOTAVAIL) {
                     if s.tries < TRIES && s.look_at == 0 { s.look_at = s.ticked + SOON }
                     if s.not_ready.contains(wanted) { continue }
                     s.not_ready.push(wanted)
@@ -207,7 +207,7 @@ priv fn Session.free_address(s: Session, wanted: std.sys.SocketAddr, post: btorr
         match (try probe(address, post, tcp)) {
             .Ok(found) => { return .Ok((wanted.with_port(found.0), found.1)) },
             .Err(e) => {
-                if e != std.sys.io_of(std.os.EADDRINUSE, "") && wanted.port() != 0 && !is_refused(e) { return .Err(e) }
+                if !is_errno(e, std.os.EADDRINUSE) && wanted.port() != 0 && !is_refused(e) { return .Err(e) }
                 if tries > 0 && address.port() < 65535 {
                     tries -= 1
                     address = address.with_port(address.port() + 1)
@@ -223,10 +223,10 @@ priv fn Session.free_address(s: Session, wanted: std.sys.SocketAddr, post: btorr
 }
 
 /// Whether somebody else has the port. Windows denies one to us that its owner doesn't share, instead of saying so.
-priv fn is_taken(e: std.sys.IoError) -> bool { e == std.sys.io_of(std.os.EADDRINUSE, "") || (std.os.target() is .Windows && is_refused(e)) }
+priv fn is_taken(e: std.sys.IoError) -> bool { is_errno(e, std.os.EADDRINUSE) || (std.os.target() is .Windows && is_refused(e)) }
 
 /// Ports below 1024 are not for everyone.
-priv fn is_refused(e: std.sys.IoError) -> bool { e == std.sys.io_of(std.os.EACCES, "") }
+priv fn is_refused(e: std.sys.IoError) -> bool { is_errno(e, std.os.EACCES) }
 
 priv fn probe(address: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp: bool) -> (u16, i32) needs { std.sys.Net, btorrent.device.Device } fails { std.sys.IoError } {
     // The system picks a port that is free for TCP. Somebody may have it for UDP, so draw again.
@@ -255,7 +255,7 @@ priv fn take_port(address: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp:
         match move (try post.reserve(address)) {
             .Ok(fd) => { raw = std.os.into_raw(move fd) },
             .Err(e) => {
-                if e != std.sys.io_of(std.os.ENOTSUP, "") { fail e }
+                if !is_errno(e, std.os.ENOTSUP) { fail e }
                 keeps = false
             },
         }
