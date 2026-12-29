@@ -213,6 +213,30 @@ test "bytes of a file are noted however they get there" {
     } }
 }
 
+test "what one lane notes stays when another one looked at the file just before" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(200_000, 3)
+        let spoiled = sample(200_000, 4)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        for last in [false, true] {
+            let s = Store.open(disk, layout_of(32768, [("film", 200_000)]), "/$last", Options {})?
+            defer quit(move s)
+            s.write(0, 0, spoiled[..32768])?
+            for p in 1u32..7 { let at = p.to_u64() * 32768; s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; if p < 6 { s.confirm(p)?; s.passed(p) } }
+            // One lane looks, and the other one writes the piece that was wrong before the first has noted what it saw.
+            let st = std.sys.Fs.stat("/$last/film")?
+            let .Some(k) = look_again(s, 0, st, false)? else { assert false; return }
+            s.write(0, 0, data[..32768])?
+            if last { s.confirm(6)?; s.passed(6); s.confirm(0)?; s.passed(0) }
+            note_looks(s, [(0, k)])
+            if !last { s.confirm(6)?; s.passed(6); s.confirm(0)?; s.passed(0) }
+            assert (note_of(s, 0).whole, is_edited(note_of(s, 0), std.sys.Fs.stat("/$last/film")?)) == (true, false)
+            assert noted_there(s, 0, "/$last/film")? > 0
+        }
+    } }
+}
+
 test "a time counts as the same when the file system keeps it in steps of two seconds" {
     let now: i64 = 1_800_000_001_234_567_890
     assert is_time(now, now) && is_time(now, 1_800_000_000_000_000_000) && is_time(now, 1_800_000_002_000_000_000)

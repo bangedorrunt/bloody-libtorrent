@@ -40,6 +40,33 @@ priv fn note_down(s: Store, all: [(u32, Note)]) needs { std.sys.Fs } {
     } }
 }
 
+/// Notes what looks at files found. Another lane can have noted more since, such as bytes that it is about to write.
+priv fn note_looks(s: Store, all: [(u32, Note)]) needs { std.sys.Fs } {
+    if all.is_empty() { return }
+    s.notes.with { mut n => {
+        let b = std.bytes.Bytes.new()
+        go_on(s, mut n, mut b)
+        for (file, k) in all {
+            let was = n.files.get_cloned(file) ?? Note {}
+            let now = if was.turn == k.turn { k.clone() } else { joined(was, k, (was.whole || k.whole) && is_ending(s, file)) }
+            n.turn += 1
+            now.turn = n.turn
+            put_file(mut b, file, now)
+            full_bit(s, file, now)
+            n.files.insert(file, now)
+        }
+        notes_add(s, mut n, b)
+    } }
+}
+
+/// What is known now, with what the look `k` found if that is newer.
+priv fn joined(was: Note, k: Note, whole: bool) -> Note {
+    let now = was.clone()
+    if k.id != was.id || k.modified > was.modified || k.modified == was.modified && k.changed > was.changed { now.id = k.id; now.size = k.size; now.modified = k.modified; now.changed = k.changed }
+    now.whole = whole
+    now
+}
+
 /// Notes that something is written again after the end.
 priv fn go_on(s: Store, mut n: Notes, mut out: std.bytes.Bytes) {
     if !n.ended { return }
@@ -344,7 +371,7 @@ priv fn look_now(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device
         _ => { let seen: [Atomic<u64>] = s.seen; seen[file].store(1, .Relaxed); return }
     }
     tell(s, file)
-    if look_again(s, file, st, note_of(s, file).whole)? is .Some(k) { note_down(s, [(file, k)]) }
+    if look_again(s, file, st, note_of(s, file).whole)? is .Some(k) { note_looks(s, [(file, k)]) }
     tend_notes(s)
 }
 
@@ -358,7 +385,7 @@ priv fn note_written(s: Store) needs { std.sys.Fs } {
         let .Ok(.Some(st)) = try look_quickly(s, file) else { continue }
         if (try look_again(s, file, st, note_of(s, file).whole)) is .Ok(.Some(k)) { all.push((file, k)) }
     }
-    note_down(s, all)
+    note_looks(s, all)
 }
 
 /// Like [[look_at]], through a folder that is still open, if that is the one the path leads to.

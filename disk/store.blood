@@ -228,7 +228,7 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs, btorrent.device.D
         }
         fail if skipped { lose_skipped(s, piece, x.file) } else { why.clone() }
     }
-    note_down(s, seen)
+    note_looks(s, seen)
     if !seen.is_empty() { tend_notes(s) }
 }
 
