@@ -144,6 +144,7 @@ pub enum Alert {
     /// The torrent finished checking its files.
     TorrentChecked { torrent: TorrentId }
     UrlSeed { torrent: TorrentId, url: str, message: str, error: Fault }
+    /// `Alert.TorrentError` follows if the torrent stops. Without it the torrent goes on, for "File exists" without this file.
     FileError { torrent: TorrentId, path: str, operation: Operation, error: Fault }
     MetadataFailed { torrent: TorrentId, error: Fault }
     /// The info dictionary arrived. The torrent's info hash may have gained its other half.

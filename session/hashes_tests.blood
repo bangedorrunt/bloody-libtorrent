@@ -114,7 +114,7 @@ priv fn wrong_hashes(came: Came, format: TorrentFormat) -> Vec<str> needs { std.
             for x in seed.wait_alerts(1_000_000)? { if x.alert is .StateChanged { to, .. } && to == .CheckingFiles { checked = true } }
         }
         if checked != (came == .Checked || came == .Spoiled) { wrong.push("checked: $checked") }
-        if came == .Spoiled { for n in 0u64..3 { std.sys.Fs.write(from.join("t/$n"), Vec.filled(20_000, 1u8))? } }
+        if came == .Spoiled { for n in 0u64..3 { spoil_unseen(from.join("t/$n"), std.sys.Fs.stat(from.join("t/$n"))?.len)? } }
         // The second time the session remembers what it read for the first.
         let again: Vec<btorrent.wire.HashRequest> = asks.clone()
         again.push(asks[0])

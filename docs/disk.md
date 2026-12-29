@@ -75,6 +75,39 @@ If the disk cannot follow new file priorities, those still count. The torrent st
 
 What is wrong with a skipped file does not matter until the file is wanted.
 
+## When somebody else's file has the name
+
+The disk notes each file before it makes it or writes to it: its number, size and times, and the first bytes that go there, up to 8 KiB and at least 1 KiB. The notes are in the save folder, in `.<info hash>.notes`, so that a start knows the files that were made since the program last saved its resume data. Resume data has a copy under `known_files`, and of the two the later note of a file counts. A torrent that only seeds needs no notes on disk. The file goes at the first start that finds everything here and saved, because only then is it certain that the program saved that. Removing the torrent deletes it too, unless some wanted file isn't whole or lacks a piece: then it stays beside the files, as the part file does, and tells whose they are when the torrent is added again. Where it can't be written, a download goes on without it. If it is there and can't be read, the start fails with that error, because without it somebody else's file could count as the torrent's, and `resume` tries again.
+
+The disk compares a file with its notes before it opens it to write, at a start, at `resume`, and when a file is chosen. While a file loads it looks every five seconds. A file that got whole is judged as a whole one until the torrent writes to it again, also while a piece that it shares with another file is missing.
+
+| What is there | Whose it is |
+|---|---|
+| nothing | The torrent makes the file. If somebody else's appears at that moment, it stays. |
+| the noted number, size and times | the torrent's |
+| an unfinished file | The torrent's if 1 KiB of the noted bytes is there, or if there is nothing in it but noted bytes and zeros. |
+| a whole file that changed | The torrent's only if it has its full size. Beyond that its times have to be as noted and noted bytes there, or all of it was noted and is right, or each of its pieces is right or has lost its bytes. When a piece can't be told because the file beside it is gone or isn't the torrent's either, the file is refused. |
+| a file without a note | The torrent's if it has its full size and one piece of it is right. |
+
+A file that isn't the torrent's is never written to, and none of its bytes count. `Alert.FileError` names it, with "File exists". The torrent goes on with its other wanted files. It doesn't get finished without this one, which keeps its priority. If there is no other wanted file, the torrent stops.
+
+`resume` has the torrent look again, and so does choosing the file again after it was skipped. Once the file is out of the way, the torrent's own is loaded.
+
+In doubt a file is refused. After a power cut the torrent's own file can lack the noted bytes, and then it is refused too. `Session.recheck` takes it back: it is the word of a person that whatever has the names of the wanted files is the torrent's. Pieces that don't match are loaded again, which writes over what is there. So a program should call it only when a person asks, and say what it does. Checks that btorrent starts by itself leave other files alone.
+
+A few cases let other bytes in:
+
+- Somebody copies over a file while it loads, or right after it was skipped. Up to five seconds of blocks can still be written into it.
+- Somebody writes over a file, with the same size, within a few milliseconds after the torrent wrote to it. Many file systems keep times in steps of that length, so the file looks unchanged and the torrent goes on with it.
+- Somebody changes part of an unfinished file, and the noted bytes stay where they are.
+- Somebody copies a backup over an unfinished file, in place and within ten seconds after a kill. The pieces that counted before then count without a look, also those that the backup lacks.
+- A torrent that is added for the first time takes the files that are there for its own and writes to them. Removing a torrent with its files removes what has their names. Both are as in libtorrent.
+- Resume data of libtorrent and of earlier versions says nothing about whose files they are. At the first start with it a finished file of the right size is taken for the torrent's without a look, and so is one of the full size when only blocks of an unfinished piece of it are known.
+
+### What counts after a kill or a power cut
+
+After a kill everything that was written is still there, and the claimed pieces count without being read. A power cut can lose what was written last. On Linux the disk then finds what is missing by the holes in the files, and reads the pieces there again. It also reads those that were written more than once, and those in the part file. Where the system can't name holes, as on Windows, on macOS and on some file systems, it reads all claimed pieces of the unfinished files once after an end that wasn't clean. If the power goes there within seconds after a clean end, a piece that was lost can still count until a recheck.
+
 Two differences from libtorrent. When a check fails, libtorrent says `file_error` and `torrent_checked` once for each read that was still under way, often dozens of times. We say `FileError` once and `TorrentChecked` not at all, because nothing was checked. And where the first read decides, libtorrent says that it paused before it names the error.
 
 ## When the disk is full

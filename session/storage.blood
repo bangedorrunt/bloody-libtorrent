@@ -16,8 +16,8 @@ fn Session.open_files(mut s: Session, i: u64) -> bool needs { std.sys.Fs } {
     if s.torrents[i].metainfo is .Some(m) {
         let options = btorrent.disk.Options {
             mode: s.torrents[i].storage, passed: .Some(s.torrents[i].done.clone()), renamed: s.torrents[i].renamed.clone()
-            priorities: s.torrents[i].file_priorities.clone(), info_hash: s.torrents[i].hash
-            part_file_dir: s.torrents[i].origin.part_file_dir.clone(), follow_links: s.config.settings.follow_links
+            priorities: s.torrents[i].disk_priorities(), info_hash: s.torrents[i].hash
+            part_file_dir: s.torrents[i].origin.part_file_dir.clone(), follow_links: s.config.settings.follow_links, known: s.torrents[i].origin.known_files.clone()
         }
         let opened = try { btorrent.disk.Store.open(s.disk, m.layout.clone(), s.torrents[i].save_path, options)? }
         match move opened {
@@ -45,8 +45,16 @@ fn Session.open_files(mut s: Session, i: u64) -> bool needs { std.sys.Fs } {
 }
 
 fn Session.close_files(mut s: Session, torrent: TorrentId) needs { std.sys.Fs } {
-    if s.spot(torrent) is .Some(i) { s.torrents[i].info = s.info_of(i) }
+    if s.spot(torrent) is .Some(i) {
+        s.torrents[i].info = s.info_of(i)
+        s.torrents[i].origin.known_files = s.known_files(i)
+    }
     s.fabric.with({ f => f.homes.remove(torrent) })
+}
+
+/// What the disk remembers of the torrent's files, whether they are open or not.
+fn Session.known_files(s: Session, i: u64) -> Vec<u8> needs { std.sys.Fs } {
+    s.fabric.with({ f => f.known_files(s.torrents[i].id) }) ?? s.torrents[i].origin.known_files.clone()
 }
 
 /// A copy of the torrent's info dictionary, wherever it is kept now.
@@ -89,6 +97,7 @@ fn Session.load(mut s: Session, i: u64, all: bool) needs { std.sys.Clock, std.sy
     let .Some(m) = s.torrents[i].metainfo else { return }
     let metainfo = m.clone()
     if s.torrents[i].flags.disable_v1_hashes && m.info_hash.v2() is .Some(_) { metainfo.pieces_at = .None }
+    let mine = all && std.mem.replace(mut s.torrents[i].mine, false)
     let t = s.torrents[i]
     let seed = !all && t.seeds_unproven()
     let blind = !all && t.flags.no_verify_files
@@ -101,7 +110,7 @@ fn Session.load(mut s: Session, i: u64, all: bool) needs { std.sys.Clock, std.sy
         let blocks = (m.layout.piece_size(p.piece).to_u64() + BLOCK.to_u64() - 1) / BLOCK.to_u64()
         if p.blocks.len() >= blocks && p.blocks.count() >= blocks { whole.push(p.piece) } else { started.push(p.clone()) }
     }
-    let resume = if all { btorrent.disk.Resume {} } else {
+    let resume = if all { btorrent.disk.Resume { mine } } else {
         btorrent.disk.Resume {
             have: if known && !seed { .Some(t.done.clone()) } else { .None }, seed, whole, started, trust: s.config.settings.no_recheck_incomplete_resume
             links: if blind { [] } else { s.shared_files(i) }
@@ -175,6 +184,7 @@ priv fn Session.ready(mut s: Session, i: u64, pieces: Bitfield, unproven: bool, 
     s.torrents[i].home = true
     s.torrents[i].origin.partial_pieces = []
     s.begin(i, .Some(blocks.clone()))
+    s.torrents[i].owed += std.mem.replace(mut s.torrents[i].late, 0)
     // Its files were opened again with those priorities, and had their places.
     if s.torrents[i].awaits is .None {
         if s.torrents[i].asked == 0 { s.torrents[i].nameless = [] }
@@ -235,7 +245,7 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
             s.torrents[i].loading = false
             s.torrents[i].checked = .None
             match r.done {
-                .Loaded { pieces, checked, oversized, unproven, layers, rejected, failure, next, started, held } => {
+                .Loaded { pieces, checked, oversized, unproven, layers, rejected, failure, next, started, held, taken } => {
                     if held is .Some(h) { s.torrents[i].awaits = .None; s.await_file(i, h, now) }
                     if rejected is .Some(f) {
                         s.alerts.post(.FastresumeRejected { torrent, path: s.failed_path(torrent, f), operation: f.operation, error: f.fault.clone() })
@@ -272,9 +282,13 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
                         s.hush(i)
                         return
                     }
+                    // The error is the answer to whoever chose the file.
+                    let alone = !taken.is_empty() && !s.goes_without(i, taken)
+                    if alone { s.torrents[i].owed = 0; s.torrents[i].late = 0 }
                     s.ready(i, pieces, unproven, started)
                     s.hush(i)
                     for l in layers { s.teach(i, l.file.to_u64(), now) }
+                    if alone { s.priorities_failed(i, taken[0]) }
                 },
                 .Failed { failure } => s.check_failed(i, failure),
                 _ => {},
@@ -286,7 +300,7 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
                 s.torrents[i].save_path = folder.clone()
                 s.torrents[i].unsaved.config = true
                 s.alerts.post(.StorageMoved { torrent, path: folder.clone(), old: old.clone() })
-                if check { let _ = try s.recheck(torrent) }
+                if check { let _ = try s.check_all(torrent) }
             },
             .Failed { failure } => {
                 let path = s.failed_path(torrent, failure)
@@ -312,12 +326,15 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
                 if s.torrents[i].asked > 0 { s.torrents[i].asked -= 1; s.torrents[i].owed += 1 }
                 s.torrents[i].awaits = .None
             }
-            if r.done is .Failed { failure } { s.priorities_failed(i, failure); return }
+            if r.done is .Failed { failure } {
+                if failure.is_taken() { s.file_taken(i, failure) } else { s.priorities_failed(i, failure) }
+                return
+            }
             // After an error everything is looked at again once the torrent is resumed, and only then does a file count.
             if r.done is .Gone || s.torrents[i].stale {
                 s.torrents[i].awaits = .None
                 if r.done is .Chosen { check, .. } && check { s.torrents[i].recheck = true }
-                // A call that came before the error and found the files closed is answered now, and one after it at the start.
+                // A call that came before the error and found the files closed is answered now.
                 if r.done is .Gone { s.answer_priorities(i) }
                 return
             }
@@ -331,7 +348,7 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
             }
             if r.done is .Chosen { check, .. } && check {
                 // After an error it waits until the torrent is resumed.
-                if s.torrents[i].fault is .Some(_) { s.torrents[i].recheck = true } else { let _ = try s.recheck(torrent) }
+                if s.torrents[i].fault is .Some(_) { s.torrents[i].recheck = true } else { let _ = try s.check_all(torrent) }
             }
         },
         .Flush => {
@@ -355,11 +372,13 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
             s.close_files(torrent)
             for n in 0..s.deleting.len() {
                 if s.deleting[n].0 != torrent { continue }
-                let (_, name, info_hash) = s.deleting[n].clone()
+                let (_, name, info_hash, what) = s.deleting[n].clone()
                 let _ = try s.deleting.swap_remove(n)
-                match r.done {
-                    .Failed { failure } => s.alerts.answer(.TorrentDeleteFailed { torrent, info_hash, error: failure.fault.clone() }),
-                    _ => s.alerts.answer(.TorrentDeleted { torrent, info_hash }),
+                if what != .Notes {
+                    match r.done {
+                        .Failed { failure } => s.alerts.answer(.TorrentDeleteFailed { torrent, info_hash, error: failure.fault.clone() }),
+                        _ => s.alerts.answer(.TorrentDeleted { torrent, info_hash }),
+                    }
                 }
                 s.alerts.answer(.TorrentRemoved { torrent, info_hash })
                 s.alerts.label(torrent, name, info_hash)
@@ -371,6 +390,11 @@ fn Session.heed_disk(mut s: Session, r: btorrent.disk.Report, now: u64) needs { 
         .HashBlocks => s.heed_hashes(torrent, r.done),
         .HashPieces => s.heed_made(torrent, r.done, now),
         .CheckInfo => s.heed_info(torrent, r.done),
+        .Look => if s.spot(torrent) is .Some(i) && s.torrents[i].fault is .None {
+            if r.done is .Failed { failure } && failure.is_taken() { s.file_taken(i, failure) }
+            // Somebody wrote to a file that isn't whole.
+            if r.done is .Chosen { check, .. } && check { let _ = try s.check_all(torrent) }
+        },
         .Release | .Truncate | .Put => {},
     }
 }
@@ -407,14 +431,51 @@ priv fn Session.file_gone(mut s: Session, i: u64, f: btorrent.disk.Failure) need
     s.disk_failed(i, f)
 }
 
-/// Stops a torrent whose files could not follow the file priorities.
+/// Stops a torrent whose files could not follow the file priorities, or one with somebody else's file in the place of its own.
 priv fn Session.priorities_failed(mut s: Session, i: u64, f: btorrent.disk.Failure) needs { std.sys.Fs } {
     // The files have other priorities than the torrent now, and what is there needs a look.
     s.torrents[i].stale = true
+    s.torrents[i].refused = []
     s.torrents[i].awaits = .None
     s.torrents[i].owed = 0
     s.torrents[i].flags.no_verify_files = false
     s.disk_failed(i, f)
+}
+
+/// Has the torrent go on without wanted files that somebody put their own in the place of, and says so of each. False when
+/// it has no other to load or to give.
+priv fn Session.goes_without(mut s: Session, i: u64, files: Vec<btorrent.disk.Failure>) -> bool {
+    let refused = s.torrents[i].refused.clone()
+    for f in files { if f.file is .Some(n) && !refused.contains(n) { refused.push(n) } }
+    if !s.torrents[i].wants_others(refused) { return false }
+    let torrent = s.torrents[i].id
+    s.torrents[i].refused = refused
+    for f in files {
+        let path = s.failed_path(torrent, f)
+        if s.follows() { s.log_torrent(i, "goes on without a file that is not its own: $path") }
+        s.alerts.post(.FileError { torrent, path, operation: f.operation, error: f.fault.clone() })
+    }
+    s.prioritize(i)
+    true
+}
+
+/// Hears that somebody put their own file in the place of one while the torrent has its files. It goes on without that one,
+/// or stops when it has no other.
+priv fn Session.file_taken(mut s: Session, i: u64, f: btorrent.disk.Failure) needs { std.sys.Fs } {
+    // Several can find out at once.
+    if s.torrents[i].stale && f.file is .Some(n) && s.torrents[i].refused.contains(n) { return }
+    if s.goes_without(i, [f.clone()]) { s.look_afresh(i) } else { s.priorities_failed(i, f) }
+}
+
+/// Opens the torrent's files again and looks at what is there, without another check of all of it.
+fn Session.look_afresh(mut s: Session, i: u64) needs { std.sys.Fs } {
+    let torrent = s.torrents[i].id
+    s.torrents[i].stale = true
+    s.torrents[i].awaits = .None
+    s.torrents[i].flags.no_verify_files = false
+    s.torrents[i].origin.have_pieces = .Some(s.torrents[i].done.clone())
+    s.enter(i, .CheckingResumeData)
+    let _ = s.withdraw(i, Leaving { torrent, name: s.torrents[i].name.clone(), hash: s.torrents[i].hash, lanes: 0, removed: false, delete: .Nothing, quiet: true })
 }
 
 /// Says that the file priorities apply, once for each call that set them.
@@ -445,7 +506,7 @@ fn Session.retry_held(mut s: Session, i: u64, now: u64) {
     let .Some(a) = s.torrents[i].awaits else { return }
     if a.tries || now < a.next || s.torrents[i].asked > 0 || !s.torrents[i].home || s.torrents[i].loading { return }
     s.torrents[i].awaits = .Some(btorrent.session.Awaited { since: a.since, next: a.next, tries: true })
-    s.send_job(s.torrents[i].id, .Priorities { priorities: s.torrents[i].file_priorities.clone() })
+    s.send_job(s.torrents[i].id, .Priorities { priorities: s.torrents[i].disk_priorities() })
 }
 
 /// Stops a torrent whose files could not be looked at. The queue leaves it alone, and once it is resumed
@@ -468,7 +529,7 @@ fn Session.lane_disk_failed(mut s: Session, i: u64, f: btorrent.disk.Failure, lo
     let short = f.fault.category == "system" && f.fault.code == std.os.ENOMEM
     let full = f.stops_writing() && !s.torrents[i].done.is_full()
     if !short && !full {
-        if f.is_gone() { s.file_gone(i, f) } else { s.disk_failed(i, f) }
+        if f.is_taken() { s.file_taken(i, f) } else if f.is_gone() { s.file_gone(i, f) } else { s.disk_failed(i, f) }
         return
     }
     // Blocks that were asked for before still come and fail too.
@@ -524,11 +585,22 @@ fn Session.need_files(mut s: Session, id: TorrentId) -> u64 needs { std.sys.Fs }
 
 /// Checks every piece on disk again. `Alert.TorrentChecked` says when that is done. A paused torrent is
 /// checked once it runs again.
+///
+/// Whatever has the name of a wanted file counts as the torrent's from then on, also a file that was refused with
+/// "File exists". Pieces that don't match are loaded again, which writes over it. So call it only when a person asks.
 pub fn Session.recheck(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails { Error } {
+    s.check_all(id)?
+    let i = s.index(id)?
+    s.torrents[i].mine = true
+}
+
+/// Checks every piece on disk again, and leaves files alone that aren't the torrent's.
+fn Session.check_all(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails { Error } {
     let i = s.known(id)?
     s.torrents[i].fault = .None
     s.torrents[i].fault_file = .None
     s.torrents[i].recheck = true
+    if !s.torrents[i].refused.is_empty() { s.torrents[i].refused = []; s.torrents[i].stale = true }
     if s.follows() {
         if s.torrents[i].flags.seed_mode { s.log_torrent(i, "*** LEAVING SEED MODE (as non-seed)") }
         s.log_torrent(i, "*** FORCE RECHECK")
@@ -581,16 +653,19 @@ pub fn Session.flush_cache(mut s: Session, id: TorrentId) needs { std.sys.Fs } f
     s.send_job(id, .Flush)
 }
 
-/// Deletes the files of a torrent that was just removed, once nothing uses them.
+/// Deletes what `what` says of a torrent that was just removed, and the disk's notes, once nothing uses the files.
 fn Session.delete_files(mut s: Session, torrent: TorrentId, name: str, hash: InfoHash, what: Wipe) {
-    s.deleting.push((torrent, name.clone(), hash))
-    s.send_job(torrent, .Delete { files: what == .Files })
+    s.deleting.push((torrent, name.clone(), hash, what))
+    s.send_job(torrent, .Delete { files: what == .Files, part: what != .Notes })
 }
 
 fn Session.give_resume_data(mut s: Session, i: u64, info: bool) needs { std.sys.Fs } {
+    // What is claimed after this only has to be looked at once more.
+    let known = s.known_files(i)
     let p = s.torrents[i].params(if info { s.info_of(i) } else { [] })
     if !info { p.metainfo = .None }
     p.partial_pieces = s.blocks_of(i)
+    p.known_files = known
     let data = p.to_resume_data()
     s.alerts.answer(.SaveResumeData { torrent: s.torrents[i].id, data })
 }

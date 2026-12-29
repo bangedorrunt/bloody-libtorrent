@@ -14,6 +14,16 @@ priv layer HeldOpen(on: std.sync.Shared<std.sync.Atomic<u64>>): std.sys.Fs needs
     ..
 }
 
+/// The same for the call that gives a file a name that nothing has. With 3, it only takes long.
+priv layer HeldName(on: std.sync.Shared<std.sync.Atomic<u64>>): btorrent.device.Device needs { btorrent.device.Device, std.sys.Clock } {
+    fn rename_new(from: [u8], to: [u8]) fails { std.sys.IoError } {
+        let how = on.with({ x => x.load(.Acquire) })
+        if how == 3 { std.sys.Clock.sleep(std.time.millis(300)) } else if how > 0 { fail std.sys.io_of(std.os.EBUSY, "") }
+        btorrent.device.Device.rename_new(from, to)?
+    }
+    ..
+}
+
 /// What happens while a file is held open.
 @derive(Copy, Eq, Show)
 priv enum Meanwhile {
@@ -23,7 +33,7 @@ priv enum Meanwhile {
     Slow
     /// Another program removes the new file.
     Loses
-    /// Somebody puts another file in its place.
+    /// Somebody puts another file in its place, and takes it away later.
     Replaces
     /// The file priorities are set twice more.
     Chooses
@@ -133,11 +143,12 @@ priv fn held_second(what: Meanwhile, on: std.sync.Shared<std.sync.Atomic<u64>>) 
                     let time = std.sys.Clock.now() - began
                     if time < 7_500_000_000 || time > 11_000_000_000 || said_times(heard, "torrent_error") != 1 { wrong.push("an error after $time ns: $heard") }
                     if what == .Waits {
-                        // The other program lets go at the same moment, and the file is chosen again.
-                        on.with { x => x.store(0, .Release) }
-                        leech.set_file_priorities(t, both.to_vec())?
+                        // The other program lets go at the same moment, and the file is chosen again, twice. The disk
+                        // comes to the second choice once the files are closed.
+                        on.with { x => x.store(3, .Release) }
+                        for _ in 0u64..2 { leech.set_file_priorities(t, both.to_vec())? }
                     }
-                    hear_both(mut seed, mut leech, 200_000_000, "", mut heard)?
+                    hear_both(mut seed, mut leech, 700_000_000, "", mut heard)?
                     if said_times(heard, "file_prio") + said_times(heard, "torrent_finished") > 0 { wrong.push("it is said to be there after an error") }
                 }
                 let time = std.sys.Clock.now() - began
@@ -160,8 +171,18 @@ priv fn held_second(what: Meanwhile, on: std.sync.Shared<std.sync.Atomic<u64>>) 
                         if said_times(heard, "file_prio") + said_times(heard, "torrent_finished") > 0 { wrong.push("it is said to be there while there is an error") }
                         if leech.want_range(t, 1, 0, 1000)? != 0 { wrong.push("it can be read while there is an error") }
                     }
+                    if what == .Replaces {
+                        hear_both(mut seed, mut leech, 5_000_000_000, "file_error", mut heard)?
+                        if said_times(heard, "file_error") != 1 || said_times(heard, "torrent_error") > 0 || said_times(heard, "torrent_finished") > 0 { wrong.push("no error with their file: $heard") }
+                        if (std.sys.Fs.read(to.join("t/two")?) ?? []) != Vec.filled(2_000_000, 9u8) { wrong.push("their file is WRONG") }
+                        if leech.want_range(t, 1, 100_000, 1000)? != 0 { wrong.push("their file can be read as the film") }
+                        std.sys.Fs.remove(to.join("t/two")?)?
+                        leech.resume(t)?
+                        leech.connect_peer(t, door)?
+                        heard = heard.filter { x => x != "file_error" }
+                    }
                     if what == .Pauses || errs { leech.resume(t)?; leech.connect_peer(t, door)? }
-                    if errs { heard = heard.filter { x => x != "torrent_error" }; asked = 1 }
+                    if errs { heard = heard.filter { x => x != "torrent_error" }; asked = if what == .Waits { 2 } else { 1 } }
                     hear_both(mut seed, mut leech, 5_000_000_000, "torrent_finished", mut heard)?
                     hear_both(mut seed, mut leech, 300_000_000, "", mut heard)?
                     if said_times(heard, "torrent_error") + said_times(heard, "file_error") > (if errs { 1 } else { 0 }) { wrong.push("an error: $heard") }
@@ -170,7 +191,7 @@ priv fn held_second(what: Meanwhile, on: std.sync.Shared<std.sync.Atomic<u64>>) 
                     if leech.want_range(t, 1, 0, 2_000_000)? != 2_000_000 { wrong.push("it can't be read in the end") }
                     if (std.sys.Fs.read(to.join("t/two")?) ?? []) != std.sys.Fs.read(from.join("t/two")?)? { wrong.push("the file is WRONG") }
                     // Beside somebody's file the part file keeps its bytes until the next start.
-                    let left = [e.name.clone() for e in std.sys.Fs.list(to.path())? if e.name != "t" && !(what == .Replaces && e.name.ends_with(".parts"))]
+                    let left = [e.name.clone() for e in std.sys.Fs.list(to.path())? if e.name != "t" && !e.name.ends_with(".notes") && !(what == .Replaces && e.name.ends_with(".parts"))]
                     if !left.is_empty() || (std.sys.Fs.list(to.join("t")?)?).len() != 2 { wrong.push("something is left: $left") }
                 }
             }
@@ -185,7 +206,7 @@ priv fn held_all(all: Vec<Meanwhile>) -> str needs { std.sys.Host, std.tasks.Tas
     let out: Vec<str> = []
     for what in all {
         on.with { x => x.store(0, .Release) }
-        let got = provide { HeldOpen(on) } { held_second(what, on)? }
+        let got = provide { HeldOpen(on), HeldName(on) } { held_second(what, on)? }
         if got != "" { out.push("$what: $got") }
     }
     std.text.join(out, "\n")
@@ -273,7 +294,7 @@ test "more files come though another program still holds one open" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let on = std.sync.Shared.new_atomic(0u64)
         defer std.sync.Shared.release_atomic(move on)
-        let said = provide { HeldOpen(on) } { third_file(on)? }
+        let said = provide { HeldOpen(on), HeldName(on) } { third_file(on)? }
         assert said == "5 pieces, State.Downloading; in the end 10 pieces, State.Seeding"
     }
 }

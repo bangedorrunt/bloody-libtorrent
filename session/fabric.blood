@@ -110,6 +110,16 @@ pub fn Fabric.reset(f: Fabric, torrent: btorrent.TorrentId, done: btorrent.Bitfi
     here
 }
 
+/// What the disk remembers of the torrent's files, or nothing when the lanes don't have them.
+pub fn Fabric.known_files(f: Fabric, torrent: btorrent.TorrentId) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let known: Option<Vec<u8>> = .None
+    if move f.homes.get(torrent) is .Some(home) {
+        known = home.with({ h => if h.files() is .Some(c) { .Some(c.store.known_files()) } else { .None } })
+        std.sync.Shared.release_with(move home, { move h => h.close() })
+    }
+    known
+}
+
 /// The blocks that are in the torrent's files, of pieces that are not done.
 pub fn Fabric.written(f: Fabric, torrent: btorrent.TorrentId) -> Vec<btorrent.PartialPiece> needs { std.sys.Fs } {
     let here: Vec<btorrent.PartialPiece> = []

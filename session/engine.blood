@@ -12,9 +12,10 @@ priv const STATS: i64 = 2048
 priv const END_GAME: u64 = 5_000_000_000
 priv const QUICK_END_GAME: u64 = 1_000_000_000
 
-/// What to delete of a torrent that is removed: `PartFile` leaves the files alone.
+/// What to delete of a torrent that is removed: `Notes` are those of the disk, which stay with files that aren't whole, and
+/// `PartFile` leaves the files alone.
 @derive(Copy, Eq)
-enum Wipe { Nothing, PartFile, Files }
+enum Wipe { Nothing, Notes, PartFile, Files }
 
 /// A torrent that `lanes` lanes and disk jobs still hold. Once they let go, `delete` says what of it is
 /// deleted, and nothing is said for `quiet`. A `bare` one had no metadata.
@@ -108,14 +109,16 @@ fn Session.is_leaving(s: Session, id: TorrentId) -> bool {
 
 /// Readies the torrent's files, or goes on at once when there is nothing to look at.
 fn Session.start(mut s: Session, i: u64) needs { std.sys.Clock, std.sys.Fs } {
-    // The disk could not follow the last file priorities, so the files are opened again with those.
-    if s.torrents[i].home && s.torrents[i].stale {
+    // The disk could not follow the last file priorities or never heard of them, so the files are opened again with those.
+    if s.torrents[i].home && (s.torrents[i].stale || s.torrents[i].late > 0) {
         if s.torrents[i].jobs > 0 { return }
         s.torrents[i].origin.partial_pieces = s.blocks_of(i)
         s.torrents[i].home = false
         s.close_files(s.torrents[i].id)
     }
     if s.torrents[i].home && !s.torrents[i].recheck && s.torrents[i].waits is .None {
+        // Meanwhile somebody may have put other files in the place of its own.
+        if s.torrents[i].metainfo is .Some(m) { s.send_job(s.torrents[i].id, .Look { metainfo: m.clone() }) }
         s.begin(i, .None)
         return
     }
@@ -213,7 +216,7 @@ fn Session.picker_for(s: Session, t: btorrent.session.Torrent, due: Vec<(u32, u6
     if t.metainfo is .Some(m) { p.set_padding(m.layout) }
     p.set_done(t.done)
     // A new picker has every piece at the normal priority.
-    if !t.is_even() { for piece in 0u32..p.pieces.len() { p.set_priority(piece, t.piece_priority(piece)) } }
+    if !t.is_even() || !t.refused.is_empty() { for piece in 0u32..p.pieces.len() { p.set_priority(piece, if t.is_refused(piece) { Priority.SKIP } else { t.piece_priority(piece) }) } }
     for d in due { let _ = p.set_deadline(d.0, d.1) }
     p
 }
@@ -221,7 +224,7 @@ fn Session.picker_for(s: Session, t: btorrent.session.Torrent, due: Vec<(u32, u6
 /// Hands the picker the torrent's priorities. A piece a reader waits for keeps its deadline.
 fn Session.prioritize(mut s: Session, i: u64) {
     if s.torrents[i].metainfo is .None { return }
-    for piece in 0u32..s.pickers[i].pieces.len() { s.pickers[i].set_priority(piece, s.torrents[i].piece_priority(piece)) }
+    for piece in 0u32..s.pickers[i].pieces.len() { s.pickers[i].set_priority(piece, if s.torrents[i].is_refused(piece) { Priority.SKIP } else { s.torrents[i].piece_priority(piece) }) }
     s.drop_awaited(i)
 }
 
@@ -308,11 +311,15 @@ fn Session.withdraw(mut s: Session, i: u64, l: Leaving) -> bool needs { std.sys.
         }
     }
     if s.torrents[i].attached {
-        lanes += s.links.detach(torrent, if l.delete != .Nothing { .TorrentRemoved } else if l.removed { .TorrentAborted } else if l.quiet { .StoppingTorrent } else { .TorrentPaused })
+        lanes += s.links.detach(torrent, if l.delete is .PartFile | .Files { .TorrentRemoved } else if l.removed { .TorrentAborted } else if l.quiet { .StoppingTorrent } else { .TorrentPaused })
     }
     s.torrents[i].attached = false
     s.torrents[i].graceful = false
-    if lanes == 0 { return stays }
+    if lanes == 0 {
+        // One that waited in the queue can have files open too, for pieces that the program gave it.
+        if !stays && !l.removed && !l.quiet && s.torrents[i].home && s.torrents[i].fault is .None { s.send_job(torrent, .Release) }
+        return stays
+    }
     s.leaving.push(Leaving { torrent, name: l.name.clone(), hash: l.hash, lanes, removed: l.removed, delete: l.delete, quiet: l.quiet, bare: l.bare })
     true
 }
@@ -584,7 +591,7 @@ fn Session.heed(mut s: Session, e: btorrent.lane.Event, now: u64) needs { std.sy
             if turn is .Some(t) { let _ = s.torrents[i].ends(piece, t) }
             if s.torrents[i].flags.seed_mode {
                 s.alerts.post(.HashFailed { torrent, piece })
-                let _ = try s.recheck(torrent)
+                let _ = try s.check_all(torrent)
                 return
             }
             s.failed(i, piece, from, now)

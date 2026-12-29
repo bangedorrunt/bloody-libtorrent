@@ -1,0 +1,928 @@
+/// What a kill or a power cut leaves of a torrent, and what of that still counts. The files are changed here without a new time,
+/// as when the bytes that were written never got to the disk.
+namespace btorrent.disk
+
+/// How piece 1, which lies in the second file, comes to have wrong bytes on the disk while resume data claims it.
+@derive(Copy, Eq, Show)
+priv enum Loss {
+    /// It was wrong, and came again. That never got to the disk.
+    Twice
+    /// The disk had an error, so it came again.
+    StartedOver
+    /// It counted until it was found to be wrong.
+    GivenUp
+    /// The file was there before the torrent.
+    Before
+    /// A person gave the file to the torrent.
+    Given
+    /// It is for a skipped file, and so in the part file.
+    Parted
+}
+
+/// The system in its start `boot`, a folder.
+priv layer StartOf(boot: str): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } { std.sys.Fs.open(path.replace("/proc/sys/kernel/random", boot), how)? }
+    ..
+}
+
+priv fn loss_layout() -> btorrent.FileLayout { layout_of(LIFE_PIECE.to_u32(), LIFE_FILES) }
+
+priv fn piece_of(data: [u8], p: u32) -> [u8] { data[p.to_u64() * LIFE_PIECE..std.num.min((p.to_u64() + 1) * LIFE_PIECE, data.len)] }
+
+/// Writes a piece as a lane does.
+priv fn bring(s: Store, p: u32, bytes: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    s.write(p, 0, bytes)?
+    s.confirm(p)?
+    s.passed(p)
+}
+
+/// Puts bytes into a file without a new time.
+priv fn put_back(path: str, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let _ = std.sys.Fs.write_at(fd, at, bytes)?
+}
+
+priv fn parts_at(folder: str) -> str { "$folder/.${"00".repeat(20)}.parts" }
+
+/// Where `bytes` begin in the file.
+priv fn place_in(path: str, bytes: [u8]) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = std.sys.Fs.read(path)?
+    let at: u64 = 0
+    while at + bytes.len <= all.len() { if all[at] == bytes[0] && std.slice.eq(all[at..at + bytes.len], bytes) { return at }; at += 1 }
+    std.u64.MAX
+}
+
+/// Answers what went wrong at two starts after the loss, both with the resume data from before it.
+priv fn after_loss(what: Loss) -> Vec<str> needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Failure, std.sys.IoError } {
+    let data = sample(218_000, 3)
+    let m = torrent_of(loss_layout(), data)
+    let old: Vec<u8> = Vec.filled(LIFE_PIECE, 5u8)
+    let wanted: Vec<btorrent.Priority> = [if what == .Parted && i == 1 { btorrent.Priority.SKIP } else { btorrent.Priority.NORMAL } for i in 0..LIFE_FILES.len]
+    for i in 1u32..3 { std.sys.Fs.make_dir_all("/boot/$i")?; std.sys.Fs.write("/boot/$i/boot_id", std.bytes.of_str("start $i"))? }
+    let disk = Disk.new(btorrent.Settings {})
+    defer Disk.close(move disk)
+    let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+    provide { StartOf("/boot/1") } {
+        if what == .Given {
+            let s = Store.open(disk, loss_layout(), "/save", Options {})?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+            bring(s, 4, piece_of(data, 4))?
+            s.release()?
+            known = s.known_files()
+        }
+        if what is .Before | .Given { std.sys.Fs.make_dir_all("/save/t")?; std.sys.Fs.write(path_of(1), Vec.filled(50_000, 5u8))? }
+        let s = Store.open(disk, loss_layout(), "/save", Options { known: known.clone(), priorities: wanted.clone() })?
+        defer quit(move s)
+        let _ = s.perform(.Load { resume: Resume { mine: what == .Given }, metainfo: m.clone(), tasks: 1 })
+        match what {
+            .Twice => { s.write(1, 0, old)?; s.confirm(1)? }
+            .StartedOver => { s.write(1, 0, old)?; s.starts_over(1) }
+            .GivenUp => { s.write(1, 0, old)?; s.passed(1); s.forget(1) }
+            _ => {}
+        }
+        bring(s, 1, piece_of(data, 1))?
+        s.release()?
+        known = s.known_files()
+        have = s.pieces()
+    }
+    let wrong: Vec<str> = []
+    if !have.has(1) { wrong.push("it never counted") }
+    if what == .Parted { put_back(parts_at("/save"), place_in(parts_at("/save"), piece_of(data, 1)[..64]), old)? } else { put_back(path_of(1), 12_768, old)? }
+    provide { StartOf("/boot/2") } {
+        for start in 1u32..3 {
+            let s = Store.open(disk, loss_layout(), "/save", Options { known: known.clone(), priorities: wanted.clone() })?
+            defer quit(move s)
+            let got = s.perform(.Load { resume: Resume { have: .Some(have.clone()) }, metainfo: m.clone(), tasks: 1 })
+            if !(got is .Loaded { taken, failure, .. } && failure.is_none() && taken.is_empty()) { wrong.push("start $start: refused") }
+            if !wrong_of(s, data).is_empty() { wrong.push("start $start: ${wrong_of(s, data)} are wrong") }
+            s.release()?
+        }
+    }
+    wrong
+}
+
+test "a piece whose right bytes never got to the disk doesn't count after a power cut" {
+    for what in [Loss.Twice, .StartedOver, .GivenUp, .Before, .Given, .Parted] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holes } {
+            assert (what, after_loss(what)?) == (what, [])
+        } } }
+    }
+}
+
+test "a piece that was given up after the last save doesn't count at the next start" {
+    let data = sample(218_000, 3)
+    let m = torrent_of(loss_layout(), data)
+    for skipped in [false, true] { for killed in [false, true] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holes } {
+            std.sys.Fs.make_dir_all("/boot/1")?
+            std.sys.Fs.write("/boot/1/boot_id", std.bytes.of_str("start"))?
+            let left = std.sync.Shared.new_atomic(NEVER)
+            defer std.sync.Shared.release_atomic(move left)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let wanted: Vec<btorrent.Priority> = [if skipped && i == 1 { btorrent.Priority.SKIP } else { btorrent.Priority.NORMAL } for i in 0..LIFE_FILES.len]
+            let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+            provide { StartOf("/boot/1") } {
+                provide { Ending(left, true) } {
+                    let s = Store.open(disk, loss_layout(), "/save", Options { priorities: wanted.clone() })?
+                    defer quit(move s)
+                    let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                    bring(s, 1, piece_of(data, 1))?
+                    known = s.known_files()
+                    have = s.pieces()
+                    s.forget(1)
+                    s.write(1, 0, Vec.filled(16_384, 5u8))?
+                    if killed { left.with { a => a.store(0, .Release) } } else { s.release()? }
+                }
+                left.with { a => a.store(NEVER, .Release) }
+                let s = Store.open(disk, loss_layout(), "/save", Options { known, priorities: wanted.clone() })?
+                defer quit(move s)
+                let got = s.perform(.Load { resume: Resume { have: .Some(have.clone()) }, metainfo: m.clone(), tasks: 1 })
+                assert (skipped, killed, got is .Loaded { taken, failure, .. } && failure.is_none() && taken.is_empty(), s.has(1)) == (skipped, killed, true, false)
+            }
+        } } }
+    } }
+}
+
+test "a file whose noted bytes were lost is still known, and can be finished" {
+    let data = sample(218_000, 3)
+    let m = torrent_of(loss_layout(), data)
+    for killed in [false, true] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holes } {
+            let left = std.sync.Shared.new_atomic(NEVER)
+            defer std.sync.Shared.release_atomic(move left)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+            provide { Ending(left, true) } {
+                let s = Store.open(disk, loss_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                bring(s, 3, piece_of(data, 3))?
+                // After a kill nothing else tells the file, so it has to be empty then.
+                if !killed { bring(s, 4, piece_of(data, 4))? }
+                known = s.known_files()
+                have = s.pieces()
+                if killed { left.with { a => a.store(0, .Release) } } else { s.release()? }
+            }
+            left.with { a => a.store(NEVER, .Release) }
+            put_back(path_of(3), 23_304, Vec.filled(LIFE_PIECE, 0u8))?
+            let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+            defer quit(move s)
+            let got = s.perform(.Load { resume: Resume { have: .Some(have.clone()) }, metainfo: m.clone(), tasks: 1 })
+            assert (killed, got is .Loaded { taken, failure, .. } && failure.is_none() && taken.is_empty(), s.has(3), s.has(4)) == (killed, true, false, !killed)
+            // Before the lost piece is here again, somebody looks whether the file is still the torrent's.
+            s.write(if killed { 4 } else { 2 }, 0, piece_of(data, if killed { 4 } else { 2 }))?
+            look_now(s, 3)?
+            for p in [2u32, 3, 4, 5] { if !s.has(p) { bring(s, p, piece_of(data, p))? } }
+            assert std.sys.Fs.read(path_of(3))? == data[75_000..175_000].to_vec()
+        } } }
+    }
+}
+
+test "pieces of a skipped file that was deleted don't count" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let m = torrent_of(loss_layout(), data)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        std.sys.Fs.make_dir_all("/boot/1")?
+        std.sys.Fs.write("/boot/1/boot_id", std.bytes.of_str("start"))?
+        provide { StartOf("/boot/1") } {
+            let known: Vec<u8> = []
+            {
+                let s = Store.open(disk, loss_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                for p in 0u32..7 { bring(s, p, piece_of(data, p))? }
+                s.release()?
+                known = s.known_files()
+            }
+            std.sys.Fs.remove(path_of(1))?
+            let wanted: Vec<btorrent.Priority> = [if i == 1 { btorrent.Priority.SKIP } else { btorrent.Priority.NORMAL } for i in 0..LIFE_FILES.len]
+            let s = Store.open(disk, loss_layout(), "/save", Options { known, priorities: wanted })?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume { have: .Some(btorrent.Bitfield.full(7)) }, metainfo: m.clone(), tasks: 1 })
+            assert [p for p in 0u32..7 if s.has(p)] == [3u32, 4, 5, 6]
+        }
+    } }
+}
+
+test "after a kill the claimed pieces of a file that was written to since count without a read" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holes } {
+        let data = sample(218_000, 3)
+        let m = torrent_of(loss_layout(), data)
+        let left = std.sync.Shared.new_atomic(NEVER)
+        defer std.sync.Shared.release_atomic(move left)
+        let read = std.sync.Shared.new_atomic(0u64)
+        defer std.sync.Shared.release_atomic(move read)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+        provide { Ending(left, true) } {
+            let s = Store.open(disk, loss_layout(), "/save", Options {})?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+            bring(s, 3, piece_of(data, 3))?
+            known = s.known_files()
+            have = s.pieces()
+            left.with { a => a.store(0, .Release) }
+        }
+        left.with { a => a.store(NEVER, .Release) }
+        std.sys.Fs.set_times(path_of(3), .Omit, .At { value: std.time.Timestamp { ns: std.sys.Fs.stat(path_of(3))?.modified.ns + 3_000_000_000 } })?
+        provide { Counted(read) } {
+            let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+            defer quit(move s)
+            let got = s.perform(.Load { resume: Resume { have: .Some(have.clone()) }, metainfo: m.clone(), tasks: 1 })
+            assert (got is .Loaded { taken, failure, .. } && failure.is_none() && taken.is_empty(), s.has(3)) == (true, true)
+        }
+        assert read.with({ a => a.load(.Acquire) }) < LIFE_PIECE
+    } } }
+}
+
+/// Counts the bytes that are read.
+priv layer Counted(read: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let n = std.sys.Fs.read_at(fd, at, len, mut into)?
+        count_read(read, n)
+        n
+    }
+    ..
+}
+
+priv fn count_read(read: Shared<Atomic<u64>>, n: u64) { let _ = read.with { a => a.fetch_add(n, .AcqRel) } }
+
+/// Files that can't be opened for the first `times` times, if their path ends like that.
+priv layer Stuck(end: str, times: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        if path.to_str_lossy().ends_with(end) && is_stuck(times) { fail std.sys.io_of(std.os.EACCES, "") }
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.ends_with(end) && is_stuck(times) { fail std.sys.io_of(std.os.EACCES, "") }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+priv fn is_stuck(times: Shared<Atomic<u64>>) -> bool {
+    let n = times.with { a => a.load(.Acquire) }
+    if n > 0 { times.with { a => a.store(n - 1, .Release) } }
+    n > 0
+}
+
+test "a file that nobody could open at the start stays as it is until somebody looked whose it is" {
+    for (times, mine) in [(1u64, [0u32, 2]), (2, [0, 2]), (3, [0, 2]), (1, [4, 5]), (2, [4, 5])] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+            {
+                let s = Store.open(disk, loss_layout(), "/save", Options { priorities: [if i == 1 { btorrent.Priority.SKIP } else { btorrent.Priority.NORMAL } for i in 0..LIFE_FILES.len] })?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                for p in mine { bring(s, p, piece_of(data, p))? }
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+            }
+            std.sys.Fs.write(path_of(1), Vec.filled(50_000, 9u8))?
+            let left = std.sync.Shared.new_atomic(times)
+            defer std.sync.Shared.release_atomic(move left)
+            let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+            defer quit(move s)
+            let job = Job.Load { resume: Resume { have: .Some(have) }, metainfo: m.clone(), tasks: 1 }
+            // After a failure the torrent looks again once it is resumed.
+            if (provide { Stuck("t/b", left) } { s.perform(job.clone()) }) is .Failed { .. } { let _ = s.perform(job) }
+            for p in 0u32..7 { if !s.has(p) { let _ = try s.write(p, 0, piece_of(data, p)) } }
+            assert (times, mine, std.sys.Fs.read(path_of(1))? == Vec.filled(50_000, 9u8)) == (times, mine, true)
+        } }
+    }
+}
+
+test "somebody's file that takes the place of one while the disk takes up space for it stays as it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, loss_layout(), "/save", Options { mode: .Allocate })?
+        defer quit(move s)
+        let _ = s.perform(.Load { resume: Resume {}, metainfo: torrent_of(loss_layout(), data), tasks: 1 })
+        bring(s, 1, piece_of(data, 1))?
+        s.release()?
+        std.sys.Fs.write("/save/new", Vec.filled(20, 9u8))?
+        std.sys.Fs.rename("/save/new", path_of(1))?
+        assert error_of(try allocate(s, 1, true)) is .Some(e) && e.is_taken()
+        assert std.sys.Fs.read(path_of(1))? == Vec.filled(20, 9u8)
+    } }
+}
+
+test "a file that somebody writes over while it loads is noticed after a while" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, loss_layout(), "/save", Options {})?
+        defer quit(move s)
+        let _ = s.perform(.Load { resume: Resume {}, metainfo: torrent_of(loss_layout(), data), tasks: 1 })
+        bring(s, 3, piece_of(data, 3))?
+        put_back(path_of(3), 0, Vec.filled(100_000, 9u8))?
+        // As if five seconds had passed.
+        let seen: [Atomic<u64>] = s.seen
+        seen[3].store(1, .Relaxed)
+        assert error_of(try s.write(4, 0, piece_of(data, 4)[..16_384])) is .Some(e) && e.is_taken() && e.file == .Some(3)
+    } }
+}
+
+test "a whole file that somebody edited in one place is refused and stays as it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let m = torrent_of(loss_layout(), data)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let known: Vec<u8> = []
+        {
+            let s = Store.open(disk, loss_layout(), "/save", Options {})?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+            for p in 0u32..7 { bring(s, p, piece_of(data, p))? }
+            s.release()?
+            known = s.known_files()
+        }
+        put_back(path_of(3), 60_000, Vec.filled(100, 9u8))?
+        std.sys.Fs.set_times(path_of(3), .Omit, .At { value: std.time.Timestamp { ns: std.sys.Fs.stat(path_of(3))?.modified.ns + 60_000_000_000 } })?
+        let edited = std.sys.Fs.read(path_of(3))?
+        let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+        defer quit(move s)
+        let got = s.perform(.Load { resume: Resume { have: .Some(btorrent.Bitfield.full(7)) }, metainfo: m.clone(), tasks: 1 })
+        assert got is .Loaded { taken, .. } && taken.len() == 1 && taken[0].file == .Some(3)
+        for p in 0u32..7 { if !s.has(p) { let _ = try s.write(p, 0, piece_of(data, p)) } }
+        assert std.sys.Fs.read(path_of(3))? == edited
+    } }
+}
+
+test "files are made when copies on write are to be turned off" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let disk = Disk.new(btorrent.Settings { disk_disable_copy_on_write: true })
+        defer Disk.close(move disk)
+        let s = Store.open(disk, loss_layout(), "/save", Options {})?
+        defer quit(move s)
+        let _ = s.perform(.Load { resume: Resume {}, metainfo: torrent_of(loss_layout(), data), tasks: 1 })
+        for p in 0u32..7 { bring(s, p, piece_of(data, p))? }
+        assert wrong_of(s, data).is_empty() && s.pieces().is_full()
+    } }
+}
+
+test "a file that somebody replaces during a pause is refused, also when the torrent was loaded a moment before" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let m = torrent_of(loss_layout(), data)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, loss_layout(), "/save", Options {})?
+        defer quit(move s)
+        let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+        bring(s, 3, piece_of(data, 3))?
+        s.release()?
+        std.sys.Fs.write("/save/new", Vec.filled(100_000, 9u8))?
+        std.sys.Fs.rename("/save/new", path_of(3))?
+        assert (try s.look_whose(m)) is .Err(e) && e.is_taken()
+    } }
+}
+
+test "files that take up their space at the start are the torrent's own wherever a kill comes" {
+    let data = sample(218_000, 3)
+    let m = torrent_of(loss_layout(), data)
+    let steps: u64 = 0
+    loop {
+        let ended = false
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let left = std.sync.Shared.new_atomic(steps)
+            defer std.sync.Shared.release_atomic(move left)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            std.sys.Fs.make_dir_all("/save")?
+            // The program saved before the torrent had its files.
+            let known: Vec<u8> = []
+            provide { Ending(left, true) } {
+                let s = Store.open(disk, loss_layout(), "/save", Options { mode: .Allocate })?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                known = s.known_files()
+                ended = left.with({ a => a.load(.Acquire) }) > 0
+                left.with { a => a.store(0, .Release) }
+            }
+            if ended { for i in 0..LIFE_FILES.len { assert std.sys.Fs.stat(path_of(i))?.len == LIFE_FILES[i].1 } }
+            for i in 0..LIFE_FILES.len { if std.sys.Fs.exists(path_of(i))? { assert (steps, std.sys.Fs.exists(notes_at("/save"))?) == (steps, true) } }
+            left.with { a => a.store(NEVER, .Release) }
+            let s = Store.open(disk, loss_layout(), "/save", Options { known, mode: .Allocate })?
+            defer quit(move s)
+            let got = s.perform(.Load { resume: Resume { have: .Some(btorrent.Bitfield.new(7)) }, metainfo: m.clone(), tasks: 1 })
+            assert (steps, got is .Loaded { taken, failure, .. } && failure.is_none() && taken.is_empty()) == (steps, true)
+        } }
+        if ended { break }
+        steps += 1
+    }
+    assert steps > 10
+}
+
+test "when the notes are gone, every claimed piece of a file that isn't whole is read, also in the part file" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holes, StartOf("/boot/1") } {
+        let data = sample(218_000, 3)
+        let m = torrent_of(loss_layout(), data)
+        std.sys.Fs.make_dir_all("/boot/1")?
+        std.sys.Fs.write("/boot/1/boot_id", std.bytes.of_str("start"))?
+        for parted in [false, true] { for gone in [false, true] {
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let folder = "/save$parted$gone"
+            let wanted: Vec<btorrent.Priority> = [if parted && i == 3 { btorrent.Priority.SKIP } else { btorrent.Priority.NORMAL } for i in 0..LIFE_FILES.len]
+            let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+            {
+                let s = Store.open(disk, loss_layout(), folder, Options { priorities: wanted.clone() })?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                bring(s, 3, piece_of(data, 3))?
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+            }
+            // It came once more after that, and wrong, of which only the notes tell.
+            let path = if parted { parts_at(folder) } else { "$folder/${LIFE_FILES[3].0}" }
+            put_back(path, place_in(path, piece_of(data, 3)[0..512]), Vec.filled(512, 5u8))?
+            if gone { std.sys.Fs.remove(notes_at(folder))? }
+            let s = Store.open(disk, loss_layout(), folder, Options { known, priorities: wanted })?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume { have: .Some(have) }, metainfo: m.clone(), tasks: 1 })
+            assert (parted, gone, s.has(3)) == (parted, gone, !gone)
+        } }
+    } } }
+}
+
+test "somebody's file stays as it is whichever call fails at the start, and the torrent goes on once it is loaded again" {
+    let data = sample(218_000, 3)
+    let m = torrent_of(loss_layout(), data)
+    let steps: u64 = 0
+    let failed: u64 = 0
+    loop {
+        let ended = false
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let left = std.sync.Shared.new_atomic(NEVER)
+            defer std.sync.Shared.release_atomic(move left)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            {
+                let s = Store.open(disk, loss_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                bring(s, 1, piece_of(data, 1))?
+            }
+            // The program never saved anything, so only the notes know that this isn't the torrent's.
+            std.sys.Fs.write("/save/new", Vec.filled(50_000, 9u8))?
+            std.sys.Fs.rename("/save/new", path_of(1))?
+            provide { Ending(left, false) } {
+                let s = Store.open(disk, loss_layout(), "/save", Options {})?
+                defer quit(move s)
+                let job = Job.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 }
+                left.with { a => a.store(steps, .Release) }
+                let first = s.perform(job.clone())
+                ended = left.with({ a => a.load(.Acquire) }) < NEVER
+                left.with { a => a.store(NEVER, .Release) }
+                if first is .Failed { .. } {
+                    failed += 1
+                    assert (steps, s.perform(job) is .Loaded { taken, .. } && taken.len() == 1) == (steps, true)
+                }
+                for p in 0u32..7 { if !s.has(p) && (try s.write(p, 0, piece_of(data, p))).is_ok() && (try s.confirm(p)).is_ok() { s.passed(p) } }
+            }
+            assert (steps, std.sys.Fs.read(path_of(1))? == Vec.filled(50_000, 9u8)) == (steps, true)
+        } }
+        if ended { break }
+        steps += 1
+    }
+    assert steps > 10 && failed > 2
+}
+
+test "a small file that was saved before its last note is still the torrent's after a start that couldn't look into it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let m = torrent_of(loss_layout(), data)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let (known, notes, have): (Vec<u8>, Vec<u8>, btorrent.Bitfield) = ([], [], btorrent.Bitfield.new(7))
+        for run in 0u64..2 {
+            // A kill left the file before it got its size, so its first note says that it is empty.
+            if run == 1 { std.sys.Fs.make_dir_all("/save/t")?; std.sys.Fs.write(path_of(1), [])? }
+            let s = Store.open(disk, loss_layout(), "/save", Options { known: known.clone() })?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+            if run == 0 { known = s.known_files(); continue }
+            // The look at the end of a file failed, so nothing says that it is whole.
+            for p in 0u32..7 { s.write(p, 0, piece_of(data, p))?; s.passed(p) }
+            known = s.known_files()
+            have = s.pieces()
+            notes = std.sys.Fs.read(notes_at("/save"))?
+        }
+        // The program was killed right after it saved.
+        std.sys.Fs.write(notes_at("/save"), notes)?
+        let left = std.sync.Shared.new_atomic(1u64)
+        defer std.sync.Shared.release_atomic(move left)
+        {
+            let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+            defer quit(move s)
+            let _ = provide { Stuck("t/b", left) } { s.perform(.Load { resume: Resume { have: .Some(have.clone()) }, metainfo: m.clone(), tasks: 1 }) }
+            known = s.known_files()
+        }
+        let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+        defer quit(move s)
+        let got = s.perform(.Load { resume: Resume { have: .Some(have) }, metainfo: m, tasks: 1 })
+        assert got is .Loaded { taken, .. } && taken.is_empty()
+        assert s.pieces().is_full()
+    } }
+}
+
+/// Files that can't be looked at for the first `times` times, if their path ends like that.
+priv layer Hidden(end: str, times: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path.ends_with(end) && is_stuck(times) { fail std.sys.io_of(std.os.EACCES, "") }
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+test "a whole file that somebody changed stays as it is after a start that couldn't look into it, and doesn't count" {
+    // `all` says that the last piece was saved too. `at` is where the change is: in that piece or in another.
+    for all in [false, true] { for at in [20_000u64, 49_940] { for opens in [false, true] { for times in [0u64, 1, 2, 3, 9] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+            {
+                let s = Store.open(disk, loss_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                for p in 0u32..7 { bring(s, p, piece_of(data, p))? }
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+            }
+            if !all { have.remove(1) }
+            let theirs = std.sys.Fs.read(path_of(1))?
+            for i in at..at + 10 { theirs[i] = 255 - theirs[i] }
+            std.sys.Fs.write("/save/new", theirs)?
+            std.sys.Fs.set_times("/save/new", .Omit, .At { value: std.time.Timestamp { ns: 1_900_000_000_123_456_789 } })?
+            std.sys.Fs.rename("/save/new", path_of(1))?
+            let left = std.sync.Shared.new_atomic(times)
+            defer std.sync.Shared.release_atomic(move left)
+            for run in 0u32..3 {
+                let at_run = "saved whole $all, changed at $at, opens $opens, fail $times, start $run"
+                let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+                defer quit(move s)
+                let job = Job.Load { resume: Resume { have: .Some(have.clone()) }, metainfo: m.clone(), tasks: 1 }
+                let got = if run > 0 { s.perform(job.clone()) } else if opens { provide { Stuck("t/b", left) } { s.perform(job.clone()) } } else { provide { Hidden("t/b", left) } { s.perform(job.clone()) } }
+                // The torrent stops then, and looks again once it is resumed.
+                if got is .Failed { .. } { assert !opens && run == 0; got = s.perform(job) }
+                assert (at_run.clone(), got is .Loaded { taken, failure, .. } && failure.is_none() && taken.len() == 1 && taken[0].is_taken()) == (at_run.clone(), true)
+                // No piece of a refused file counts.
+                assert (at_run.clone(), s.has(1)) == (at_run.clone(), false)
+                for p in 0u32..7 { if !s.has(p) && (try s.write(p, 0, piece_of(data, p))).is_ok() && (try s.confirm(p)).is_ok() { s.passed(p) } }
+                assert (at_run.clone(), std.sys.Fs.read(path_of(1))? == theirs) == (at_run, true)
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+            }
+        } }
+    } } } }
+}
+
+test "a finished file that somebody changed stays refused, also after the pieces it shares were loaded into the part file" {
+    // The first `idle` starts after the change find nobody who has the pieces.
+    for at in [20_000u64, 49_940] { for idle in [0u32, 1, 2] { for all in [true, false] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let (known, have, theirs): (Vec<u8>, btorrent.Bitfield, Vec<u8>) = ([], btorrent.Bitfield.new(7), [])
+            for run in 0u32..5 {
+                let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+                defer quit(move s)
+                let got = s.perform(.Load { resume: if run == 0 { Resume {} } else { Resume { have: .Some(have.clone()) } }, metainfo: m.clone(), tasks: 1 })
+                if run > 0 { assert ("$at $idle $all $run", got is .Loaded { taken, failure, .. } && failure.is_none() && taken.len() == 1 && taken[0].is_taken()) == ("$at $idle $all $run", true) }
+                if run == 0 || run > idle { for p in 0u32..7 { if !s.has(p) { bring(s, p, piece_of(data, p))? } } }
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+                if run == 0 {
+                    // Or the program was killed before it saved the first piece.
+                    if !all { have.remove(0) }
+                    theirs = std.sys.Fs.read(path_of(1))?
+                    for i in at..at + 10 { theirs[i] = 255 - theirs[i] }
+                    std.sys.Fs.write("/save/new", theirs)?
+                    std.sys.Fs.set_times("/save/new", .Omit, .At { value: std.time.Timestamp { ns: 1_900_000_000_123_456_789 } })?
+                    std.sys.Fs.rename("/save/new", path_of(1))?
+                }
+                assert ("$at $idle $all $run", std.sys.Fs.read(path_of(1))? == theirs) == ("$at $idle $all $run", true)
+            }
+        } }
+    } } }
+}
+
+test "a whole file that somebody changed during a pause is refused at once, also when it can't be opened just then" {
+    for times in [0u64, 1, 9] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let s = Store.open(disk, loss_layout(), "/save", Options {})?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+            for p in 0u32..4 { bring(s, p, piece_of(data, p))? }
+            s.release()?
+            let theirs = std.sys.Fs.read(path_of(1))?
+            theirs[20_000] = 255 - theirs[20_000]
+            std.sys.Fs.write("/save/new", theirs)?
+            std.sys.Fs.set_times("/save/new", .Omit, .At { value: std.time.Timestamp { ns: 1_900_000_000_123_456_789 } })?
+            std.sys.Fs.rename("/save/new", path_of(1))?
+            let left = std.sync.Shared.new_atomic(times)
+            defer std.sync.Shared.release_atomic(move left)
+            s.viewed.store(0, .Relaxed)
+            let got = provide { Stuck("t/b", left) } { try s.look_whose(m) }
+            assert (times, got is .Err(e) && e.is_taken()) == (times, true)
+        } }
+    }
+}
+
+/// Changes ten bytes of a file, in it or as a new one, and sets its time. Answers what is in it then.
+priv fn change(file: u64, at: u64, ns: i64, in_place: bool) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read(path_of(file))?
+    for i in at..at + 10 { b[i] = 255 - b[i] }
+    if in_place { put_back(path_of(file), at, b[at..at + 10])? } else { std.sys.Fs.write("/save/new", b)?; std.sys.Fs.rename("/save/new", path_of(file))? }
+    std.sys.Fs.set_times(path_of(file), .Omit, .At { value: std.time.Timestamp { ns } })?
+    b
+}
+
+/// Loads the pieces that are missing, as far as they can be written.
+priv fn load_missing(s: Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } {
+    for p in 0u32..7 { if !s.has(p) && (try s.write(p, 0, piece_of(data, p))).is_ok() && (try s.confirm(p)).is_ok() { s.passed(p) } }
+}
+
+test "a whole file that somebody changes while the torrent runs is refused once it is chosen again, and at later starts" {
+    for at in [20_000u64, 49_940] { for in_place in [false, true] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let all: Vec<btorrent.Priority> = Vec.filled(LIFE_FILES.len, btorrent.Priority.NORMAL)
+            let (known, have, theirs): (Vec<u8>, btorrent.Bitfield, Vec<u8>) = ([], btorrent.Bitfield.new(7), [])
+            for run in 0u32..3 {
+                let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+                defer quit(move s)
+                let got = s.perform(.Load { resume: if run == 0 { Resume {} } else { Resume { have: .Some(have.clone()) } }, metainfo: m.clone(), tasks: 1 })
+                load_missing(s, data)
+                if run == 0 {
+                    theirs = change(1, at, 1_900_000_000_123_456_789, in_place)?
+                    let less = all.clone()
+                    less[1] = btorrent.Priority.SKIP
+                    let _ = s.choose_most(less)?
+                    assert (at, in_place, s.choose_most(all.clone())?.0) == (at, in_place, true)
+                    got = s.perform(.Check { metainfo: m.clone(), tasks: 1, from: 0 })
+                    load_missing(s, data)
+                }
+                assert (at, in_place, run, got is .Loaded { taken, failure, .. } && failure.is_none() && taken.len() == 1 && taken[0].file == .Some(1)) == (at, in_place, run, true)
+                assert (at, in_place, run, wrong_of(s, data).is_empty()) == (at, in_place, run, true)
+                assert (at, in_place, run, std.sys.Fs.read(path_of(1))? == theirs) == (at, in_place, run, true)
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+            }
+        } }
+    } }
+}
+
+test "a finished file stays whole while another one lacks the piece they share, so a later change to it is noticed" {
+    for (first, second, at) in [(1u64, 2u64, 2_000u64), (2, 1, 49_000), (2, 1, 20_000), (0, 1, 30), (4, 5, 100), (4, 3, 99_000)] { for peers in [false, true] { for blank in [false, true] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            // Nothing can be noted of a file that has only zeros.
+            if blank { let from = loss_layout().files[second].offset; for i in from..from + LIFE_FILES[second].1 { data[i] = 0 } }
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+            let theirs: Vec<(u64, Vec<u8>)> = []
+            for run in 0u64..5 {
+                if run == 1 { theirs.push((first, change(first, 1_000, 1_900_000_000_123_456_789, false)?)) }
+                if run == 2 { theirs.push((second, change(second, at, 1_900_000_100_123_456_789, false)?)) }
+                let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+                defer quit(move s)
+                let got = s.perform(.Load { resume: if run == 0 { Resume {} } else { Resume { have: .Some(have.clone()) } }, metainfo: m.clone(), tasks: 1 })
+                assert ("$first $second $at $peers $blank $run", got is .Loaded { taken, failure, .. } && failure.is_none() && taken.len() == theirs.len()) == ("$first $second $at $peers $blank $run", true)
+                if run != 1 || peers { load_missing(s, data) }
+                for (file, bytes) in theirs { assert ("$first $second $at $run", std.sys.Fs.read(path_of(file))? == bytes) == ("$first $second $at $run", true) }
+                s.release()?
+                assert ("$first $second $at $run", std.sys.Fs.exists(notes_at("/save"))?) == ("$first $second $at $run", true)
+                known = s.known_files()
+                have = s.pieces()
+            }
+        } }
+    } } }
+}
+
+test "a whole file that lost a piece is loaded again only if nobody changed it since, also while it is open" {
+    // 0: its files are closed, 1: they are open, 2: the program started again.
+    for open in 0u32..3 { for size in [50_000u64, 49_000] { for changed in [false, true] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let m = torrent_of(loss_layout(), data)
+            let known: Vec<u8> = []
+            if open == 2 {
+                let s = Store.open(disk, loss_layout(), "/save", Options {})?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+                load_missing(s, data)
+                s.release()?
+                known = s.known_files()
+            }
+            let have = btorrent.Bitfield.full(7)
+            have.remove(1)
+            let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: if open == 2 { Resume { have: .Some(have) } } else { Resume {} }, metainfo: m, tasks: 1 })
+            if open < 2 { load_missing(s, data) }
+            if open == 0 { s.release()? }
+            let now = std.sys.Fs.read(path_of(1))?
+            if changed {
+                put_back(path_of(1), 40_000, Vec.filled(10, 9u8))?
+                let fd = std.sys.Fs.open(path_of(1), .ReadWrite)?
+                defer std.sys.Fs.close_quiet(move fd)
+                std.sys.Fs.truncate(fd, size)?
+                std.sys.Fs.set_times(path_of(1), .Omit, .At { value: std.time.Timestamp { ns: 1_900_000_000_123_456_789 } })?
+                now = std.sys.Fs.read(path_of(1))?
+            }
+            s.forget(1)
+            let done = try s.write(1, 0, piece_of(data, 1))
+            assert (open, size, changed, done is .Err(e) && e.is_taken()) == (open, size, changed, changed)
+            assert (open, size, changed, note_of(s, 1).whole) == (open, size, changed, changed)
+            if !changed { s.confirm(1)?; s.passed(1); assert note_of(s, 1).whole }
+            assert (open, size, changed, std.sys.Fs.read(path_of(1))? == now) == (open, size, changed, true)
+        } }
+    } } }
+}
+
+test "a check or a write sees that somebody put a changed copy in the place of a whole file that is still open" {
+    for check in [false, true] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let s = Store.open(disk, loss_layout(), "/save", Options {})?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+            load_missing(s, data)
+            assert wrong_of(s, data).is_empty()
+            let theirs = change(1, 40_000, 1_900_000_000_123_456_789, false)?
+            if check {
+                let got = s.perform(.Check { metainfo: m, tasks: 1, from: 0 })
+                assert got is .Loaded { taken, .. } && taken.len() == 1 && taken[0].file == .Some(1)
+                assert wrong_of(s, data).is_empty()
+            } else {
+                s.forget(1)
+                assert (try s.write(1, 0, piece_of(data, 1))) is .Err(e) && e.is_taken()
+            }
+            load_missing(s, data)
+            assert (check, std.sys.Fs.read(path_of(1))? == theirs) == (check, true)
+        } }
+    }
+}
+
+test "a file that came out of the part file is whole, so a later change to it is noticed" {
+    for file in [0u64, 1, 2, 4] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let all: Vec<btorrent.Priority> = Vec.filled(LIFE_FILES.len, btorrent.Priority.NORMAL)
+            let less = all.clone()
+            less[file] = btorrent.Priority.SKIP
+            let (known, have, theirs): (Vec<u8>, btorrent.Bitfield, Vec<u8>) = ([], btorrent.Bitfield.new(7), [])
+            for run in 0u64..3 {
+                let s = Store.open(disk, loss_layout(), "/save", Options { known, priorities: if run == 0 { less.clone() } else { all.clone() } })?
+                defer quit(move s)
+                let got = s.perform(.Load { resume: if run == 0 { Resume {} } else { Resume { have: .Some(have.clone()) } }, metainfo: m.clone(), tasks: 1 })
+                load_missing(s, data)
+                if run == 0 {
+                    let _ = s.choose_most(all.clone())?
+                    assert (file, s.pieces().is_full(), note_of(s, file.to_u32()).whole) == (file, true, true)
+                } else {
+                    assert (file, run, got is .Loaded { taken, .. } && taken.len() == 1 && taken[0].is_taken()) == (file, run, true)
+                    assert (file, run, std.sys.Fs.read(path_of(file))? == theirs) == (file, run, true)
+                }
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+                if run == 0 { theirs = change(file, LIFE_FILES[file].1 - 100, 1_900_000_000_123_456_789, false)? }
+            }
+        } }
+    }
+}
+
+test "older resume data counts for nothing in somebody's file that came before the torrent's was made again" {
+    for times in [0u64, 1] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let known: Vec<u8> = []
+            for run in 0u32..2 {
+                let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: if run == 0 { Resume {} } else { Resume { have: .Some(btorrent.Bitfield.new(7)) } }, metainfo: m.clone(), tasks: 1 })
+                if run == 0 { load_missing(s, data) }
+                s.release()?
+                known = s.known_files()
+                if run == 0 { std.sys.Fs.remove(path_of(1))? }
+            }
+            let theirs: Vec<u8> = Vec.filled(50_000, 9u8)
+            std.sys.Fs.write(path_of(1), theirs)?
+            let left = std.sync.Shared.new_atomic(times)
+            defer std.sync.Shared.release_atomic(move left)
+            let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+            defer quit(move s)
+            let _ = provide { Stuck("t/b", left) } { s.perform(.Load { resume: Resume { have: .Some(btorrent.Bitfield.full(7)) }, metainfo: m.clone(), tasks: 1 }) }
+            assert (times, wrong_of(s, data).is_empty()) == (times, true)
+            load_missing(s, data)
+            assert (times, std.sys.Fs.read(path_of(1))? == theirs) == (times, true)
+        } }
+    }
+}
+
+test "a piece doesn't count when one of its files was deleted and somebody's is in the place of the other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(218_000, 3)
+        let m = torrent_of(loss_layout(), data)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let wants: Vec<btorrent.Priority> = Vec.filled(LIFE_FILES.len, btorrent.Priority.NORMAL)
+        wants[2] = btorrent.Priority.SKIP
+        let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(7))
+        for run in 0u32..3 {
+            let s = Store.open(disk, loss_layout(), "/save", Options { known, priorities: wants.clone() })?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: if run == 0 { Resume {} } else { Resume { have: .Some(have.clone()) } }, metainfo: m.clone(), tasks: 1 })
+            assert (run, wrong_of(s, data).is_empty()) == (run, true)
+            if run == 0 { load_missing(s, data) }
+            if run == 1 {
+                std.sys.Fs.remove(path_of(1))?
+                wants[1] = btorrent.Priority.SKIP
+                let _ = s.choose_most(wants.clone())?
+                std.sys.Fs.write(path_of(2), Vec.filled(LIFE_FILES[2].1, 9u8))?
+            }
+            s.release()?
+            known = s.known_files()
+            have = s.pieces()
+        }
+    } }
+}
+
+test "a file that a check found whole and that somebody changed before it was closed is refused at the next start" {
+    for in_place in [false, true] {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            let data = sample(218_000, 3)
+            let m = torrent_of(loss_layout(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let (known, have, theirs): (Vec<u8>, btorrent.Bitfield, Vec<u8>) = ([], btorrent.Bitfield.new(7), [])
+            for run in 0u32..2 {
+                let s = Store.open(disk, loss_layout(), "/save", Options { known })?
+                defer quit(move s)
+                let got = s.perform(.Load { resume: Resume { have: .Some(have.clone()) }, metainfo: m.clone(), tasks: 1 })
+                if run == 0 {
+                    // All of its bytes are there before anybody confirms a piece.
+                    for p in 0u32..7 { let all = piece_of(data, p); for i in 0..(all.len() + 16383) / 16384 { s.write(p, (i * 16384).to_u32(), all[i * 16384..std.num.min(all.len(), (i + 1) * 16384)].to_vec())? } }
+                    let _ = s.perform(.Check { metainfo: m.clone(), tasks: 1, from: 0 })
+                    assert (in_place, s.pieces().is_full(), note_of(s, 1).whole) == (in_place, true, true)
+                    theirs = change(1, 20_000, 1_900_000_000_123_456_789, in_place)?
+                } else { assert (in_place, got is .Loaded { taken, .. } && taken.len() == 1 && taken[0].file == .Some(1)) == (in_place, true) }
+                load_missing(s, data)
+                assert (in_place, run, run == 0 || std.sys.Fs.read(path_of(1))? == theirs) == (in_place, run, true)
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+            }
+        } }
+    }
+}

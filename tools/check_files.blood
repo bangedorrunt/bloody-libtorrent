@@ -52,7 +52,9 @@ priv fn check(mut s: btorrent.Session, params: btorrent.AddTorrent, output: str)
                 },
                 .SaveResumeData { data, .. } => {
                     btorrent.tools.say("saving resume data \"$output\"\n")
-                    let _ = try btorrent.tools.store(output, data)
+                    // libtorrent's has nothing about whose files they are.
+                    let plain = match (try btorrent.AddTorrent.from_resume_data(data)) { .Ok(p) => { p.known_files = []; p.to_resume_data() }, .Err(_) => data.clone() }
+                    let _ = try btorrent.tools.store(output, plain)
                     return 0
                 },
                 .SaveResumeDataFailed { error, .. } => {

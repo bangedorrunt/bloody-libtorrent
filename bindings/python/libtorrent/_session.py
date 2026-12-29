@@ -396,6 +396,13 @@ class torrent_handle:
         return hash(self._key()) if self._core else 0
 
     def is_valid(self):
+        """Like libtorrent's, one that was removed stays valid until the session is done with its files."""
+        try:
+            return bool(self._ask("holds"))
+        except RuntimeError:
+            return False
+
+    def _is_there(self):
         try:
             self._ask("info_hash")
             return True
@@ -610,7 +617,7 @@ class torrent_handle:
             self._ask("set_file_priority", file, priority)
 
     def file_status(self):
-        if not self.is_valid():
+        if not self._is_there():
             return []
         out = []
         for f in _read_open(self._ask("file_status")):
@@ -1443,7 +1450,7 @@ session.udp = named("portmap_protocol", 2)
 
 def make_magnet_uri(x, /):
     if isinstance(x, torrent_handle):
-        if not x.is_valid():
+        if not x._is_there():
             return ""
         s = x._status()
         p = add_torrent_params()

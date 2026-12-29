@@ -68,7 +68,7 @@ priv fn true_files(format: TorrentFormat) -> AddTorrent fails { Fault } {
         let h = t.hash_piece(piece, Vec.filled(t.layout.piece_size(piece).to_u64(), 0u8))
         t.set_piece(piece, h)?
     }
-    AddTorrent.from_torrent(t.write()?, ".")?
+    AddTorrent.from_torrent(t.write()?, "./btorrent-none")?
 }
 
 test "a torrent added with resume data has its limits, and the switches and folder the caller gives" {
@@ -637,6 +637,15 @@ test "resume data has what libtorrent's has, and the metadata only when asked fo
     }
 }
 
+/// Writes other bytes into a file without anybody seeing it: its number, size and time stay.
+priv fn spoil_unseen(path: str, size: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let was = std.sys.Fs.stat(path)?
+    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let _ = std.sys.Fs.write_at(fd, 0, Vec.filled(size, 1u8))?
+    std.sys.Fs.set_times_fd(fd, .Omit, .At { value: was.modified })?
+}
+
 test "a torrent saved without its metadata knows its pieces again once the metadata is back" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for format in [TorrentFormat.V1, .Hybrid, .V2] {
@@ -657,7 +666,7 @@ test "a torrent saved without its metadata knows its pieces again once the metad
                 let saved = bytes_of(mut s, id, false)?
                 s.remove(id, false)?
                 // One piece is spoiled now, so only the saved pieces can say that all are here.
-                std.sys.Fs.write(dir.join("test_resume/tmp2"), Vec.filled(131072, 1u8))?
+                spoil_unseen(dir.join("test_resume/tmp2"), 131072)?
                 for by_file in [false, true] {
                     let q = AddTorrent.from_resume_data(saved)?
                     assert q.metainfo is .None && q.info_hash == .Some(m.info_hash)

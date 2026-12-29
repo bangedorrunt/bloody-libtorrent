@@ -27,7 +27,7 @@ pub linear struct Session {
     /// Torrents some lane still holds after they were paused or removed.
     priv leaving: Vec<Leaving>
     /// Removed torrents whose files are being deleted.
-    priv deleting: Vec<(TorrentId, str, InfoHash)>
+    priv deleting: Vec<(TorrentId, str, InfoHash, Wipe)>
     priv next: u32
     priv alerts: btorrent.session.AlertQueue
     /// The names of the metrics went out as an alert.
@@ -463,11 +463,14 @@ pub fn Session.torrents(s: Session) -> Vec<TorrentId> {
     out
 }
 
+/// Whether the session has the torrent, or is still busy with its files after it was removed.
+pub fn Session.holds(s: Session, id: TorrentId) -> bool { s.spot(id) is .Some(_) || s.is_leaving(id) || s.deleting.any({ x => x.0 == id }) }
+
 /// The torrent's current hashes. A v2-only magnet of a hybrid torrent gains its v1 hash with the metadata.
 pub fn Session.info_hash(s: Session, id: TorrentId) -> InfoHash fails { Error } { s.torrents[s.index(id)?].hash }
 
 /// Removes the torrent. `delete_files` also deletes what it downloaded.
-pub fn Session.remove(mut s: Session, id: TorrentId, delete_files: bool) needs { std.sys.Fs } fails { Error } { s.take_out(id, if delete_files { .Files } else { .Nothing })? }
+pub fn Session.remove(mut s: Session, id: TorrentId, delete_files: bool) needs { std.sys.Fs } fails { Error } { s.take_out(id, if delete_files { .Files } else { .Notes })? }
 
 /// Removes the torrent and deletes its part file, but none of its files.
 pub fn Session.remove_with_part_file(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails { Error } { s.take_out(id, .PartFile)? }
@@ -478,7 +481,8 @@ priv fn Session.take_out(mut s: Session, id: TorrentId, what: Wipe) needs { std.
     let name = s.torrents[i].name.clone()
     // Without metadata there is nothing on disk to wait for, and libtorrent says at once that it is written.
     let bare = s.torrents[i].metainfo is .None
-    let can = what != .Nothing && (s.torrents[i].home || s.torrents[i].loading || (s.torrents[i].metainfo is .Some(_) && s.open_files(i)))
+    let opens = what != .Notes || !s.torrents[i].origin.known_files.is_empty()
+    let can = s.torrents[i].home || s.torrents[i].loading || (s.torrents[i].metainfo is .Some(_) && opens && s.open_files(i))
     // Files that a wrong info dictionary names may belong to somebody else.
     let why = Fault.of(if s.torrents[i].info_state == .Unchecked { .MismatchingInfoHash } else { .NoMetadata })
     let held = s.withdraw(i, Leaving { torrent: id, name: name.clone(), hash, lanes: 0, removed: true, delete: if can { what } else { .Nothing }, quiet: false, bare })
@@ -490,7 +494,7 @@ priv fn Session.take_out(mut s: Session, id: TorrentId, what: Wipe) needs { std.
     s.dialer.remove(id)
     s.line.queue.remove(id)
     s.sort_soon()
-    if what != .Nothing && !can { s.alerts.answer(.TorrentDeleteFailed { torrent: id, info_hash: hash, error: move why }) }
+    if what != .Notes && !can { s.alerts.answer(.TorrentDeleteFailed { torrent: id, info_hash: hash, error: move why }) }
     if !held && can { s.delete_files(id, name, hash, what) }
     if !held && !can {
         if bare { s.alerts.post(.CacheFlushed { torrent: id }) }
@@ -521,6 +525,7 @@ pub fn Session.resume(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails 
     s.torrents[i].fault = .None
     s.torrents[i].fault_file = .None
     if s.end_full(i) { s.weigh_all(i, s.ticked) }
+    if !s.torrents[i].refused.is_empty() && !s.torrents[i].loading { s.torrents[i].refused = []; s.look_afresh(i) }
     s.unrest(i)
 }
 
@@ -549,7 +554,7 @@ pub fn Session.set_flags(mut s: Session, id: TorrentId, flags: TorrentFlags) nee
     if was != now { s.torrents[i].unsaved.config = true }
     if was.auto_managed != now.auto_managed { s.sort_soon() }
     if now.apply_ip_filter && !was.apply_ip_filter { s.sift(i) }
-    if s.torrents[i].metainfo is .Some(_) && was_seeding && !now.seed_mode { s.recheck(id)? }
+    if s.torrents[i].metainfo is .Some(_) && was_seeding && !now.seed_mode { s.check_all(id)? }
     s.set_order(i)
     if was_super != now.super_seeding { s.switch_shows(i) }
     if (was_sharing != now.share_mode || was.i2p_torrent != now.i2p_torrent) && s.torrents[i].attached { s.shape(i) }
@@ -614,14 +619,19 @@ pub fn Session.set_file_priorities(mut s: Session, id: TorrentId, priorities: Ve
     for f in 0..std.num.min(before.len(), s.torrents[i].file_priorities.len()) {
         if before[f] == Priority.SKIP && s.torrents[i].file_priorities[f] != Priority.SKIP { s.torrents[i].nameless.push(f.to_u32()) }
     }
+    if !s.torrents[i].refused.is_empty() {
+        // One that is chosen again gets another look, and so does the last one that is left.
+        let now = s.torrents[i].file_priorities.clone()
+        let still = s.torrents[i].refused.filter { f => f.to_u64() < before.len() && before[f.to_u64()] != Priority.SKIP && now[f.to_u64()] != Priority.SKIP }
+        s.torrents[i].refused = if s.torrents[i].wants_others(still) { still } else { [] }
+    }
     s.prioritize(i)
     s.torrents[i].unsaved.config = true
-    if s.torrents[i].home || s.torrents[i].loading {
+    if s.torrents[i].fault is .Some(_) && !s.torrents[i].loading {
+        s.torrents[i].late += 1
+    } else if s.torrents[i].home || s.torrents[i].loading {
         s.torrents[i].asked += 1
-        s.send_job(id, .Priorities { priorities: s.torrents[i].file_priorities.clone() })
-    } else if s.torrents[i].fault is .Some(_) {
-        // The disk hears of them once the torrent is resumed.
-        s.torrents[i].owed += 1
+        s.send_job(id, .Priorities { priorities: s.torrents[i].disk_priorities() })
     } else {
         s.alerts.post(.FilePrio { torrent: id, operation: .Unknown, error: .None })
     }

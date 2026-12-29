@@ -1,0 +1,268 @@
+/// Random lives of a torrent: it is killed anywhere and started again, and what it saved is often old.
+namespace btorrent.disk
+
+@derive(Copy, Eq, Show)
+priv enum Life {
+    /// Nobody else touches the files.
+    Alone
+    /// Between two runs somebody puts their own files in the place of the torrent's, takes them away again, or changes some
+    /// bytes of one that is whole, which they also do while the program runs.
+    Visited
+    /// The power goes with the program, on a drive that can't name the holes in a file. What was closed is on the disk.
+    Unplugged
+    /// The power goes with the program or at any time after its end, and the drive names the holes.
+    Holed
+}
+
+/// What the program saved last.
+priv struct Saved { have: btorrent.Bitfield, known: Vec<u8>, wanted: Vec<btorrent.Priority>, asks: bool = false }
+
+priv const LIFE_FILES: [(str, u64); 6] = [("t/a", 20_000), ("t/b", 50_000), ("t/c", 5_000), ("t/d", 100_000), ("t/e", 3_000), ("t/f", 40_000)]
+priv const LIFE_PIECE: u64 = 32768
+
+priv fn path_of(file: u64) -> str { "/save/${LIFE_FILES[file].0}" }
+
+/// The files that somebody left and that are no longer as they were.
+priv fn written_over(theirs: Map<str, Vec<u8>>) -> Vec<str> needs { std.sys.Fs } { theirs.keys().filter { p => match (try std.sys.Fs.read(p)) { .Ok(now) => now != (theirs.get_cloned(p) ?? []), .Err(_) => false } } }
+
+/// Whether one of the refused files is the torrent's own.
+priv fn has_ours(refused: Vec<Failure>, theirs: Map<str, Vec<u8>>) -> bool { refused.any { f => !theirs.contains(path_of((f.file ?? 0).to_u64())) } }
+
+/// Which files the notes call whole.
+priv fn noted_whole(known: Vec<u8>) -> Vec<bool> needs { std.sys.Fs } {
+    let (n, l) = (notes_new(), layout_of(LIFE_PIECE.to_u32(), LIFE_FILES))
+    let _ = notes_learn(mut n, known, l)
+    if (try std.sys.Fs.read(notes_at("/save"))) is .Ok(b) { let _ = notes_learn(mut n, b, l) }
+    [(n.files.get_cloned(i.to_u32()) ?? Note {}).whole for i in 0..LIFE_FILES.len]
+}
+
+/// What is in the file, with ten other bytes somewhere.
+priv fn changed(mut rng: std.rand.Rng, path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let at = rng.below(bytes.len() - 10)
+    for k in at..at + 10 { bytes[k] = 255 - bytes[k] }
+    bytes
+}
+
+/// Somebody changes one of the whole files while the program has it.
+priv fn change_whole(s: Store, mut rng: std.rand.Rng, mut theirs: Map<str, Vec<u8>>, mut clock: i64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let i = rng.below(LIFE_FILES.len)
+    let path = path_of(i)
+    if !note_of(s, i.to_u32()).whole || theirs.contains(path) || !std.sys.Fs.exists(path)? { return false }
+    let bytes = changed(mut rng, path)?
+    if rng.below(2) == 0 {
+        let fd = std.sys.Fs.open(path, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.write_at(fd, 0, bytes)?
+    } else {
+        std.sys.Fs.write("$path.new", bytes)?
+        std.sys.Fs.rename("$path.new", path)?
+    }
+    clock += 7_000_000_001
+    std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: 1_800_000_000_123_456_789 + clock } })?
+    theirs.insert(path, bytes)
+    true
+}
+
+/// Somebody puts their files there, of the same size or another, as new ones or into those that are there.
+priv fn visit(mut rng: std.rand.Rng, whole: Vec<bool>, mut theirs: Map<str, Vec<u8>>, mut clock: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..LIFE_FILES.len {
+        if rng.below(4) > 0 { continue }
+        let path = path_of(i)
+        let there = std.sys.Fs.exists(path)?
+        if there && theirs.contains(path) && rng.below(2) == 0 { std.sys.Fs.remove(path)?; let _ = theirs.remove(path); continue }
+        if !there && rng.below(3) > 0 { continue }
+        let bytes = Vec.filled([LIFE_FILES[i].1, 777, LIFE_FILES[i].1 + 5000][rng.below(3)], 9u8)
+        if there && whole[i] && !theirs.contains(path) && rng.below(2) == 0 {
+            bytes = changed(mut rng, path)?
+        }
+        if there && rng.below(3) == 0 {
+            let fd = std.sys.Fs.open(path, .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.truncate(fd, 0)?
+            let _ = std.sys.Fs.write_at(fd, 0, bytes)?
+        } else {
+            if (try std.sys.Fs.write("$path.new", bytes)).is_err() { continue }
+            std.sys.Fs.rename("$path.new", path)?
+        }
+        clock += 7_000_000_001
+        std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: 1_800_000_000_123_456_789 + clock } })?
+        theirs.insert(path, bytes)
+    }
+}
+
+/// One run of the program, which does this and that until it ends. The last ones load everything. Answers what was wrong.
+priv fn run_of(mut rng: std.rand.Rng, mut saved: Saved, left: Shared<Atomic<u64>>, mode: btorrent.StorageMode, last: bool, data: [u8], visited: bool, mut theirs: Map<str, Vec<u8>>, mut clock: i64) -> str needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Failure } {
+    let l = layout_of(LIFE_PIECE.to_u32(), LIFE_FILES)
+    let m = torrent_of(l.clone(), data)
+    let disk = Disk.new(btorrent.Settings {})
+    defer Disk.close(move disk)
+    let s = Store.open(disk, l, "/save", Options { priorities: saved.wanted.clone(), known: saved.known.clone(), mode })?
+    defer quit(move s)
+    let asks = std.mem.replace(mut saved.asks, false)
+    let .Loaded { failure, taken, .. } = s.perform(.Load { resume: if asks { Resume { mine: true } } else { Resume { have: .Some(saved.have.clone()) } }, metainfo: m.clone(), tasks: 1 }) else { return "the start fails" }
+    if failure is .Some(f) { return "the first check fails: $f" }
+    if has_ours(taken, theirs) { return "refused at the start: $taken" }
+    if !wrong_of(s, data).is_empty() { return "wrong after the start: ${wrong_of(s, data)}" }
+    let wanted = saved.wanted.clone()
+    // Nobody looks at a file that is only read until it is chosen again or the torrent starts.
+    let unseen = false
+    for turn in 0u64..7 {
+        // What somebody else does goes on after a kill.
+        let steps = left.with { a => a.swap(NEVER, .AcqRel) }
+        if visited && !last && steps > 0 && rng.below(4) == 0 && (try change_whole(s, mut rng, mut theirs, mut clock)) == .Ok(true) { unseen = true }
+        left.with { a => a.store(steps, .Release) }
+        match if last { [0u64, 1, 2, 1, 3, 2, 2][turn] } else { rng.below(6) } {
+            0 => {
+                wanted = [if !last && rng.below(3) == 0 { btorrent.Priority.SKIP } else { btorrent.Priority.NORMAL } for _ in 0..LIFE_FILES.len]
+                if s.choose_most(wanted)?.0 {
+                    let again = s.perform(.Check { metainfo: m.clone(), tasks: 1, from: 0 })
+                    if again is .Loaded { taken, .. } && has_ours(taken, theirs) { return "refused by a check: $taken" }
+                }
+            }
+            2 => { s.flush()?; if left.with({ a => a.load(.Acquire) }) == 0 { return "" }; saved = Saved { have: s.pieces(), known: s.known_files(), wanted: wanted.clone() } }
+            3 => if (try s.look_whose(m)) is .Err(e) && e.is_taken() && has_ours([e.clone()], theirs) { return "refused by a look: $e" }
+            _ => for p in 0..s.layout.pieces() {
+                if s.has(p) || !last && rng.below(2) == 0 { continue }
+                let (at, n) = (p.to_u64() * LIFE_PIECE, s.layout.piece_size(p).to_u64())
+                let (spoilt, short) = (!last && rng.below(8) == 0, !last && rng.below(4) == 0)
+                let whole = true
+                for i in 0..(n + 16383) / 16384 {
+                    let o = i * 16384
+                    if short && rng.below(2) == 0 { whole = false; continue }
+                    let k = std.num.min(n - o, 16384)
+                    if (try s.write(p, o.to_u32(), if spoilt { Vec.filled(k, 5u8) } else { data[at + o..at + o + k].to_vec() })) is .Err(e) {
+                        if e.is_taken() && has_ours([e.clone()], theirs) { return "refused by a write: $e" }
+                        whole = false
+                        break
+                    }
+                }
+                // As a lane does it: it looks at the files before it knows whether the piece is right.
+                if !whole { if spoilt { s.starts_over(p) } } else if (try s.confirm(p)).is_ok() && !spoilt { s.passed(p) }
+            }
+        }
+        if !written_over(theirs).is_empty() { return "written over: ${written_over(theirs)}" }
+        if !unseen && !wrong_of(s, data).is_empty() { return "wrong: ${wrong_of(s, data)}" }
+    }
+    ""
+}
+
+/// The pieces that count and are wrong.
+priv fn wrong_of(s: Store, data: [u8]) -> Vec<u32> needs { std.sys.Fs, btorrent.device.Device } {
+    let out: Vec<u32> = []
+    for p in 0..s.layout.pieces() {
+        let got = std.bytes.Bytes.new()
+        let (at, n) = (p.to_u64() * LIFE_PIECE, s.layout.piece_size(p))
+        if s.has(p) && (try s.read(p, 0, n, mut got)).is_ok() && got.view_of() != data[at..at + n.to_u64()] { out.push(p) }
+    }
+    out
+}
+
+/// Whether the notes say that the last run closed its files.
+priv fn has_ended() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = notes_new()
+    let path = notes_at("/save")
+    std.sys.Fs.exists(path)? && notes_learn(mut n, std.sys.Fs.read(path)?, layout_of(LIFE_PIECE.to_u32(), LIFE_FILES)) is .Some(_) && n.ended
+}
+
+/// The disk gets everything, as it does in the time after the program has ended.
+priv fn settle_down() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for dir in ["/save", "/save/t"] {
+        if !std.sys.Fs.exists(dir)? { continue }
+        for e in std.sys.Fs.list(dir)? {
+            if e.kind is .Dir { continue }
+            let fd = std.sys.Fs.open("$dir/${e.name}", .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.sync(fd, .Stable)?
+        }
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("/"))?
+}
+
+/// Answers what went wrong in a life. So little can be left of a file after a power cut that nobody can tell whose it is. Then a
+/// person asks for a recheck at the next start.
+priv fn life_of(life: Life, seed: u64) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sim.Disk } fails { Failure, std.sys.IoError } {
+    let rng = std.rand.seeded(seed)
+    let data = sample(218_000, 3)
+    let mode: btorrent.StorageMode = if rng.below(4) == 0 { .Allocate } else { .Sparse }
+    let saved = Saved { have: btorrent.Bitfield.new(7), known: [], wanted: [if rng.below(3) == 0 { btorrent.Priority.SKIP } else { btorrent.Priority.NORMAL } for _ in 0..LIFE_FILES.len] }
+    let theirs: Map<str, Vec<u8>> = Map.new()
+    let clock: i64 = 0
+    let left = std.sync.Shared.new_atomic(NEVER)
+    defer std.sync.Shared.release_atomic(move left)
+    for run in 0u64..8 {
+        let last = run >= 6
+        if life == .Visited && run > 0 && !saved.known.is_empty() {
+            if last { for p in theirs.keys() { let _ = try std.sys.Fs.remove(p) }; theirs = Map.new() } else { visit(mut rng, noted_whole(saved.known), mut theirs, mut clock)? }
+        }
+        left.with { a => a.store(if last || rng.below(3) == 0 { NEVER } else { rng.below(500) }, .Release) }
+        let said = provide { Ending(left, true) } { try run_of(mut rng, mut saved, left, mode, last, data, life == .Visited, mut theirs, mut clock) }
+        let killed = left.with({ a => a.swap(NEVER, .AcqRel) }) == 0
+        if !written_over(theirs).is_empty() { return "$mode, run $run: written over: ${written_over(theirs)}" }
+        match said {
+            .Ok(x) => if x != "" && !killed {
+                if life != .Unplugged && life != .Holed || !x.contains("refused") { return "$mode, run $run: $x" }
+                if run == 7 { return "" }
+                saved.asks = true
+            }
+            .Err(e) => if !killed && !e.is_taken() { return "$mode, run $run: $e" }
+        }
+        if (life != .Unplugged && life != .Holed) || run == 7 { continue }
+        if life != .Holed && (!killed || has_ended()?) { settle_down()? } else { let t = std.Tape.replaying_strict([rng.below(5) for _ in 0u64..200]); std.sim.Disk.crash_from(mut t) }
+    }
+    if saved.have.count() != 7 { return "$mode: ${saved.have.count()} pieces in the end" }
+    let at: u64 = 0
+    for i in 0..LIFE_FILES.len {
+        let size = LIFE_FILES[i].1
+        if std.sys.Fs.read(path_of(i))? != data[at..at + size].to_vec() { return "$mode: ${path_of(i)} is wrong in the end" }
+        at += size
+    }
+    ""
+}
+
+/// Names the holes of files on the simulated disk, where lost bytes are zeros. The ones that belong there never have many in a row.
+priv layer Holes: btorrent.device.Device needs { std.sys.Fs, btorrent.device.Device } {
+    fn data_from(fd: std.os.Fd, offset: u64) -> Option<(u64, u64)> fails { std.sys.IoError } { data_after(fd, offset)? }
+    ..
+}
+
+priv fn data_after(fd: std.os.Fd, offset: u64) -> Option<(u64, u64)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size = std.sys.Fs.stat_fd(fd)?.len
+    if offset >= size { return .None }
+    let b = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, offset, size - offset, mut b)?
+    let all = b.view_of()
+    let (from, end, zeros): (Option<u64>, u64, u64) = (.None, 0, 0)
+    for i in 0..all.len {
+        if all[i] != 0 { if from.is_none() { from = .Some(i) }; zeros = 0; end = i + 1; continue }
+        zeros += 1
+        if from is .Some(_) && zeros == 16 { break }
+    }
+    if from is .Some(f) { .Some((offset + f, offset + if zeros >= 16 { end } else { all.len })) } else { .None }
+}
+
+priv fn lives_of(life: Life, count: u64) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks } {
+    let out: Vec<str> = []
+    for seed in 0..count {
+        let said: Option<str> = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { if life == .Holed { provide { Holes } { try life_of(life, seed) } } else { try life_of(life, seed) } }
+        if said != .Some("") { out.push("life $seed: ${said ?? "the trial fails"}") }
+    }
+    out
+}
+
+test "a torrent that is killed again and again knows its own files, and counts no wrong piece" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Alone, 60) == [] }
+}
+
+test "whatever somebody puts in the place of a torrent's files stays as it is, however often it is killed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Visited, 100) == [] }
+}
+
+test "a torrent whose power went counts no wrong piece, and comes to an end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Unplugged, 60) == [] }
+}
+
+test "a torrent whose power went knows by the holes in its files what it lost, also after a clean end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Holed, 60) == [] }
+}

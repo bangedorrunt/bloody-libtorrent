@@ -21,6 +21,8 @@ pub struct Options {
     pub absolute: bool = false
     /// Follows links that are inside the save folder already. They can lead anywhere.
     pub follow_links: bool = false
+    /// What an earlier session knew of the files, from [[Store.known_files]].
+    pub known: Vec<u8> = []
 }
 
 pub struct Store {
@@ -43,6 +45,8 @@ pub struct Store {
     priv seen: Vec<Atomic<u64>>
     /// Files whose size was set since the store opened.
     priv sized: Vec<Atomic<u64>>
+    /// Files whose note says that they are whole.
+    priv full: Vec<Atomic<u64>>
     /// Pieces that started over after somebody removed a skipped file with bytes of theirs, with that file: see [[Store.starts_over]].
     priv renewed: Mutex<Map<u64, bool>>
     /// Skipped files whose bytes are in the part file.
@@ -55,6 +59,23 @@ pub struct Store {
     priv links: bool
     /// Files are asked to be written in place, until a file system refuses.
     priv in_place: Atomic<bool>
+    /// Files that somebody else's is in the place of.
+    priv foreign: Vec<Atomic<u64>>
+    priv notes: Mutex<Notes>
+    /// What the notes are called, and the number of the last entry that the resume data knew.
+    priv notes_name: str
+    priv claims: Atomic<u64>
+    /// When all files were last looked at, or 0 once they were closed since.
+    priv viewed: Atomic<u64>
+    /// Whether the last note says that the files are closed.
+    priv closed: Atomic<bool>
+    /// Files with enough noted bytes, and pieces with some.
+    priv settled: Vec<Atomic<u64>>
+    priv placed: Vec<Atomic<u64>>
+    /// Files that were written to since they were noted.
+    priv dirty: Vec<Atomic<u64>>
+    /// Pieces that may have other bytes on the disk than those that come.
+    priv stale: Vec<Atomic<u64>>
 }
 
 /// Where the files are, and which are wanted.
@@ -128,12 +149,17 @@ pub fn Store.open(disk: Disk, move layout: btorrent.FileLayout, save_path: str, 
     let parted = bits(files)
     for i in 0..files { if priorities[i] == btorrent.Priority.SKIP && !layout.files[i].pad { set_bit(parted, i.to_u32()) } }
     let pads = layout.files.any({ f => f.pad })
-    Store {
+    let s = Store {
         files: disk.files.share(), id: disk.files.with { f => f.stores.fetch_add(1, .Relaxed) }, layout: move layout, pads,
         place: Mutex.new(Place { base: save_path.clone(), part_file: move part_file, renamed: move renamed, priorities: move priorities, names: move names }),
-        slots: Mutex.new(.None), part_begun: Atomic.new(false), kept: Mutex.new(Map.new()), gate: gate_new(), passed: move passed, ending: bits(pieces), seen: [Atomic.new(0u64) for _ in 0..files], sized: bits(files), renewed: Mutex.new(Map.new()), parted: move parted, looked: Atomic.new(false), progress: no_progress(), mode: options.mode, absolute: options.absolute, links: options.follow_links,
-        in_place: Atomic.new(in_place),
+        slots: Mutex.new(.None), part_begun: Atomic.new(false), kept: Mutex.new(Map.new()), gate: gate_new(), passed: move passed, ending: bits(pieces), seen: [Atomic.new(0u64) for _ in 0..files], sized: bits(files), full: bits(files), renewed: Mutex.new(Map.new()), parted: move parted, looked: Atomic.new(false), progress: no_progress(), mode: options.mode, absolute: options.absolute, links: options.follow_links,
+        in_place: Atomic.new(in_place), foreign: bits(files),
+        notes: Mutex.new(notes_new()), notes_name: ".${options.info_hash.best().hex()}.notes", claims: Atomic.new(0), viewed: Atomic.new(0), closed: Atomic.new(false), settled: bits(files), placed: bits(pieces), dirty: bits(files), stale: bits(pieces),
     }
+    s.claims.store(s.notes.with({ mut n => notes_learn(mut n, options.known, s.layout) }) ?? 0, .Relaxed)
+    s.closed.store(s.notes.with({ mut n => n.ended }), .Relaxed)
+    for file in s.notes.with({ mut n => n.files.keys() }) { place_bits(s, file, note_of(s, file)) }
+    move s
 }
 
 /// Whether a caller may give a file this name.
@@ -150,8 +176,11 @@ priv fn has_safe_parts(name: str) -> bool { safe_parts(name) is .Some }
 pub fn Store.finish(move s: Store) needs { std.sys.Fs } fails { Failure } {
     drop_spares(s)
     let written = try flush_slots(s)
+    // Those of a torrent whose files were deleted are gone.
+    if !gate_is_shut(s.gate) { note_written(s); end_notes(s) }
     s.files.with { f => files_drop_where(f) { o => o.store == s.id } }
-    let Store { files, id: _, layout: _, pads: _, place, slots, part_begun: _, kept, gate: _, passed: _, ending: _, seen: _, sized: _, renewed, parted: _, looked: _, progress: _, mode: _, absolute: _, links: _, in_place: _ } = move s
+    let Store { files, id: _, layout: _, pads: _, place, slots, part_begun: _, kept, gate: _, passed: _, ending: _, seen: _, sized: _, full: _, renewed, parted: _, looked: _, progress: _, mode: _, absolute: _, links: _, in_place: _, foreign: _, notes, notes_name: _, claims: _, viewed: _, closed: _, settled: _, placed: _, dirty: _, stale: _ } = move s
+    let _ = Mutex.into_inner(move notes)
     let _ = Mutex.into_inner(move place)
     let _ = Mutex.into_inner(move slots)
     let _ = Mutex.into_inner(move renewed)
@@ -176,6 +205,7 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs, btorrent.device.D
     defer gate_leave(s.gate)
     let ending: [Atomic<u64>] = s.ending
     let _ = ending[piece.to_u64() / 64].fetch_or(1u64 << (piece % 64), .SeqCst)
+    let seen: Vec<(u32, Note)> = []
     for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
         if s.layout.files[x.file].pad { continue }
         if bit(s.parted, x.file) {
@@ -184,13 +214,22 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs, btorrent.device.D
             continue
         }
         let skipped = s.priority(x.file) == btorrent.Priority.SKIP
-        if !skipped && !is_ending(s, x.file) && !is_due(s, x.file) { continue }
+        let whole = is_ending(s, x.file)
+        if !skipped && !whole && !is_due(s, x.file) { continue }
         // One that cannot be looked at may well be there.
-        if (try look_past_deleted(s, x.file)) is .Ok(.None) {
-            if skipped { fail lose_skipped(s, piece, x.file) }
-            fail failed(std.sys.io_of(std.os.ENOENT, ""), .FileOpen, .Some(x.file))
+        let .Ok(there) = try look_past_deleted(s, x.file) else { continue }
+        let why = gone(x.file)
+        if there is .Some(st) {
+            tell(s, x.file)
+            match (try look_again(s, x.file, st, whole)) {
+                .Ok(k) => { if k is .Some(k) { seen.push((x.file, k)) }; continue }
+                .Err(e) => why = e.clone()
+            }
         }
+        fail if skipped { lose_skipped(s, piece, x.file) } else { why.clone() }
     }
+    note_down(s, seen)
+    if !seen.is_empty() { tend_notes(s) }
 }
 
 /// How long to load a file without a look whether it is still there, in nanoseconds.
@@ -222,6 +261,9 @@ pub fn Store.release(s: Store) needs { std.sys.Fs } fails { Failure } {
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
     flush_slots(s)?
+    note_written(s)
+    end_notes(s)
+    s.viewed.store(0, .Relaxed)
     s.files.with { f => files_drop_where(f) { o => o.store == s.id } }
 }
 
@@ -251,10 +293,15 @@ pub fn Store.readable(s: Store, piece: u32) -> bool { s.has(piece) || (piece < s
 
 /// Says that every byte of the piece is written and matched its hash. From here on it can be read
 /// and sent, and no longer be written.
-pub fn Store.passed(s: Store, piece: u32) { if piece < s.layout.pieces() { set_bit(s.passed, piece) } }
+pub fn Store.passed(s: Store, piece: u32) { if piece < s.layout.pieces() { set_bit(s.passed, piece); if bit(s.stale, piece) { clear_bit(s.stale, piece) } } }
 
 /// Takes back what [[Store.passed]] said, so that the piece can be downloaded again.
-pub fn Store.forget(s: Store, piece: u32) { if piece < s.layout.pieces() { clear_bit(s.passed, piece); clear_bit(s.ending, piece) } }
+pub fn Store.forget(s: Store, piece: u32) {
+    if piece >= s.layout.pieces() { return }
+    if s.has(piece) || bit(s.ending, piece) { set_bit(s.stale, piece) }
+    clear_bit(s.passed, piece)
+    clear_bit(s.ending, piece)
+}
 
 /// Where `length` bytes of a piece start in the torrent, or a failure when the piece lacks them.
 priv fn Store.start_of(s: Store, piece: u32, start: u32, length: u64, operation: btorrent.Operation) -> u64 fails { Failure } {
@@ -273,6 +320,7 @@ pub fn Store.write(s: Store, piece: u32, start: u32, bytes: [u8]) needs { std.sy
     gate_enter(s.gate)?
     defer gate_leave(s.gate)
     let began = std.perf.now_ns()
+    note_again(s, piece)
     let done: u64 = 0
     while done < bytes.len() {
         let part = part_of(s, at + done, bytes.len() - done)
@@ -283,9 +331,15 @@ pub fn Store.write(s: Store, piece: u32, start: u32, bytes: [u8]) needs { std.sy
                 if !is_begun(s, file) { begin_file(s, file) }
                 let h = take_for(s, piece, file, true)?
                 defer let_go(move h)
+                if file != PART_FILE && bit(s.full, file) { note_open(s, file, h)? }
+                let told = if file == PART_FILE { 0 } else { note_write(s, piece, file, offset, data, h) }
                 s.files.with { f => files_tell(f, h) }
                 let from = std.perf.now_ns()
                 let _ = io(try with_fd(h, |fd| std.sys.Fs.write_at(fd, offset, data)?), if file == PART_FILE { .PartfileWrite } else { .FileWrite }, .Some(part.file))?
+                if file != PART_FILE {
+                    noted(s, file, told)
+                    if is_due(s, file) && (try look_now(s, file)) is .Err(e) { fail if s.priority(file) == btorrent.Priority.SKIP { lose_skipped(s, piece, file) } else { e.clone() } }
+                }
                 s.files.with { f => files_note(f, s.id, file, .Write, part.size, from) }
                 if s.files.with({ f => f.writes_out.load(.Relaxed) }) { let _ = try with_fd(h, |fd| btorrent.device.Device.write_out(fd, offset, part.size)?) }
             }
@@ -325,6 +379,7 @@ priv fn lose_skipped(s: Store, piece: u32, file: u32) -> Failure needs { std.sys
 /// Says that none of the piece's blocks count any more. Those that come from now on go to the part file for each skipped file
 /// that was removed, so [[Store.confirm]] lets the piece pass. Call it before the first of them can come.
 pub fn Store.starts_over(s: Store, piece: u32) {
+    set_bit(s.stale, piece)
     for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
         if bit(s.parted, x.file) && bit(s.sized, x.file) { s.renewed.with { mut r => r.insert(renewal(piece, x.file), true) } }
     }
@@ -533,8 +588,10 @@ pub fn Store.send(s: Store, socket: std.os.Fd, piece: u32, start: u32, length: u
 priv fn begin_file(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device } {
     if file == PART_FILE || !s.in_place.load(.Relaxed) || bit(s.sized, file) { return }
     let (base, name) = place_of(s, file)
-    let .Ok(fd) = try open_quickly(s, base, name, true, true, s.layout.files[file].executable) else { return }
+    let new = makes_new(s, file)
+    let .Ok(fd) = try open_quickly(s, base, name, true, true, s.layout.files[file].executable, new) else { return }
     defer shut(move fd)
+    if new { made_new(s, file, fd) }
     if (try btorrent.device.Device.no_copy_on_write(fd)).is_err() { s.in_place.store(false, .Relaxed) }
 }
 
@@ -544,12 +601,18 @@ priv fn open_file(s: Store, file: u32, write: bool, begun: bool = false) -> std.
     let what: Option<u32> = if file == PART_FILE { .None } else { .Some(file) }
     let (base, name) = place_of(s, file)
     let opening: btorrent.Operation = if file != PART_FILE { .FileOpen } else if write { .PartfileWrite } else { .PartfileRead }
-    let fd = match move (try open_quickly(s, base, name, write, !begun, file != PART_FILE && s.layout.files[file].executable)) {
+    let new = write && !begun && makes_new(s, file)
+    let fd = match move (try open_quickly(s, base, name, write, !begun, file != PART_FILE && s.layout.files[file].executable, new)) {
         .Ok(fd) => move fd
-        // Windows opens no folder as a file. Elsewhere it is reading that fails.
-        .Err(e) => fail failed(e, if e.kind is .IsDir && !write && file != PART_FILE { .FileRead } else { opening }, what)
+        .Err(e) => {
+            // Somebody was faster.
+            if new && e.kind is .Exists { fail taken(file) }
+            // Windows opens no folder as a file. Elsewhere it is reading that fails.
+            fail failed(e, if e.kind is .IsDir && !write && file != PART_FILE { .FileRead } else { opening }, what)
+        }
     }
-    let ok = try size_file(s, fd, file, write)
+    if new { made_new(s, file, fd) }
+    let ok = try size_file(s, fd, file, write, begun)
     if ok is .Err(e) {
         shut(move fd)
         fail e.clone()
@@ -573,11 +636,12 @@ priv fn disk_name(s: Store, file: u32) -> str {
 priv fn disk_folder(s: Store, folder: str) -> str { s.place.with { mut p => if p.names.ascii { ascii_path(folder) } else { folder.clone() } } }
 
 /// Refuses anything but a plain file, and sets the size of one that will be written.
-priv fn size_file(s: Store, fd: std.os.Fd, file: u32, write: bool) needs { std.sys.Fs } fails { Failure } {
+priv fn size_file(s: Store, fd: std.os.Fd, file: u32, write: bool, begun: bool) needs { std.sys.Fs } fails { Failure } {
     let what: Option<u32> = if file == PART_FILE { .None } else { .Some(file) }
     let st = io(try std.sys.Fs.stat_fd(fd), .FileStat, what)?
     if st.kind is .Dir { fail failed(std.sys.io_of(std.os.EISDIR, ""), if file == PART_FILE { if write { .PartfileWrite } else { .PartfileRead } } else if write { .FileOpen } else { .FileRead }, what) }
     if !(st.kind is .File) { fail refused(.MismatchingFileType, if file == PART_FILE { if write { .PartfileWrite } else { .PartfileRead } } else { .FileOpen }, what) }
+    admit(s, file, fd, st, write, begun)?
     if write && file == PART_FILE { s.part_begun.store(true, .Release) }
     if !write || file == PART_FILE || bit(s.sized, file) { return }
     let size = s.layout.files[file].size
@@ -588,12 +652,12 @@ priv fn size_file(s: Store, fd: std.os.Fd, file: u32, write: bool) needs { std.s
 /// Opens `name` below the folder `base`. With `make`, writing makes the folders and the file when they are missing.
 /// Like [[open_below]], but skips the way to a folder that is still open. When the file is not there,
 /// the folder may be gone too, and the whole way is tried.
-priv fn open_quickly(s: Store, base: str, name: str, write: bool, make: bool, executable: bool) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn open_quickly(s: Store, base: str, name: str, write: bool, make: bool, executable: bool, new: bool = false) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
     let (leaf, whole) = (leaf_of(name), if is_whole(name) { above(name) ?? "" } else { below(base, above(name) ?? "") })
     if (s.files.with { f => files_folder(f, s.id, whole) }) is .Some(h) {
         defer let_go(move h)
         let at = Folder { fd: std.os.from_raw(h.with { x => x.raw }), path: "", pinned: true, links: s.links }
-        let got = if write && !make { try at.open_again(leaf) } else { try at.open_file(leaf, write, executable) }
+        let got = if write && !make { try at.open_again(leaf) } else { try at.open_file(leaf, write, executable, new) }
         let Folder { fd, path: _, pinned: _, links: _ } = move at
         forget(move fd)
         match move got {
@@ -602,7 +666,7 @@ priv fn open_quickly(s: Store, base: str, name: str, write: bool, make: bool, ex
         }
     }
     let d = parent_of(base, name, write && make, s.links)?
-    let got = if write && !make { try d.open_again(leaf) } else { try d.open_file(leaf, write, executable) }
+    let got = if write && !make { try d.open_again(leaf) } else { try d.open_file(leaf, write, executable, new) }
     if got.is_ok() && d.pinned {
         let Folder { fd, path: _, pinned: _, links: _ } = move d
         let raw = std.os.into_raw(move fd)

@@ -53,7 +53,12 @@ priv fn spoil(dir: str, layout: btorrent.FileLayout, from: u64, zeros: bool) nee
         let path = std.path.join(dir, f.path)
         let b = std.sys.Fs.read(path)?
         for i in from.saturating_sub(f.offset)..b.len() { b[i] = if zeros { 0 } else { b[i] ^ 0x5a } }
-        std.sys.Fs.write(path, b)?
+        // A seed gives out no file that somebody replaced, so this one stays as it was but for its bytes.
+        let was = std.sys.Fs.stat(path)?
+        let fd = std.sys.Fs.open(path, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.write_at(fd, 0, b)?
+        std.sys.Fs.set_times_fd(fd, .Omit, .At { value: was.modified })?
     }
 }
 

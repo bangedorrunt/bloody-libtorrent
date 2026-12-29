@@ -167,10 +167,15 @@ priv fn note_root(s: Store, unknown: Vec<u32>, roots: Mutex<Vec<Vec<btorrent.Sha
 pub fn prove(s: Store, m: btorrent.Metainfo, piece: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if s.has(piece) { return true }
     if piece >= s.layout.pieces() { fail invalid(.FileRead, .None) }
-    let w = Desk.new(s.files.with { f => f.checking.load(.Relaxed) })
-    let good = check_piece(s, m, piece, bits(s.layout.files.len()), mut w)?.good
+    let good = is_right(s, m, piece)?
     if good { s.passed(piece) }
     good
+}
+
+/// Whether the piece on disk matches, whatever counts so far.
+priv fn is_right(s: Store, m: btorrent.Metainfo, piece: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let w = Desk.new(s.files.with { f => f.checking.load(.Relaxed) })
+    check_piece(s, m, piece, bits(s.layout.files.len()), mut w)?.good
 }
 
 priv fn keep_first(m: Mutex<Option<Failure>>, e: Failure) { m.with { mut f => { if f.is_none() { f = .Some(e.clone()) } } } }

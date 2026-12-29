@@ -1,0 +1,66 @@
+namespace btorrent.disk
+
+test "a finished torrent whose files were copied without their times is still its own" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let ways: Vec<Vec<u64>> = [[0, 1, 2, 3], [0, 1], [2, 3]]
+        for copied in ways {
+            let dir = std.r#test.TempDir.with_prefix("btorrent-copies")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let l = layout_of(16384, [("t/a", 40_000), ("t/b", 50_000), ("t/c", 41_000), ("t/d", 45_000)])
+            let data = sample(l.total, 3)
+            let m = torrent_of(l.clone(), data)
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            std.sys.Fs.make_dir_all("${dir.path()}/t")?
+            for f in l.files { std.sys.Fs.write("${dir.path()}/${f.path}", data[f.offset..f.offset + f.size].to_vec())? }
+            let all = btorrent.Bitfield.full(l.pieces().to_u64())
+            // Another program finished it, so nothing but its number and times is known of a file.
+            let known: Vec<u8> = {
+                let s = Store.open(disk, l.clone(), dir.path(), Options {})?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume { have: .Some(all.clone()) }, metainfo: m.clone(), tasks: 1 })
+                s.release()?
+                s.known_files()
+            }
+            for i in copied {
+                let path = "${dir.path()}/${l.files[i].path}"
+                std.sys.Fs.write("$path.x", std.sys.Fs.read(path)?)?
+                std.sys.Fs.set_times("$path.x", .Omit, .At { value: std.time.Timestamp { ns: 1_700_000_000_123_456_789 } })?
+                std.sys.Fs.rename("$path.x", path)?
+            }
+            let s = Store.open(disk, l.clone(), dir.path(), Options { known })?
+            defer quit(move s)
+            let .Loaded { taken, .. } = s.perform(.Load { resume: Resume { have: .Some(all.clone()) }, metainfo: m.clone(), tasks: 1 }) else { assert false; return }
+            assert taken.is_empty()
+            assert s.pieces().count() == l.pieces().to_u64()
+        }
+    }
+}
+
+test "a file that somebody deleted before it had a piece is the torrent's own once it is made again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let dir = std.r#test.TempDir.with_prefix("btorrent-again")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let l = layout_of(65536, [("t/a", 65536), ("t/b", 262144)])
+        let data = sample(l.total, 3)
+        let m = torrent_of(l.clone(), data)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let none = btorrent.Bitfield.new(l.pieces().to_u64())
+        let known: Vec<u8> = []
+        for run in 0u64..2 {
+            let s = Store.open(disk, l.clone(), dir.path(), Options { known: known.clone() })?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: if run == 0 { Resume {} } else { Resume { have: .Some(none.clone()) } }, metainfo: m.clone(), tasks: 1 })
+            // It is deleted after the second start, before anything more comes for it.
+            if run == 1 { std.sys.Fs.remove("${dir.path()}/t/b")? }
+            s.write(1 + run.to_u32(), 0, data[65536 * (run + 1)..65536 * (run + 1) + 16384])?
+            s.release()?
+            known = s.known_files()
+        }
+        let s = Store.open(disk, l.clone(), dir.path(), Options { known })?
+        defer quit(move s)
+        let .Loaded { taken, .. } = s.perform(.Load { resume: Resume { have: .Some(btorrent.Bitfield.new(l.pieces().to_u64())) }, metainfo: m.clone(), tasks: 1 }) else { assert false; return }
+        assert taken.is_empty()
+    }
+}

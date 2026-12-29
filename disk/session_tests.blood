@@ -937,6 +937,40 @@ test "the last file priorities count, also when the disk could not follow them" 
     }
 }
 
+test "every call for file priorities before an error is answered, also when the files are closed before its turn" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let dir = std.r#test.TempDir.with_prefix("btorrent-wishes")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let p = eight_files(dir.path())?
+        let .Some(hash) = p.info_hash else { assert false; return }
+        p.file_priorities = Vec.filled(8, Priority.SKIP)
+        let folder = dir.join("all")?
+        // No part file can be opened where a folder is.
+        std.sys.Fs.make_dir_all(std.path.join(folder, ".${hash.best().hex()}.parts"))?
+        p.save_path = folder
+        p.flags.no_verify_files = true
+        let (s, lanes) = start(alone())?
+        defer lanes.close()
+        scope {
+            let work = fork { lanes.run() }
+            defer work.join_ok()
+            defer s.stop()
+            let t = s.add(p)?.torrent
+            while s.status(t)?.state == .CheckingResumeData { let _ = s.wait_alerts(10_000_000)? }
+            for _ in 0u64..500 { s.set_file_priorities(t, Vec.filled(8, Priority.LOW))? }
+            let (errors, done): (u64, u64) = (0, 0)
+            let end = std.sys.Clock.now() + 10_000_000_000
+            while errors + done < 500 && std.sys.Clock.now() < end {
+                for a in s.wait_alerts(100_000_000)? {
+                    if a.alert is .FileError { .. } { errors += 1 }
+                    if a.alert is .FilePrio { .. } { done += 1 }
+                }
+            }
+            assert (errors + done, errors > 0, done > 0) == (500, true, true)
+        }
+    }
+}
+
 test "a removed download leaves its file when only its part file is to go" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-remove")?
@@ -1502,7 +1536,7 @@ test "num_blocks_hashed counts every block that was hashed, as it came or read b
 /// Files where a rename waits for `go`, and a write of more than a block for `writes`.
 priv layer Kept(go: std.sync.Shared<std.sync.Atomic<bool>>, writes: std.sync.Shared<std.sync.Atomic<bool>>): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
     fn rename(from: str, to: str) fails { std.sys.IoError } {
-        while !go.with({ g => g.load(.Acquire) }) { std.sys.Clock.sleep(std.time.millis(1)) }
+        while !to.ends_with(".notes") && !go.with({ g => g.load(.Acquire) }) { std.sys.Clock.sleep(std.time.millis(1)) }
         std.sys.Fs.rename(from, to)?
     }
     fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
@@ -1657,7 +1691,7 @@ test "a uTP peer rests while a job has the files, and goes on once it is done" {
 /// Files where a rename waits for `go`, and a write while `hold` is set. Then `held` says that one does.
 priv layer Halted(go: std.sync.Shared<std.sync.Atomic<bool>>, hold: std.sync.Shared<std.sync.Atomic<bool>>, held: std.sync.Shared<std.sync.Atomic<bool>>): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
     fn rename(from: str, to: str) fails { std.sys.IoError } {
-        while !go.with({ g => g.load(.Acquire) }) { std.sys.Clock.sleep(std.time.millis(1)) }
+        while !to.ends_with(".notes") && !go.with({ g => g.load(.Acquire) }) { std.sys.Clock.sleep(std.time.millis(1)) }
         std.sys.Fs.rename(from, to)?
     }
     fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {

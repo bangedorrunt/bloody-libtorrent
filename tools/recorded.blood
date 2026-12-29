@@ -111,7 +111,8 @@ pub fn Place.done(p: Place, code: str, out: [u8], err: [u8]) -> Done needs { std
     let path = p.dir.path()
     let files: Vec<(str, Vec<u8>)> = []
     for e in std.fs_ops.walk_dir(path)? {
-        if e.is_dir || is_picture(e.path) { continue }
+        // libtorrent's programs leave no notes about their files.
+        if e.is_dir || is_picture(e.path) || e.path.ends_with(".notes") { continue }
         let kind = std.sys.Fs.stat(e.path)?.kind
         let bytes = if kind is .Symlink { std.bytes.of_str(btorrent.disk.slashed(std.sys.Fs.read_link(e.path)?)) } else { std.sys.Fs.read(e.path)? }
         let name = e.path[path.len()..].clone()

@@ -36,7 +36,7 @@ test "a write the system cuts short fails and is not taken as done" {
         defer quit(move s)
         let data = sample(0xc000, 3)
         s.write(0, 0, data[0..0x2000])?
-        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, short_write_at: 2 })
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, short_write_at: 3 })
         let e = error_of(try s.write(0, 0x2000, data[0x2000..0x4000]))
         assert e is .Some(f) && f.operation == .FileWrite && f.file == .Some(0)
         std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })

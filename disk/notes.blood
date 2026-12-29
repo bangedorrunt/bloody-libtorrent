@@ -1,0 +1,391 @@
+/// The notes on disk about which files are the torrent's own.
+///
+/// They are in the save folder, in `.<info hash>.notes`, while something is still to be loaded. Resume data has a copy. A start
+/// writes all of them anew. After that, each change is one more entry at the end. An entry that was cut short, and whatever
+/// comes after it, counts for nothing. So the next start still knows the files that were made since the program last saved
+/// its resume data.
+namespace btorrent.disk
+
+/// Bytes that were about to be written to a file. They lie in one page of it, because a write can be cut short between two.
+@derive(Copy, Eq, Show)
+priv struct Noted { at: u64, size: u32, sum: u64 }
+
+@derive(Copy, Eq, Show)
+priv enum NoteState {
+    Unknown
+    /// It wasn't there and will be made.
+    Planned
+    /// The torrent made it or took it over.
+    Made
+}
+
+/// What is known of a file. `turn` is the number of the entry, and `made` that of the one that said it was made.
+@derive(Eq)
+priv struct Note {
+    state: NoteState = .Unknown
+    whole: bool = false
+    /// It was there before, so other bytes may be in it.
+    taken: bool = false
+    id: Option<std.sys.FileId> = .None
+    size: u64 = 0
+    modified: i64 = 0
+    changed: i64 = 0
+    turn: u64 = 0
+    made: u64 = 0
+    places: Vec<Noted> = []
+}
+
+priv struct Notes {
+    files: Map<u32, Note>
+    /// Pieces that were written once more, and the entry that said so. What was saved of them before counts for nothing.
+    again: Map<u32, u64>
+    /// The number of the last entry, and that of the last one about the end.
+    turn: u64
+    marked: u64
+    /// Whether an earlier session said what it knew.
+    told: bool
+    ended: bool
+    /// Whether there were notes on disk when resume data was saved. If they are gone, the power went.
+    had: bool
+    /// Which start of the system the files were last looked at in, and which one this is, or 0. Only the end of one loses what
+    /// was written.
+    boot: u64
+    here: u64
+    /// Whether the notes on disk were read, and the number of their last entry.
+    read: bool
+    stored: Option<u64>
+    /// The open notes, or -1, and how long they are.
+    raw: i32
+    id: Option<std.sys.FileId>
+    size: u64
+    broken: bool
+    /// When somebody last looked whether they are still there.
+    seen: u64
+}
+
+priv fn notes_new() -> Notes { Notes { files: Map.new(), again: Map.new(), turn: 0, marked: 0, told: false, ended: false, had: false, boot: 0, here: 0, read: false, stored: .None, raw: -1, id: .None, size: 0, broken: false, seen: 0 } }
+
+priv const PAGE: u64 = 4096
+/// How many noted bytes tell a file from any other.
+priv const LEAST: u64 = 1024
+/// The most entries for one place of a file. A piece can come wrong many times.
+priv const TWICE: u64 = 4
+
+priv const NOTES: [u8; 4] = [98, 116, 110, 49]
+priv const MARK: u8 = 0
+priv const FILE: u8 = 1
+priv const AGAIN: u8 = 2
+
+priv fn digest_of(b: [u8]) -> u64 {
+    let h = std.hash.Xxh64.new(0)
+    h.update(b)
+    h.finish()
+}
+
+/// The first two parts of `data`, which goes to `offset` of a file, that aren't only zeros.
+priv fn parts_of(offset: u64, data: [u8]) -> Vec<Noted> {
+    let out: Vec<Noted> = []
+    let k: u64 = 0
+    while k < data.len && out.len() < 2 {
+        let n = std.num.min(data.len - k, PAGE - (offset + k) % PAGE)
+        if !is_zero(data[k..k + n]) { out.push(Noted { at: offset + k, size: n.to_u32(), sum: digest_of(data[k..k + n]) }) }
+        k += n
+    }
+    out
+}
+
+/// Like [[parts_of]] for bytes from `start` of a piece on. No part reaches into two blocks, because each block is written by
+/// itself.
+priv fn parts_in(start: u64, offset: u64, data: [u8]) -> Vec<Noted> {
+    let out: Vec<Noted> = []
+    let k: u64 = 0
+    while k < data.len && sizes_of(out) < LEAST {
+        let n = std.num.min(data.len - k, btorrent.BLOCK.to_u64() - (start + k) % btorrent.BLOCK.to_u64())
+        for x in parts_of(offset + k, data[k..k + n]) { out.push(x) }
+        k += n
+    }
+    out
+}
+
+priv fn sizes_of(places: Vec<Noted>) -> u64 {
+    let sum: u64 = 0
+    for i in 0..places.len() { if !places[..i].any({ x => x.at == places[i].at }) { sum += places[i].size.to_u64() } }
+    sum
+}
+
+/// Adds places. What was noted of the same bytes before still holds, since the new ones may never get there.
+priv fn note_add(mut k: Note, places: Vec<Noted>) {
+    for x in places {
+        if k.places.contains(x) { continue }
+        k.places.push(x)
+        let same = k.places.filter { y => y.at == x.at }
+        if same.len() > TWICE { let first = same[0]; k.places = k.places.filter { y => y != first } }
+    }
+}
+
+priv fn put_varint(mut out: std.bytes.Bytes, n: u64) {
+    let rest = n
+    while rest >= 128 { out.push_byte((rest & 127).to_u8() | 128); rest >>= 7 }
+    out.push_byte(rest.to_u8())
+}
+
+priv fn put_entry(mut out: std.bytes.Bytes, kind: u8, numbers: [u64]) {
+    let body = std.bytes.Bytes.new()
+    body.push_byte(kind)
+    for n in numbers { put_varint(mut body, n) }
+    put_varint(mut out, body.len())
+    out.push_bytes(body)
+    out.push_u32_le((digest_of(body) & 0xffff_ffff).to_u32())
+}
+
+priv fn put_mark(mut out: std.bytes.Bytes, n: Notes) { put_entry(mut out, MARK, [n.marked, (if n.ended { 1u64 } else { 0 }) | (if n.had || n.stored is .Some(_) { 2u64 } else { 0 }), n.boot]) }
+priv fn put_file(mut out: std.bytes.Bytes, file: u32, k: Note) {
+    let id = k.id ?? std.sys.FileId { dev: 0, low: 0, high: 0 }
+    let how = (if k.state == .Made { 1u64 } else { 0 }) | (if k.whole { 2u64 } else { 0 }) | (if k.taken { 4u64 } else { 0 }) | (if k.id is .Some(_) { 8u64 } else { 0 })
+    let all: Vec<u64> = [k.turn, file.to_u64(), how, id.dev, id.low, id.high, k.size, std.num.max(k.modified, 0).to_u64(), std.num.max(k.changed, 0).to_u64(), k.made, k.places.len()]
+    for x in k.places { all.push(x.at); all.push(x.size.to_u64()); all.push(x.sum) }
+    put_entry(mut out, FILE, all)
+}
+
+/// Everything that is known, as it is stored.
+priv fn bytes_of_notes(n: Notes) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(NOTES)
+    put_mark(mut out, n)
+    n.files.for_each { file, k => if k.state != .Unknown { put_file(mut out, file, k) } }
+    n.again.for_each { piece, turn => put_entry(mut out, AGAIN, [turn, piece.to_u64()]) }
+    out
+}
+
+/// Reads numbers from an entry. Any that is missing is 0, and says that the entry is broken.
+priv struct Numbers { bytes: [u8], at: u64 = 0, broken: bool = false }
+
+priv fn Numbers.next(mut n: Numbers) -> u64 {
+    let (out, shift) = (0u64, 0u32)
+    loop {
+        if n.at >= n.bytes.len || shift > 63 { n.broken = true; return 0 }
+        let b = n.bytes[n.at]
+        n.at += 1
+        out |= (b & 127).to_u64() << shift
+        if b < 128 { return out }
+        shift += 7
+    }
+}
+
+/// Adds stored notes to those that are known. Of two about the same file the later one counts. Answers the number of the
+/// last entry, or `None` when `bytes` are no notes. What doesn't fit the torrent is left out.
+priv fn notes_learn(mut n: Notes, bytes: [u8], l: btorrent.FileLayout) -> Option<u64> {
+    if bytes.len < 4 || !std.slice.eq(bytes[..4], NOTES) { return .None }
+    let at: u64 = 4
+    let last: Option<u64> = .None
+    while at < bytes.len {
+        let head = Numbers { bytes: bytes[at..] }
+        let size = head.next()
+        let from = at + head.at
+        if head.broken || size == 0 || size > bytes.len - from || bytes.len - from - size < 4 { break }
+        let body = bytes[from..from + size]
+        let sum = digest_of(body)
+        let good = true
+        for i in 0u32..4 { if bytes[from + size + i.to_u64()] != (sum >> (i * 8) & 255).to_u8() { good = false } }
+        if !good { break }
+        at = from + size + 4
+        let r = Numbers { bytes: body, at: 1 }
+        let turn = r.next()
+        if r.broken || turn > std.i64.MAX.to_u64() { break }
+        last = .Some(std.num.max(last ?? 0, turn))
+        n.turn = std.num.max(n.turn, turn)
+        if body[0] == MARK {
+            let how = r.next()
+            if !n.told || turn > n.marked { n.marked = turn; n.ended = how & 1 != 0; n.had = how & 2 != 0; n.boot = r.next() }
+            n.told = true
+        } else if body[0] == AGAIN {
+            let piece = r.next()
+            if !r.broken && piece < l.pieces() && turn > (n.again.get_cloned(piece.to_u32()) ?? 0) { n.again.insert(piece.to_u32(), turn) }
+        } else if body[0] == FILE {
+            let file = r.next()
+            if let_note(mut r, turn) is .Some(k) && file < l.files.len() && k.places.all({ x => x.at < l.files[file].size && x.size.to_u64() <= l.files[file].size - x.at }) && turn >= (if n.files.get_cloned(file.to_u32()) is .Some(x) { x.turn } else { 0 }) { n.files.insert(file.to_u32(), k) }
+        }
+    }
+    last
+}
+
+/// No file has a later time, in nanoseconds.
+priv const LAST: u64 = 1 << 62
+
+priv fn let_note(mut r: Numbers, turn: u64) -> Option<Note> {
+    let how = r.next()
+    let (dev, low) = (r.next(), r.next())
+    let id = std.sys.FileId { dev, low, high: r.next() }
+    let k = Note { state: if how & 1 != 0 { .Made } else { .Planned }, whole: how & 2 != 0, taken: how & 4 != 0, id: if how & 8 != 0 { .Some(id) } else { .None }, turn }
+    k.size = r.next()
+    k.modified = std.num.min(r.next(), LAST).to_i64()
+    k.changed = std.num.min(r.next(), LAST).to_i64()
+    k.made = r.next()
+    let count = r.next()
+    for _ in 0..count {
+        let (at, size, sum) = (r.next(), r.next(), r.next())
+        if r.broken || size == 0 || size > PAGE - at % PAGE { return .None }
+        k.places.push(Noted { at, size: size.to_u32(), sum })
+    }
+    if r.broken { .None } else { .Some(k) }
+}
+
+/// Whether the system is still the one in which the files were last looked at.
+priv fn is_same_boot(s: Store) -> bool needs { std.sys.Fs } { s.notes.with { mut n => if n.boot == 0 { false } else { learn_boot(mut n); n.boot == n.here } } }
+
+priv fn learn_boot(mut n: Notes) needs { std.sys.Fs } { if n.here == 0 { n.here = boot_of() } }
+
+/// Tells this start of the system from any other, or 0 where nothing does.
+priv fn boot_of() -> u64 needs { std.sys.Fs } {
+    let .Ok(d) = try Folder.open("/proc/sys/kernel/random", true) else { return 0 }
+    defer Folder.close(move d)
+    let .Ok(fd) = try d.open_file("boot_id", false, false) else { return 0 }
+    defer shut(move fd)
+    let b = std.bytes.Bytes.new()
+    if (try std.sys.Fs.read_at(fd, 0, 64, mut b)).is_ok() && b.len() > 0 { digest_of(b) } else { 0 }
+}
+
+/// The folder and the name of the notes.
+priv fn notes_place(s: Store) -> (str, str) {
+    let (base, _) = place_of(s, PART_FILE)
+    (base, s.notes_name.clone())
+}
+
+/// Adds what the notes on disk say to what resume data said, before anything is changed. Answers whether that was done before
+/// in this session. The part file's folder can be shared, so they aren't there. Notes that are there and can't be read are a
+/// failure: without them somebody else's file could count as the torrent's.
+priv fn read_notes(s: Store) -> bool needs { std.sys.Fs } fails { Failure } {
+    let was = s.notes.with { mut n => n.read }
+    io(s.notes.with { mut n => try notes_read(s, mut n) }, .FileRead, .None)?
+    was
+}
+
+priv fn notes_read(s: Store, mut n: Notes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if n.read { return }
+    let (base, name) = notes_place(s)
+    let b = std.bytes.Bytes.new()
+    let got = try {
+        let d = Folder.open(base, false)?
+        defer Folder.close(move d)
+        let fd = d.open_file(name, false, false)?
+        defer shut(move fd)
+        let st = std.sys.Fs.stat_fd(fd)?
+        if st.kind is .File && st.len <= MOST_NOTES { let _ = std.sys.Fs.read_at(fd, 0, st.len, mut b)? }
+    }
+    if got is .Err(e) && !is_absent(e) && !((try look_below(base, name, false)) is .Ok(.None)) { fail e.clone() }
+    n.read = true
+    n.stored = notes_learn(mut n, b, s.layout)
+    n.files.for_each { file, k => place_bits(s, file, k) }
+    s.closed.store(n.ended, .Relaxed)
+}
+
+/// Whether no notes can be there, also because their name is too long or a link has it.
+priv fn is_absent(e: std.sys.IoError) -> bool {
+    let code = btorrent.Fault.system(e).code
+    code == std.os.ENOENT || code == std.os.ENOTDIR || code == std.os.ENAMETOOLONG || code == std.os.ELOOP
+}
+
+/// Nobody has notes that are longer.
+priv const MOST_NOTES: u64 = 1 << 30
+
+/// Writes all notes to a new file, which then takes the place of the old one. With `sync` it waits for the disk.
+priv fn notes_write(s: Store, mut n: Notes, sync: bool) needs { std.sys.Fs } {
+    n.broken = true
+    n.seen = std.perf.now_ns()
+    // What the old ones say may not be lost.
+    if (try notes_read(s, mut n)).is_err() { return }
+    notes_close(mut n)
+    let (base, name) = notes_place(s)
+    // At a start nothing may be made yet. After that a file is about to be.
+    let d = match move (if sync { try Folder.open(base, false) } else { try Folder.make(base, false) }) {
+        .Ok(d) => move d
+        .Err(e) => { if e.kind is .NotFound { n.broken = false }; return }
+    }
+    defer Folder.close(move d)
+    let done = try {
+        let _ = try d.remove("$name.new")
+        let fd = d.open_file("$name.new", true, false)?
+        defer shut(move fd)
+        let all = bytes_of_notes(n)
+        std.sys.Fs.truncate(fd, 0)?
+        let _ = std.sys.Fs.write_at(fd, 0, all)?
+        if sync { let _ = try std.sys.Fs.sync(fd, .Ordered) }
+        all.len()
+    }
+    let .Ok(size) = done else { let _ = try d.remove("$name.new"); return }
+    if (try d.rename("$name.new", d, name)).is_err() { let _ = try d.remove("$name.new"); return }
+    if sync { let _ = try d.keep_names() }
+    let .Ok(fd) = try d.open_there(name) else { return }
+    n.id = if (try std.sys.Fs.stat_fd(fd)) is .Ok(st) { st.file_id() } else { .None }
+    n.raw = std.os.into_raw(move fd)
+    n.size = size
+    n.stored = .Some(n.turn)
+    n.broken = false
+}
+
+priv fn notes_close(mut n: Notes) needs { std.sys.Fs } {
+    if n.raw >= 0 { shut(std.os.from_raw(n.raw)) }
+    n.raw = -1
+}
+
+/// Adds entries at the end. A download goes on without notes where they can't be written: see [[tend_notes]].
+priv fn notes_add(s: Store, mut n: Notes, entries: std.bytes.Bytes) needs { std.sys.Fs } {
+    if n.broken { return }
+    if n.raw < 0 { notes_write(s, mut n, false); return }
+    let fd = std.os.from_raw(n.raw)
+    defer forget(move fd)
+    // What is there of an entry that was cut short would hide all that comes after.
+    if (try std.sys.Fs.write_at(fd, n.size, entries)).is_err() { n.broken = true; return }
+    n.size += entries.len()
+    n.stored = .Some(n.turn)
+}
+
+/// Writes the notes anew when that failed before, or when somebody removed them.
+priv fn tend_notes(s: Store) needs { std.sys.Fs } { s.notes.with { mut n => notes_tend(s, mut n) } }
+
+priv fn notes_tend(s: Store, mut n: Notes) needs { std.sys.Fs } {
+    let now = std.perf.now_ns()
+    if now < n.seen + LOOK_PAUSE || (n.raw < 0 && !n.broken) { return }
+    n.seen = now
+    if !n.broken {
+        let (base, name) = notes_place(s)
+        if (try look_below(base, name, false)) is .Ok(.Some(st)) && st.file_id() == n.id && st.len == n.size { return }
+    }
+    notes_write(s, mut n, false)
+}
+
+/// Removes the notes.
+priv fn drop_notes(s: Store) needs { std.sys.Fs } {
+    s.notes.with { mut n =>
+        notes_close(mut n)
+        n.stored = .None
+        n.had = false
+        n.read = true
+        // Whatever is written next begins new ones.
+        n.ended = true
+        s.closed.store(true, .Relaxed)
+        let (base, name) = notes_place(s)
+        let _ = try remove_at(base, name, false)
+    }
+}
+
+/// Notes that the files are closed and nothing is written to them any more.
+priv fn end_notes(s: Store) needs { std.sys.Fs } {
+    s.notes.with { mut n =>
+        if n.told && !n.ended {
+            n.turn += 1
+            n.marked = n.turn
+            n.ended = true
+            s.closed.store(true, .Relaxed)
+            if n.raw >= 0 {
+                let b = std.bytes.Bytes.new()
+                put_mark(mut b, n)
+                notes_add(s, mut n, b)
+            }
+        }
+        notes_close(mut n)
+    }
+}
+
+/// What is known of the files, for resume data. Nothing before anybody looked at them.
+pub fn Store.known_files(s: Store) -> Vec<u8> { s.notes.with { mut n => if n.told { btorrent.codec.copy(bytes_of_notes(n).view_of()) } else { [] } } }

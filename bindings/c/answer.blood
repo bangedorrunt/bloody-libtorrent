@@ -272,6 +272,7 @@ priv fn reply(mut s: btorrent.Session, d: Desk, mut r: Reader) -> btorrent.codec
         "c_status" => return raw(status_record(s.status(id)?, std.sys.Clock.now())),
         "c_get" => w.int(torrent_setting(s.status(id)?, r.number(0, 65535)?)),
         "c_set" => set_torrent(mut s, id, mut r)?,
+        "holds" => w.flag(s.holds(id)),
         "info_hash" => put_info_hash(mut w, s.info_hash(id)?),
         "remove" => {
             let what = r.number(0, 2)?

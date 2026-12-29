@@ -97,6 +97,7 @@ priv fn resume_from(bytes: [u8], known: bool, limits: TorrentLimits) -> AddTorre
     for c in n.get_text("piece_priority") ?? [] { p.piece_priorities.push(Priority { level: if c > 7 { 7 } else { c } }) }
     read_links(n, mut p)
     read_pieces(n, version, limits, mut p)?
+    p.known_files = (n.get_text("known_files") ?? []).to_vec()
     read_trees(n, version, limits, mut p)?
     read_addresses(n.get_text("peers") ?? [], false, mut p.peers)
     read_addresses(n.get_text("peers6") ?? [], true, mut p.peers)
@@ -411,6 +412,7 @@ pub fn AddTorrent.to_resume_data(p: AddTorrent) -> Vec<u8> {
     }
     w.key_text("info-hash", v1.bytes)
     w.key_text("info-hash2", v2.bytes)
+    if p.known_files.len() > 0 { w.key_text("known_files", p.known_files) }
     w.key_int("last_download", p.last_download)
     w.key_int("last_seen_complete", p.last_seen_complete)
     w.key_int("last_upload", p.last_upload)

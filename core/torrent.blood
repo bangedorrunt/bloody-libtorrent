@@ -234,6 +234,8 @@ pub struct AddTorrent {
     pub have_pieces: Option<Bitfield> = .None
     pub verified_pieces: Option<Bitfield> = .None
     pub partial_pieces: Vec<PartialPiece> = []
+    /// What the disk remembers of the files it made, from resume data, so that it never takes somebody else's for them.
+    pub known_files: Vec<u8> = []
     /// The v2 merkle trees, one for each file, or empty.
     pub trees: Vec<FileTree> = []
     /// `trackers` replaces the ones in the torrent file, also when it is empty.

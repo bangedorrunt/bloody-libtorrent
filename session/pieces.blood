@@ -19,7 +19,7 @@ pub fn Session.set_piece_priorities(mut s: Session, id: TorrentId, changes: [(u3
     for c in changes {
         if c.1.level > Priority.TOP.level { continue }
         s.torrents[i].set_piece(c.0, c.1)
-        s.pickers[i].set_priority(c.0, c.1)
+        if !s.torrents[i].is_refused(c.0) { s.pickers[i].set_priority(c.0, c.1) }
     }
     s.drop_awaited(i)
     s.wishes_changed(i)
@@ -82,7 +82,7 @@ fn Session.heed_read(mut s: Session, torrent: TorrentId, done: btorrent.disk.Don
             if failure.fault == Fault.of(.FailedHashCheck) {
                 if s.torrents[i].flags.seed_mode {
                     s.alerts.post(.HashFailed { torrent, piece })
-                    let _ = try s.recheck(torrent)
+                    let _ = try s.check_all(torrent)
                 }
             } else if failure.fault == Fault.of(.TorrentInconsistentHashes) { s.fail_torrent(i, failure.fault, .None) } else { s.disk_failed(i, failure) }
         },

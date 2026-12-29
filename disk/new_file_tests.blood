@@ -160,7 +160,9 @@ test "a file that somebody puts in the place of a new one stays, and no piece of
                 let done = s.perform(load)
                 assert (what, done is .Loaded { failure, .. } && failure.is_none(), wrong_pieces(s, data)) == (what, true, [])
                 for p in 0..s.layout.pieces() { if !s.has(p) { let at = p.to_u64() * 64; s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; s.passed(p) } }
-                assert (what, std.sys.Fs.read("/save/t/b")? == data[100..250].to_vec(), wrong_pieces(s, data)) == (what, true, [])
+                // Somebody's own file stays as it is, and what belongs there gets into the part file.
+                let end = if what is .Own(77) || what is .GoneAndOwn { Vec.filled(77, 9u8) } else { data[100..250].to_vec() }
+                assert (what, std.sys.Fs.read("/save/t/b")? == end, wrong_pieces(s, data)) == (what, true, [])
             }
         } }
     }

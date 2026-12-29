@@ -180,7 +180,7 @@ test "a status tells how far the check of the files is" {
         // A check drops what it read from the system's cache, so on a disk each link would be read anew.
         let dir = if std.sys.Fs.exists("/dev/shm")? { std.r#test.TempDir.new_in("/dev/shm", "btorrent-check")? } else { std.r#test.TempDir.with_prefix("btorrent-check")? }
         defer std.r#test.TempDir.close_quiet(move dir)
-        // Links to one file make a torrent that takes a second to check and little room.
+        // The first is a file of its own, to be spoiled later. Links to one file make a torrent that takes a second to check and little room.
         let size: u64 = 67108864
         // Tests on Windows are built without the processor's instructions for SHA-1, and take ten times as long.
         let links: u64 = if std.os.windows() { 6 } else { 24 }
@@ -188,8 +188,9 @@ test "a status tells how far the check of the files is" {
         std.sys.Fs.make_dir_all(dir.join("t"))?
         std.sys.Fs.write(dir.join("t/0"), Vec.filled(size, 0u8))?
         let files: Vec<FileEntry> = [FileEntry { path: "t/0", size, offset: 0 }]
+        std.sys.Fs.write(dir.join("t/1"), Vec.filled(size, 0u8))?
         for i in 1u64..links {
-            std.sys.Fs.link_os(std.path.OsPath.from_str(dir.join("t/0")?), std.path.OsPath.from_str(dir.join("t/$i")?))?
+            if i > 1 { std.sys.Fs.link_os(std.path.OsPath.from_str(dir.join("t/1")?), std.path.OsPath.from_str(dir.join("t/$i")?))? }
             files.push(FileEntry { path: "t/$i", size, offset: 0 })
         }
         let made = NewTorrent.new(files, CreateOptions { format: .Hybrid, piece_length: 1048576 })?
@@ -243,8 +244,7 @@ test "a status tells how far the check of the files is" {
             let _ = s.wait_alerts(600_000_000)?
             assert s.status(id)?.num_pieces == held.num_pieces && s.status(id)?.progress_ppm == held.progress_ppm
             // The first pieces are spoiled now. Whoever starts over would miss them.
-            std.sys.Fs.remove(dir.join("t/0"))?
-            std.sys.Fs.write(dir.join("t/0"), Vec.filled(size, 1u8))?
+            spoil_unseen(dir.join("t/0"), size)?
             for reload in [false, true] {
                 if reload {
                     s.remove(id, false)?

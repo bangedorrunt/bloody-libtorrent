@@ -6,7 +6,9 @@ namespace btorrent
 priv enum Removal {
     /// While it is downloaded, and open.
     Loading
-    /// The same while the torrent is paused, which closes the files.
+    /// The same, and right after the error the second file is wanted too and the torrent resumed.
+    Chosen
+    /// As in the first while the torrent is paused, which closes the files.
     Paused
     /// The first of two files, half here, while the torrent is paused and after that file was skipped. In the end it is wanted again.
     Skipped
@@ -44,7 +46,7 @@ priv fn removed(when: Removal) -> str needs { std.sys.Net, std.sys.Poll, std.sys
     config.settings.min_reconnect_time = 0
     let (seed, seed_lanes) = start(config.clone())?
     defer seed_lanes.close()
-    let loads = when == .Loading || when == .Paused || when == .Skipped
+    let loads = when == .Loading || when == .Chosen || when == .Paused || when == .Skipped
     let both = when == .WatchedBoth || when == .RestartedBoth
     let wanted = [if both || loads || when == .Meanwhile { Priority.NORMAL } else { Priority.SKIP }, Priority.NORMAL]
     let said: Vec<str> = []
@@ -59,7 +61,7 @@ priv fn removed(when: Removal) -> str needs { std.sys.Net, std.sys.Poll, std.sys
         let q = p.clone()
         q.have_pieces = .None
         q.save_path = to.path()
-        q.file_priorities = if loads { wanted.to_vec() } else { [Priority.NORMAL, Priority.SKIP] }
+        q.file_priorities = if loads && when != .Chosen { wanted.to_vec() } else { [Priority.NORMAL, Priority.SKIP] }
         for again in [false, true] {
             let restarts = when == .Restarted || when == .RestartedBoth
             if again && !restarts { break }
@@ -75,14 +77,14 @@ priv fn removed(when: Removal) -> str needs { std.sys.Net, std.sys.Poll, std.sys
                 if loads {
                     let end = std.sys.Clock.now() + 10_000_000_000
                     while leech.status(t)?.pieces.count() < 20 && std.sys.Clock.now() < end { work_both(mut seed, mut leech, 10_000_000, "", mut said)? }
-                    if when != .Loading { leech.pause(t)?; work_both(mut seed, mut leech, 5_000_000_000, "torrent_paused", mut said)? }
+                    if when != .Loading && when != .Chosen { leech.pause(t)?; work_both(mut seed, mut leech, 5_000_000_000, "torrent_paused", mut said)? }
                     if when == .Skipped { leech.set_file_priorities(t, [Priority.SKIP, Priority.NORMAL])?; work_both(mut seed, mut leech, 5_000_000_000, "file_prio", mut said)? }
                     for name in ["t/one", "t/two"] { if (when != .Skipped || name == "t/one") && std.sys.Fs.exists(to.join(name)?)? { std.sys.Fs.remove(to.join(name)?)? } }
                     leech.set_limits(t, 0, 0)?
-                    if when != .Loading { leech.resume(t)?; leech.connect_peer(t, door)? }
+                    if when != .Loading && when != .Chosen { leech.resume(t)?; leech.connect_peer(t, door)? }
                     work_both(mut seed, mut leech, 10_000_000_000, if when == .Skipped { "torrent_finished" } else { "torrent_error" }, mut said)?
                     if when == .Skipped { leech.set_file_priorities(t, wanted.to_vec())? } else if said.contains("torrent_finished") { said.push("TOO SOON") }
-                    work_both(mut seed, mut leech, 200_000_000, "", mut said)?
+                    if when == .Chosen { leech.set_file_priorities(t, wanted.to_vec())? } else { work_both(mut seed, mut leech, 200_000_000, "", mut said)? }
                     leech.resume(t)?
                     leech.connect_peer(t, door)?
                 } else if !again {
@@ -108,7 +110,7 @@ priv fn removed(when: Removal) -> str needs { std.sys.Net, std.sys.Poll, std.sys
                     }
                     work_both(mut seed, mut leech, 200_000_000, "", mut said)?
                     let files = [match (try std.sys.Fs.read(to.join(name)?)) { .Err(_) => "gone", .Ok(b) => if b == std.sys.Fs.read(from.join(name)?)? { "right" } else { "WRONG" } } for name in ["t/one", "t/two"]]
-                    out = "errors ${said.filter({ x => x == "torrent_error" }).len()}, finished ${said.filter({ x => x == "torrent_finished" }).len()}${if said.contains("TOO SOON") { " TOO SOON" } else { "" }}, ${leech.status(t)?.state}, one ${files[0]}, two ${files[1]}"
+                    out = "errors ${said.filter({ x => x == "torrent_error" }).len()}, finished ${said.filter({ x => x == "torrent_finished" }).len()}${if said.contains("TOO SOON") { " TOO SOON" } else { "" }}, ${leech.status(t)?.state}, one ${files[0]}, two ${files[1]}${if when == .Chosen { ", answers ${said.filter({ x => x == "file_prio" }).len()}" } else { "" }}"
                 }
             }
         }
@@ -120,6 +122,10 @@ test "a file that is removed while it is downloaded is an error, and comes again
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for when in [Removal.Loading, .Paused] { assert (when, removed(when)?) == (when, "errors 1, finished 1, State.Seeding, one right, two right") }
     }
+}
+
+test "file priorities set between an error and a resume right after it reach the disk, and are answered once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert removed(.Chosen)? == "errors 1, finished 1, State.Seeding, one right, two right, answers 1" }
 }
 
 test "a half finished file that is skipped and then removed is no error, and comes whole once it is wanted again" {

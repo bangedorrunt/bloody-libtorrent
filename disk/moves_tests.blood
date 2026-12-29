@@ -41,12 +41,13 @@ priv fn wrong_pieces(s: Store, data: [u8]) -> Vec<u32> needs { std.sys.Fs, btorr
     out
 }
 
-/// What is on the disk below `dir`, sorted.
+/// What is on the disk below `dir`, sorted. The notes that a torrent keeps until its next start count only when nothing else is there.
 priv fn names_below(dir: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     for e in std.sys.Fs.list(dir) ?? [] { out.push(e.name.clone()) }
     out.sort()
-    out
+    let files = out.filter { n => !n.ends_with(".notes") }
+    if files.is_empty() { out } else { files }
 }
 
 /// Wants two skipped files again and ends that after `steps` calls. Then the program starts again, with the priorities

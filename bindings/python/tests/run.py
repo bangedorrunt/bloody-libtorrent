@@ -172,21 +172,26 @@ def in_order():
 
 
 def wait_for_folders():
-    """Has a test's folder tried again when it can't be removed. Windows removes none with an open file, and a session
-    closes those of a removed torrent a moment later. After ten seconds it fails as before."""
-    plain = tempfile.TemporaryDirectory.cleanup
+    """Has a test's folder tried again when it can't be removed. A session closes the files of a removed torrent a moment
+    later, and Windows removes none that is open. It also takes away its own notes then, which can be between the look at
+    the folder and its end. After ten seconds it fails as before."""
+    from tests import lib
 
-    def cleanup(self):
-        end = time.monotonic() + 10
-        while True:
-            try:
-                return plain(self)
-            except OSError:
-                if time.monotonic() > end:
-                    raise
-                time.sleep(0.05)
+    def patient(plain):
+        def again(*args):
+            end = time.monotonic() + 10
+            while True:
+                try:
+                    return plain(*args)
+                except OSError:
+                    if time.monotonic() > end:
+                        raise
+                    time.sleep(0.05)
 
-    tempfile.TemporaryDirectory.cleanup = cleanup
+        return again
+
+    tempfile.TemporaryDirectory.cleanup = patient(tempfile.TemporaryDirectory.cleanup)
+    lib.unlink_all_files = patient(lib.unlink_all_files)
 
 
 def run_here(name):
@@ -196,8 +201,7 @@ def run_here(name):
 
     warnings.simplefilter("ignore")
     told = Told()
-    if sys.platform == "win32":
-        wait_for_folders()
+    wait_for_folders()
     if name.endswith(".IncomingConnectionAlertTest"):
         in_order()
     suite = unittest.defaultTestLoader.loadTestsFromName(name)

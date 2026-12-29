@@ -25,8 +25,10 @@ pub enum Job {
     Flush
     /// Closes the files, as a pause promises.
     Release
+    /// Looks whether somebody put other files in the place of the torrent's.
+    Look { metainfo: btorrent.Metainfo }
     Truncate
-    Delete { files: bool }
+    Delete { files: bool, part: bool = true }
     /// Writes a piece the program gave. The lanes' `Content.put` does it, because they know which blocks
     /// are missing and check the piece.
     Put { piece: u32, data: Vec<u8>, overwrite: bool }
@@ -35,19 +37,19 @@ pub enum Job {
 }
 
 @derive(Copy, Eq, Show)
-pub enum JobKind { Load, Check, Move, Rename, Priorities, Read, Flush, Release, Truncate, Delete, ReadBack, Put, HashBlocks, HashPieces, CheckInfo }
+pub enum JobKind { Load, Check, Move, Rename, Priorities, Read, Flush, Release, Truncate, Delete, ReadBack, Put, HashBlocks, HashPieces, CheckInfo, Look }
 
 pub fn Job.kind(j: Job) -> JobKind {
     match j {
         .Load { .. } => .Load, .Check { .. } => .Check, .Move { .. } => .Move, .Rename { .. } => .Rename, .Priorities { .. } => .Priorities,
-        .Read { .. } => .Read, .Flush => .Flush, .Release => .Release, .Truncate => .Truncate, .Delete { .. } => .Delete, .ReadBack { .. } => .ReadBack, .Put { .. } => .Put, .HashBlocks { .. } => .HashBlocks, .HashPieces { .. } => .HashPieces, .CheckInfo { .. } => .CheckInfo,
+        .Read { .. } => .Read, .Flush => .Flush, .Release => .Release, .Truncate => .Truncate, .Delete { .. } => .Delete, .ReadBack { .. } => .ReadBack, .Put { .. } => .Put, .HashBlocks { .. } => .HashBlocks, .HashPieces { .. } => .HashPieces, .CheckInfo { .. } => .CheckInfo, .Look { .. } => .Look,
     }
 }
 
-priv const KINDS: u64 = 15
+priv const KINDS: u64 = 16
 
 priv fn JobKind.index(k: JobKind) -> u64 {
-    match k { .Load => 0, .Check => 1, .Move => 2, .Rename => 3, .Priorities => 4, .Read => 5, .Flush => 6, .Release => 7, .Truncate => 8, .Delete => 9, .ReadBack => 10, .Put => 11, .HashBlocks => 12, .HashPieces => 13, .CheckInfo => 14 }
+    match k { .Load => 0, .Check => 1, .Move => 2, .Rename => 3, .Priorities => 4, .Read => 5, .Flush => 6, .Release => 7, .Truncate => 8, .Delete => 9, .ReadBack => 10, .Put => 11, .HashBlocks => 12, .HashPieces => 13, .CheckInfo => 14, .Look => 15 }
 }
 
 /// How a job ended.
@@ -57,8 +59,8 @@ pub enum Done {
     /// [[prove]] of it. `layers` are piece hashes that the metadata lacked and the check found.
     /// `rejected` says why the resume data was not believed, and `failure` what ended the check early.
     /// The pieces found until then count. `started` has the blocks of other pieces that still count. `next` is where a check has to go on that [[Progress.hold]] held.
-    /// `held` is as for `Chosen`.
-    Loaded { pieces: btorrent.Bitfield, checked: bool, unproven: bool, oversized: Vec<u32>, layers: Vec<Layer>, rejected: Option<Failure>, failure: Option<Failure>, next: Option<u32>, started: Vec<btorrent.PartialPiece> = [], held: Option<InUse> = .None }
+    /// `held` is as for `Chosen`. `taken` has the wanted files that somebody put their own in the place of. No piece of them counts.
+    Loaded { pieces: btorrent.Bitfield, checked: bool, unproven: bool, oversized: Vec<u32>, layers: Vec<Layer>, rejected: Option<Failure>, failure: Option<Failure>, next: Option<u32>, started: Vec<btorrent.PartialPiece> = [], held: Option<InUse> = .None, taken: Vec<Failure> = [] }
     /// `check` asks for a [[Job.Check]], since the files there may be others.
     Moved { folder: str, old: str, check: bool }
     Renamed { file: u32, name: str, old: str }
@@ -246,6 +248,7 @@ pub fn Order.with_info(move o: Order, info: [u8]) -> Order {
     let whole = match move job {
         .Load { resume, metainfo, tasks } => btorrent.disk.Job.Load { resume, metainfo: filled(metainfo, info), tasks },
         .Check { metainfo, tasks, from } => btorrent.disk.Job.Check { metainfo: filled(metainfo, info), tasks, from },
+        .Look { metainfo } => btorrent.disk.Job.Look { metainfo: filled(metainfo, info) },
         other => other,
     }
     Order { torrent, job: whole }
@@ -311,16 +314,21 @@ priv fn work(s: Store, job: Job) -> Done needs { std.sys.Fs, std.tasks.Tasks, bt
     // Such a file would be left behind under a name that nobody looks for, or have bytes of pieces that fail the check.
     if job is .Move { .. } | .Rename { .. } | .Delete { .. } | .Check { .. } { drop_spares(s) }
     match job {
-        .Load { resume, metainfo, tasks } => {
+        .Load { resume: said, metainfo, tasks } => {
             // Through one that is still open, a file that was removed looks as if it were there.
             s.files.with { f => files_drop_where(f) { o => o.store == s.id } }
             s.renewed.with { mut r => { r = Map.new() } }
             // From here on the hashes say what the part file has of a file that is gone, as at a first start.
             for i in 0..s.layout.files.len() { if bit(s.sized, i.to_u32()) && (try look_at(s, i.to_u32())) is .Ok(.None) { clear_bit(s.sized, i.to_u32()) } }
             // What counted before and is not claimed now has no bytes that anybody vouches for.
-            for i in 0..s.layout.pieces() { if !(resume.seed || (if resume.have is .Some(b) { b.has(i.to_u64()) } else { false })) { s.forget(i) } }
-            let held = s.finish_moves(metainfo, resume)?
-            let ready = s.prepare(resume)?
+            for i in 0..s.layout.pieces() { if !claimed(said, i) { s.forget(i) } }
+            let anew = read_notes(s)?
+            let held = s.finish_moves(metainfo, said)?
+            let looks: Map<u32, Option<std.sys.Stat>> = Map.new()
+            let resume = sort_out(s, metainfo, said, anew, mut looks)
+            let ready = prepare_seen(s, resume, looks)?
+            // Nothing is written during a check, but the program can save what it knows.
+            s.notes.with { mut n => { n.told = true } }
             let layers: Vec<Layer> = []
             let end = Looked {}
             if ready.check { end = check_and_learn(s, metainfo, tasks, 0, mut layers) } else {
@@ -333,12 +341,28 @@ priv fn work(s: Store, job: Job) -> Done needs { std.sys.Fs, std.tasks.Tasks, bt
             if !ready.check { s.prove_left_over(metainfo, ready.unsure)? }
             let unproven = resume.seed && resume.have.is_none() && !ready.check
             let started: Vec<btorrent.PartialPiece> = if ready.check { [] } else { s.still_there(resume.started)? }
-            Done.Loaded { pieces: s.pieces(), checked: ready.check, unproven, oversized: ready.oversized.clone(), layers, rejected: ready.rejected.clone(), failure: end.failure.clone(), next: end.next, started, held }
+            // After a check they may have changed.
+            if ready.check { looks = Map.new() }
+            let taken: Vec<Failure> = if end.next is .None && end.failure is .None { settle_files(s, looks, ready.check) } else { [] }
+            // A check that goes on hasn't said yet what is missing, but no space may be taken before the notes name the files.
+            if end.next is .None || s.mode == .Allocate { keep_notes(s, said) }
+            if end.failure is .None { allocate_all(s)? }
+            s.viewed.store(std.perf.now_ns(), .Relaxed)
+            Done.Loaded { pieces: s.pieces(), checked: ready.check, unproven, oversized: ready.oversized.clone(), layers, rejected: ready.rejected.clone(), failure: end.failure.clone(), next: end.next, started, held, taken }
         }
         .Check { metainfo, tasks, from } => {
+            let looks: Map<u32, Option<std.sys.Stat>> = Map.new()
+            if from == 0 {
+                // One that is still open can have lost its name to another, and that is the one to look at.
+                s.files.with { f => files_drop_where(f) { o => o.store == s.id } }
+                let _ = sort_out(s, metainfo, Resume {}, read_notes(s)?, mut looks)
+            }
             let layers: Vec<Layer> = []
             let end = check_and_learn(s, metainfo, tasks, from, mut layers)
-            Done.Loaded { pieces: s.pieces(), checked: true, unproven: false, oversized: [], layers, rejected: .None, failure: end.failure.clone(), next: end.next }
+            let taken: Vec<Failure> = if end.next is .None && end.failure is .None { settle_files(s, Map.new(), true) } else { [] }
+            if end.next is .None { keep_notes(s, Resume {}) }
+            s.viewed.store(std.perf.now_ns(), .Relaxed)
+            Done.Loaded { pieces: s.pieces(), checked: true, unproven: false, oversized: [], layers, rejected: .None, failure: end.failure.clone(), next: end.next, taken }
         }
         .Move { folder, mode } => {
             let old = s.folder()
@@ -369,8 +393,9 @@ priv fn work(s: Store, job: Job) -> Done needs { std.sys.Fs, std.tasks.Tasks, bt
         .HashPieces { first, count } => Done.Pieces { first, hashes: hash_pieces(s, first, count)? }
         .Flush => { s.flush()?; Done.Finished }
         .Release => { s.release()?; Done.Finished }
+        .Look { metainfo } => Done.Chosen { check: s.look_whose(metainfo)? }
         .Truncate => { s.truncate()?; Done.Finished }
-        .Delete { files } => { s.delete(files)?; Done.Finished }
+        .Delete { files, part } => { s.delete(files, part)?; Done.Finished }
         .Put { .. } => Done.Finished
     }
 }

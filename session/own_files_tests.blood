@@ -1,0 +1,525 @@
+/// Somebody puts a file of their own in the place of one of the torrent's, in whole sessions.
+namespace btorrent
+
+/// When they do that to a file of a download that isn't done.
+@derive(Copy, Eq, Show)
+priv enum Swapped {
+    /// While the torrent is paused.
+    Paused
+    /// While it is paused once it is done.
+    Rests
+    /// The same, and then btorrent checks everything again by itself.
+    Rechecked
+    /// While the program doesn't run.
+    Closed
+    /// The same once the download is done.
+    Finished
+    /// While the file is skipped, before it is chosen again.
+    Skipped
+    /// While the file is skipped and the program doesn't run. It is chosen again after the start.
+    SkippedAndClosed
+    /// Before a byte of the file was loaded. Then it is chosen.
+    Unloaded
+    /// Before the torrent was added without that file. Then it is chosen.
+    Before
+    /// While the download goes on.
+    Running
+}
+
+@derive(Copy, Eq, Show)
+priv enum Own {
+    /// Another file gets the name.
+    Another
+    /// Another file of another size gets the name.
+    Shorter
+    /// The torrent's file stays and gets other bytes, as when somebody copies a file over it.
+    Over
+    /// The same with fewer bytes.
+    OverShorter
+}
+
+priv fn own_bytes(o: Own) -> Vec<u8> { Vec.filled(if o is .Shorter | .OverShorter { 700_000 } else { 1_000_000 }, 90u8) }
+
+priv fn is_theirs(path: str, o: Own) -> bool needs { std.sys.Fs } { (std.sys.Fs.read(path) ?? []) == own_bytes(o) }
+
+/// It waits a little first. A file system keeps times in steps of some milliseconds, and nobody is as quick as that.
+priv fn swap_in(path: str, o: Own) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Clock.sleep(std.time.millis(20))
+    if o is .Over | .OverShorter && std.sys.Fs.exists(path)? {
+        let fd = std.sys.Fs.open(path, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, 0)?
+        let _ = std.sys.Fs.write_at(fd, 0, own_bytes(o))?
+        return
+    }
+    std.sys.Fs.write("$path.other", own_bytes(o))?
+    std.sys.Fs.rename("$path.other", path)?
+}
+
+/// Whether a piece with bytes of the first file is missing.
+priv fn lacks_first(p: Bitfield) -> bool {
+    for piece in 0u64..7 { if !p.has(piece) { return true } }
+    false
+}
+
+/// Lets both work until the second one has this many pieces.
+priv fn work_until(mut seed: Session, mut leech: Session, t: TorrentId, pieces: u64, mut said: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+    let end = std.sys.Clock.now() + 10_000_000_000
+    while leech.status(t)?.pieces.count() < pieces && std.sys.Clock.now() < end { work_both(mut seed, mut leech, 10_000_000, "", mut said)? }
+}
+
+/// Loads two files that share a piece, and lets somebody put their own in the place of the second. The first one goes on, and
+/// with `alone` nobody wants it. Answers what went wrong.
+priv fn own_file(when: Swapped, o: Own, alone: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let p = torrent_of(from.path(), [("t/one", 200_000), ("t/two", 1_000_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+    let (two, both, first) = ("${to.path()}/t/two", [if alone { Priority.SKIP } else { Priority.NORMAL }, Priority.NORMAL], [Priority.NORMAL, Priority.SKIP])
+    let config = quiet()
+    config.settings.min_reconnect_time = 0
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    let wrong: Vec<str> = []
+    scope {
+        let seed_work = fork { seed_lanes.run() }
+        defer seed_work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let door = std.sys.SocketAddr.localhost(seed.listen_port())
+        let q = p.clone()
+        q.have_pieces = .None
+        q.save_path = to.path()
+        q.download_limit = 600_000
+        q.file_priorities = if when is .Unloaded | .Before { first.to_vec() }
+ else { both.to_vec() }
+        if when == .Before { std.sys.Fs.make_dir_all("${to.path()}/t")?; swap_in(two, o)? }
+        for again in [false, true] {
+            if again && !(when is .Closed | .Finished | .SkippedAndClosed) { break }
+            if again { swap_in(two, o)? }
+            let (leech, lanes) = start(config.clone())?
+            defer lanes.close()
+            scope {
+                let work = fork { lanes.run() }
+                defer work.join_ok()
+                defer leech.stop()
+                let said: Vec<str> = []
+                let t = leech.add(q.clone())?.torrent
+                if !again {
+                    leech.connect_peer(t, door)?
+                    if when is .Unloaded | .Before | .Finished | .Rests | .Rechecked { work_both(mut seed, mut leech, 10_000_000_000, "torrent_finished", mut said)? } else { work_until(mut seed, mut leech, t, 20, mut said)? }
+                    if when is .Paused | .Rests | .Rechecked | .Closed | .Finished { leech.pause(t)?; work_both(mut seed, mut leech, 5_000_000_000, "torrent_paused", mut said)? }
+                    if when is .Skipped | .SkippedAndClosed { leech.set_file_priorities(t, first.to_vec())?; work_both(mut seed, mut leech, 5_000_000_000, "file_prio", mut said)? }
+                    if when is .Closed | .Finished | .SkippedAndClosed { q = saved_of(mut leech, t)?; q.flags.paused = false; continue }
+                }
+                if again && when == .SkippedAndClosed { work_both(mut seed, mut leech, 300_000_000, "", mut said)? }
+                // What was asked for before it was skipped still gets in.
+                if when == .Skipped { leech.set_limits(t, 0, 0)?; work_both(mut seed, mut leech, 500_000_000, "", mut said)? }
+                if !(when is .Closed | .Finished | .SkippedAndClosed | .Before) { swap_in(two, o)? }
+                if when is .Skipped | .SkippedAndClosed | .Unloaded | .Before { said = []; leech.set_file_priorities(t, both.to_vec())? }
+                if when == .Rechecked { leech.check_all(t)? }
+                if when is .Paused | .Rests | .Rechecked { leech.resume(t)? }
+                leech.set_limits(t, 0, 0)?
+                let _ = try leech.connect_peer(t, door)
+                work_both(mut seed, mut leech, 8_000_000_000, if alone { "torrent_error" } else { "file_error" }, mut said)?
+                if when is .Skipped | .SkippedAndClosed | .Unloaded | .Before && said_times(said, "file_prio") != 1 { wrong.push("${said_times(said, "file_prio")} answers to the choice") }
+                // The other file goes on, also when somebody chooses something about it.
+                for choice in [false, true] {
+                    if alone { break }
+                    if choice { leech.set_file_priorities(t, [Priority.LOW, Priority.NORMAL])?; work_both(mut seed, mut leech, 5_000_000_000, "file_prio", mut said)? }
+                    let end = std.sys.Clock.now() + 10_000_000_000
+                    while lacks_first(leech.status(t)?.pieces) && std.sys.Clock.now() < end { let _ = try leech.connect_peer(t, door); work_both(mut seed, mut leech, 100_000_000, "", mut said)? }
+                    if lacks_first(leech.status(t)?.pieces) { wrong.push("the other file lacks a piece, choice $choice") }
+                    if (std.sys.Fs.read(to.join("t/one")?) ?? []) != std.sys.Fs.read(from.join("t/one")?)? { wrong.push("the other file is wrong, choice $choice") }
+                }
+                // What was on its way when they copied theirs over it can still get in.
+                let kept = std.sys.Fs.read(two)?
+                if !is_theirs(two, o) && !(when == .Running && o is .Over | .OverShorter) { wrong.push("it was written to") }
+                for (name, times) in [("file_error", 1u64), ("torrent_error", if alone { 1u64 } else { 0u64 })] {
+                    if said_times(said, name) != times { wrong.push("$name ${said_times(said, name)} times, ${leech.status(t)?.state}") }
+                }
+                // Looked at once more, it still isn't the torrent's.
+                said = []
+                // The error is the answer to a choice that came before.
+                if alone { leech.set_file_priorities(t, [Priority.SKIP, Priority.LOW])? }
+                leech.resume(t)?
+                let _ = try leech.connect_peer(t, door)
+                work_both(mut seed, mut leech, 8_000_000_000, if alone { "torrent_error" } else { "file_error" }, mut said)?
+                if said_times(said, "file_error") != 1 { wrong.push("no error after another try") }
+                if said_times(said, "file_prio") != 0 { wrong.push("a choice that failed is said to apply") }
+                if alone {
+                    // With another file wanted, the choice applies.
+                    said = []
+                    leech.set_file_priorities(t, [Priority.NORMAL, Priority.NORMAL])?
+                    leech.resume(t)?
+                    work_both(mut seed, mut leech, 8_000_000_000, "file_prio", mut said)?
+                    if said_times(said, "file_prio") != 1 || said_times(said, "file_error") != 1 || said_times(said, "torrent_error") != 0 { wrong.push("a choice with another file: $said") }
+                }
+                work_both(mut seed, mut leech, 300_000_000, "", mut said)?
+                let now = leech.status(t)?
+                if (std.sys.Fs.read(two) ?? []) != kept { wrong.push("it was written to after another try") }
+                if said_times(said, "torrent_finished") > 0 || now.state is .Finished | .Seeding { wrong.push("${now.state} with their file") }
+                for piece in 8u64..now.pieces.len() { if now.pieces.has(piece) { wrong.push("piece $piece counts"); break } }
+                if leech.want_range(t, 1, 100_000, 1000)? > 0 { wrong.push("it can be read as the film") }
+                // They take it away, and the torrent's comes.
+                std.sys.Fs.remove(two)?
+                said = []
+                leech.resume(t)?
+                let end = std.sys.Clock.now() + 10_000_000_000
+                while !(leech.status(t)?.state is .Seeding | .Finished) && std.sys.Clock.now() < end { let _ = try leech.connect_peer(t, door); work_both(mut seed, mut leech, 300_000_000, "torrent_finished", mut said)? }
+                if !(leech.status(t)?.state is .Seeding | .Finished) { wrong.push("${leech.status(t)?.state} once their file is gone") }
+                for name in ["t/one", "t/two"] { if !(alone && name == "t/one") && (std.sys.Fs.read(to.join(name)?) ?? []) != std.sys.Fs.read(from.join(name)?)? { wrong.push("$name is wrong in the end") } }
+            }
+        }
+    }
+    std.text.join(wrong, "; ")
+}
+
+priv fn own_files(when: Swapped) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let out: Vec<str> = []
+    for o in [Own.Another, .Shorter, .Over, .OverShorter] {
+        for alone in [false, true] {
+            if alone && (o != .Another || when is .Skipped | .SkippedAndClosed | .Unloaded | .Before) { continue }
+            let got = own_file(when, o, alone)?
+            if got != "" { out.push("$when, $o, alone $alone: $got") }
+        }
+    }
+    if !out.is_empty() { std.sys.Stdio.eprintln(std.text.join(out, "\n")) }
+    std.text.join(out, "\n")
+}
+
+test "somebody's own file under the name of one that was loading stays as it is when the torrent is resumed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Paused)? == "" }
+}
+
+test "somebody's own file under the name of one that was loading stays as it is when the program starts again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Closed)? == "" }
+}
+
+test "a whole file that somebody changed stays as it is when the torrent is resumed, and the others go on" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rests)? == "" }
+}
+
+test "a whole file that somebody changed stays as it is when btorrent checks everything again by itself" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rechecked)? == "" }
+}
+
+test "a file that was there before the torrent stays as it is when it is chosen later" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Before)? == "" }
+}
+
+test "a whole file that somebody changed stays as it is when the program starts again, and the others go on" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Finished)? == "" }
+}
+
+test "somebody's own file under the name of a skipped one stays as it is when that is chosen again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Skipped)? == "" }
+}
+
+test "somebody's own file under the name of a skipped one stays as it is when that is chosen after a start" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.SkippedAndClosed)? == "" }
+}
+
+test "somebody's own file under the name of one that was never loaded stays as it is when that is chosen" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Unloaded)? == "" }
+}
+
+test "somebody's own file that takes the place of one while it loads never counts as the torrent's" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Running)? == "" }
+}
+
+/// Loads two files whole. While the program doesn't run, the second loses its bytes in a power cut, or somebody puts `theirs`
+/// in its place. Answers what went wrong.
+priv fn taken_back(theirs: bool, alone: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let p = torrent_of(from.path(), [("t/one", 200_000), ("t/two", 1_000_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+    let two = "${to.path()}/t/two"
+    let config = quiet()
+    config.settings.min_reconnect_time = 0
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    let wrong: Vec<str> = []
+    scope {
+        let seed_work = fork { seed_lanes.run() }
+        defer seed_work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let door = std.sys.SocketAddr.localhost(seed.listen_port())
+        let q = p.clone()
+        q.have_pieces = .None
+        q.save_path = to.path()
+        q.file_priorities = [if alone { Priority.SKIP } else { Priority.NORMAL }, Priority.NORMAL]
+        for again in [false, true] {
+            if again && theirs { swap_in(two, .Another)? } else if again {
+                let was = std.sys.Fs.stat(two)?
+                let fd = std.sys.Fs.open(two, .ReadWrite)?
+                defer std.sys.Fs.close_quiet(move fd)
+                let _ = std.sys.Fs.write_at(fd, 0, Vec.filled(1_000_000, 0u8))?
+                std.sys.Fs.set_times(two, .Omit, .At { value: std.time.Timestamp { ns: was.modified.ns + 5_000_000_001 } })?
+            }
+            let (leech, lanes) = start(config.clone())?
+            defer lanes.close()
+            scope {
+                let work = fork { lanes.run() }
+                defer work.join_ok()
+                defer leech.stop()
+                let said: Vec<str> = []
+                let t = leech.add(q.clone())?.torrent
+                if !again {
+                    leech.connect_peer(t, door)?
+                    work_both(mut seed, mut leech, 10_000_000_000, "torrent_finished", mut said)?
+                    leech.pause(t)?
+                    work_both(mut seed, mut leech, 5_000_000_000, "torrent_paused", mut said)?
+                    q = saved_of(mut leech, t)?
+                    q.flags.paused = false
+                    continue
+                }
+                let before = std.sys.Fs.read(two)?
+                for resumes in [false, true] {
+                    if !theirs { break }
+                    said = []
+                    if resumes { leech.resume(t)? }
+                    let _ = try leech.connect_peer(t, door)
+                    work_both(mut seed, mut leech, 8_000_000_000, if alone { "torrent_error" } else { "file_error" }, mut said)?
+                    work_both(mut seed, mut leech, 300_000_000, "", mut said)?
+                    if said_times(said, "file_error") != 1 || std.sys.Fs.read(two)? != before { wrong.push("resumes $resumes: ${said_times(said, "file_error")} errors, as it was ${std.sys.Fs.read(two)? == before}") }
+                }
+                said = []
+                if theirs { leech.recheck(t)? }
+                leech.resume(t)?
+                let end = std.sys.Clock.now() + 10_000_000_000
+                while !(leech.status(t)?.state is .Seeding | .Finished) && std.sys.Clock.now() < end { let _ = try leech.connect_peer(t, door); work_both(mut seed, mut leech, 300_000_000, "torrent_finished", mut said)? }
+                if !(leech.status(t)?.state is .Seeding | .Finished) || said_times(said, "file_error") != 0 { wrong.push("in the end: ${leech.status(t)?.state}, ${said_times(said, "file_error")} errors") }
+                if std.sys.Fs.read(two)? != std.sys.Fs.read(from.join("t/two")?)? { wrong.push("the file is wrong in the end") }
+            }
+        }
+    }
+    if wrong.is_empty() { "" } else { "theirs $theirs, alone $alone: ${std.text.join(wrong, "; ")}" }
+}
+
+test "a whole file that somebody replaced is refused until a person asks for a recheck, and one that lost its bytes gets them again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for theirs in [false, true] { for alone in [false, true] { assert taken_back(theirs, alone)? == "" } }
+    }
+}
+
+test "small files that came after the last save are still the torrent's when it starts again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+        defer std.r#test.TempDir.close_quiet(move from)
+        let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+        defer std.r#test.TempDir.close_quiet(move to)
+        let list: Vec<(str, u64)> = [("t/file${n + 1000}", 20_000) for n in 0u64..200]
+        let p = torrent_of(from.path(), list, CreateOptions { format: .V1, piece_length: 262144 })?
+        let config = quiet()
+        config.settings.min_reconnect_time = 0
+        let (seed, seed_lanes) = start(config.clone())?
+        defer seed_lanes.close()
+        scope {
+            let seed_work = fork { seed_lanes.run() }
+            defer seed_work.join_ok()
+            defer seed.stop()
+            let _ = seed.add(p.clone())?
+            while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+            let door = std.sys.SocketAddr.localhost(seed.listen_port())
+            let q = p.clone()
+            q.have_pieces = .None
+            q.save_path = to.path()
+            q.download_limit = 1_500_000
+            for again in [false, true] {
+                let (leech, lanes) = start(config.clone())?
+                defer lanes.close()
+                scope {
+                    let work = fork { lanes.run() }
+                    defer work.join_ok()
+                    defer leech.stop()
+                    let said: Vec<str> = []
+                    let t = leech.add(q.clone())?.torrent
+                    leech.connect_peer(t, door)?
+                    if !again {
+                        work_until(mut seed, mut leech, t, 4, mut said)?
+                        q = saved_of(mut leech, t)?
+                        work_until(mut seed, mut leech, t, 12, mut said)?
+                        continue
+                    }
+                    leech.set_limits(t, 0, 0)?
+                    let end = std.sys.Clock.now() + 20_000_000_000
+                    while !(leech.status(t)?.state is .Seeding) && std.sys.Clock.now() < end { let _ = try leech.connect_peer(t, door); work_both(mut seed, mut leech, 300_000_000, "torrent_finished", mut said)? }
+                    assert leech.status(t)?.state is .Seeding
+                    assert said_times(said, "file_error") == 0
+                    for f in list { let name = f.0.clone(); assert (name.clone(), std.sys.Fs.read("${to.path()}/$name")? == std.sys.Fs.read("${from.path()}/$name")?) == (name, true) }
+                }
+            }
+        }
+    }
+}
+
+test "resume data tells whose files they are, also without the notes on disk" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+        defer std.r#test.TempDir.close_quiet(move from)
+        let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+        defer std.r#test.TempDir.close_quiet(move to)
+        let p = torrent_of(from.path(), [("t/one", 200_000), ("t/two", 1_000_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+        let two = "${to.path()}/t/two"
+        {
+            std.sys.Fs.make_dir_all("${to.path()}/t")?
+            for name in ["t/one", "t/two"] { std.sys.Fs.write("${to.path()}/$name", std.sys.Fs.read("${from.path()}/$name")?)? }
+            let q = p.clone()
+            q.have_pieces = .None
+            q.save_path = to.path()
+            for again in [false, true] {
+                let (s, lanes) = start(quiet())?
+                defer lanes.close()
+                scope {
+                    let work = fork { lanes.run() }
+                    defer work.join_ok()
+                    defer s.stop()
+                    let t = s.add(q.clone())?.torrent
+                    let end = std.sys.Clock.now() + 10_000_000_000
+                    let errors: u64 = 0
+                    while std.sys.Clock.now() < end && errors == 0 && !(s.status(t)?.state is .Seeding) { for a in s.wait_alerts(100_000_000)? { if a.alert is .FileError { .. } { errors += 1 } } }
+                    assert (again, errors > 0) == (again, again)
+                    if !again { q = saved_of(mut s, t)?; assert !q.known_files.is_empty() }
+                }
+                if again { continue }
+                for e in std.sys.Fs.list(to.path())? { if e.name.ends_with(".notes") { std.sys.Fs.remove("${to.path()}/${e.name}")? } }
+                // Of the same size, so nothing but what is known of the file can tell.
+                std.sys.Fs.write("$two.new", Vec.filled(1_000_000, 90u8))?
+                std.sys.Fs.rename("$two.new", two)?
+            }
+            assert std.sys.Fs.read(two)? == Vec.filled(1_000_000, 90u8)
+        }
+    }
+}
+
+/// Adds these pieces of `bytes` to the torrent, and waits until they count.
+priv fn add_all(mut s: Session, t: TorrentId, bytes: Vec<u8>, pieces: Vec<u32>, end: u64, mut refused: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+    for p in pieces { let at = p.to_u64() * 32768; s.add_piece(t, p, bytes[at..std.num.min(at + 32768, bytes.len())].to_vec(), false)? }
+    let missing = true
+    while missing && std.sys.Clock.now() < end { for a in s.wait_alerts(1_000_000)? { if a.alert is .FileError { error, .. } { refused.push(error.message.clone()) } }
+        let have = s.status(t)?.pieces
+        missing = pieces.any({ p => !have.has(p.to_u64()) })
+    }
+}
+
+test "a torrent that is removed leaves its notes only beside files that aren't whole, and knows those when it is added again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+        defer std.r#test.TempDir.close_quiet(move from)
+        // The first file ends 421 bytes into its last piece, which is too little to tell it by.
+        let p = torrent_of(from.path(), [("t/one", 197_029), ("t/two", 1_000_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+        let bytes = std.sys.Fs.read(from.join("t/one")?)?
+        for b in std.sys.Fs.read(from.join("t/two")?)? { bytes.push(b) }
+        let count = ((bytes.len() + 32767) / 32768).to_u32()
+        for (paused, files, all) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true), (true, false, true)] {
+            let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+            defer std.r#test.TempDir.close_quiet(move to)
+            // Both were there before, with nothing right in them.
+            std.sys.Fs.make_dir_all(to.join("t")?)?
+            std.sys.Fs.write(to.join("t/one")?, Vec.filled(197_029, 90u8))?
+            std.sys.Fs.write(to.join("t/two")?, Vec.filled(1_000_000, 90u8))?
+            let q = p.clone()
+            q.have_pieces = .None
+            q.save_path = to.path()
+            let (s, lanes) = start(quiet())?
+            defer lanes.close()
+            scope {
+                let work = fork { lanes.run() }
+                defer work.join_ok()
+                defer s.stop()
+                let t = s.add(q.clone())?.torrent
+                let end = std.sys.Clock.now() + 20_000_000_000
+                while !(s.status(t)?.state is .Downloading) && std.sys.Clock.now() < end { let _ = s.wait_alerts(1_000_000)? }
+                let refused: Vec<str> = []
+                add_all(mut s, t, bytes, [20], end, mut refused)?
+                s.save_resume_data(t, .Always, true)?
+                let saved: Vec<u8> = []
+                while saved.is_empty() && std.sys.Clock.now() < end { for a in s.wait_alerts(1_000_000)? { if a.alert is .SaveResumeData { data, .. } { saved = data.clone() } } }
+                // The last piece of the first file comes after that.
+                add_all(mut s, t, bytes, if all { [p for p in 0..count if p != 20] } else { [6u32] }, end, mut refused)?
+                let notes = [e.name.clone() for e in std.sys.Fs.list(to.path())? if e.name.ends_with(".notes")]
+                assert (paused, files, all, notes.len()) == (paused, files, all, 1u64) && s.holds(t)
+                if paused { s.pause(t)? }
+                s.remove(t, files)?
+                assert s.holds(t)
+                let removed = false
+                while !removed && std.sys.Clock.now() < end { for a in s.wait_alerts(1_000_000)? { if a.alert is .TorrentRemoved { .. } { removed = true } } }
+                let left = [e.name.clone() for e in std.sys.Fs.list(to.path())? if e.name.ends_with(".notes")]
+                assert (paused, files, all, left.len()) == (paused, files, all, if files || all { 0u64 } else { 1 })
+                assert removed && !s.holds(t) && std.sys.Fs.exists(to.join("t/one")?)? != files
+                // Resume data from before the files were whole can't tell them once the notes are gone.
+                if files || all { return }
+                let again = AddTorrent.from_resume_data(saved)?
+                let u = s.add(move again)?.torrent
+                while !(s.status(u)?.state is .Downloading | .Seeding) && std.sys.Clock.now() < end { for a in s.wait_alerts(1_000_000)? { if a.alert is .FileError { error, .. } { refused.push(error.message.clone()) } } }
+                let has = s.status(u)?.pieces
+                add_all(mut s, u, bytes, [p for p in 0..count if !has.has(p.to_u64())], end, mut refused)?
+                while !(s.status(u)?.state is .Seeding) && std.sys.Clock.now() < end { for a in s.wait_alerts(1_000_000)? { if a.alert is .FileError { error, .. } { refused.push(error.message.clone()) } } }
+                assert (paused, refused, s.status(u)?.state is .Seeding) == (paused, [], true)
+                let (one, two) = (std.sys.Fs.read(to.join("t/one")?)?, std.sys.Fs.read(to.join("t/two")?)?)
+                assert one == bytes[0..197_029].to_vec() && two == bytes[197_029..bytes.len()].to_vec()
+            }
+        }
+    }
+}
+
+test "a file that somebody replaces right after the start is found at resume, and without it the torrent isn't finished, though it has all pieces" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for queued in [false, true] {
+        let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+        defer std.r#test.TempDir.close_quiet(move from)
+        // All of the first file is in a piece that the second has too.
+        let p = torrent_of(from.path(), [("t/one", 10_000), ("t/two", 100_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+        let bytes = std.sys.Fs.read(from.join("t/one")?)?
+        for b in std.sys.Fs.read(from.join("t/two")?)? { bytes.push(b) }
+        let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+        defer std.r#test.TempDir.close_quiet(move to)
+        p.have_pieces = .None
+        p.save_path = to.path()
+        p.flags.auto_managed = queued
+        p.flags.paused = queued
+        let (s, lanes) = start(quiet())?
+        defer lanes.close()
+        scope {
+            let work = fork { lanes.run() }
+            defer work.join_ok()
+            defer s.stop()
+            let t = s.add(p.clone())?.torrent
+            let end = std.sys.Clock.now() + 20_000_000_000
+            while !(s.status(t)?.state is .Downloading) && std.sys.Clock.now() < end { let _ = s.wait_alerts(1_000_000)? }
+            let refused: Vec<str> = []
+            add_all(mut s, t, bytes, [0, 1], end, mut refused)?
+            assert s.torrents[s.index(t)?].attached != queued
+            s.pause(t)?
+            std.sys.Fs.remove(to.join("t/one")?)?
+            std.sys.Fs.write(to.join("t/one")?, Vec.filled(12_345, 90u8))?
+            s.resume(t)?
+            while refused.is_empty() && std.sys.Clock.now() < end { for a in s.wait_alerts(1_000_000)? { if a.alert is .FileError { error, .. } { refused.push(error.message.clone()) } } }
+            assert (queued, refused) == (queued, ["File exists"])
+            while !(s.status(t)?.state is .Downloading) && std.sys.Clock.now() < end { let _ = s.wait_alerts(1_000_000)? }
+            // All of it comes, and what belongs into the refused file is kept apart.
+            let has = s.status(t)?.pieces
+            for i in 0u64..4 { if !has.has(i) { s.add_piece(t, i.to_u32(), bytes[i * 32768..std.num.min((i + 1) * 32768, bytes.len())].to_vec(), false)? } }
+            let more = std.sys.Clock.now() + 1_000_000_000
+            let finished = false
+            while std.sys.Clock.now() < more { for a in s.wait_alerts(1_000_000)? { if a.alert is .TorrentFinished { .. } { finished = true } } }
+            assert (queued, s.status(t)?.pieces.count(), finished, s.status(t)?.state is .Finished | .Seeding) == (queued, 4u64, false, false)
+            assert std.sys.Fs.read(to.join("t/one")?)? == Vec.filled(12_345, 90u8)
+            // Theirs goes elsewhere, and the torrent gets its own.
+            std.sys.Fs.rename(to.join("t/one")?, to.join("theirs")?)?
+            s.resume(t)?
+            while !(s.status(t)?.state is .Seeding) && std.sys.Clock.now() < end {
+                let _ = s.wait_alerts(1_000_000)?
+                let has = s.status(t)?.pieces
+                if s.status(t)?.state is .Downloading && !has.has(0) { s.add_piece(t, 0, bytes[0..32768].to_vec(), false)? }
+            }
+            assert (queued, s.status(t)?.state is .Seeding, std.sys.Fs.read(to.join("t/one")?)? == bytes[0..10_000].to_vec()) == (queued, true, true)
+        }
+    } }
+}

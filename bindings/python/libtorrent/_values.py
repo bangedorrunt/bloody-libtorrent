@@ -1505,6 +1505,7 @@ class add_torrent_params:
         self._flags = _tables.FLAGS["torrent_flags"]["default_flags"]
         self._storage_mode = ENUMS["storage_mode_t"].storage_mode_sparse
         self._trees = []
+        self._known_files = b""
         self._ban_reason = ([], 0)
 
     def _copy(self):
@@ -1580,7 +1581,7 @@ def params_to_wire(p):
         "have_pieces": [_native.bits(p._have_pieces)] if p._have_pieces else [],
         "verified_pieces": [_native.bits(p._verified_pieces)] if p._verified_pieces else [],
         "partial_pieces": [[i, _native.bits(p._unfinished_pieces[i])] for i in sorted(p._unfinished_pieces) if i >= 0],
-        "trees": p._trees, "replaces_trackers": 1 if p._flags & OVERRIDE_TRACKERS else 0,
+        "known_files": p._known_files, "trees": p._trees, "replaces_trackers": 1 if p._flags & OVERRIDE_TRACKERS else 0,
         "replaces_web_seeds": 1 if p._flags & OVERRIDE_WEB_SEEDS else 0, "root_certificate": p._root_certificate,
         "comment": p._comment, "created_by": p._created_by, "created": p._creation_date,
         "tracker_complete": p._num_complete, "tracker_incomplete": p._num_incomplete, "tracker_downloaded": p._num_downloaded, "tracker_id": p._trackerid,
@@ -1632,6 +1633,7 @@ def params_from(wire, resumed=False):
     p._verified_pieces = a.verified_pieces or []
     p._unfinished_pieces = {x.piece: x.blocks for x in a.partial_pieces}
     p._trees = wire[_ADD.index("trees")]
+    p._known_files = wire[_ADD.index("known_files")]
     return p
 
 

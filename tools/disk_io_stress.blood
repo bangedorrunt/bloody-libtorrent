@@ -72,8 +72,13 @@ pub layer Nowhere: std.sys.Fs needs { std.sys.Fs } {
         len
     }
     fn truncate(_fd: std.os.Fd, _len: u64) fails { std.sys.IoError } {}
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { unseen(std.sys.Fs.stat(path)?)? }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } { unseen(std.sys.Fs.stat_follow_os(path)?)? }
     ..
 }
+
+/// Fails for a file. It would look as if it had lost its bytes.
+priv fn unseen(st: std.sys.Stat) -> std.sys.Stat fails { std.sys.IoError } { if st.kind is .File { fail std.sys.io_of(std.os.EACCES, "") }; st }
 
 /// The byte that belongs at `at` of a piece: each block repeats a word made of its number.
 priv fn byte_at(piece: u32, at: u32) -> u8 { ((piece << 8 | (at / btorrent.BLOCK & 0xff)) >> (at % 4 * 8)).to_u8() }

@@ -100,7 +100,7 @@ priv fn second_file(then: Then, full: std.sync.Shared<std.sync.Atomic<bool>>) ->
             end = std.sys.Clock.now() + 10_000_000_000
             while leech.status(t)?.state != .Seeding && std.sys.Clock.now() < end { let _ = run_both(mut seed, mut leech, "torrent_finished")? }
             let right = std.sys.Fs.read(to.join("t/two"))? == std.sys.Fs.read(from.join("t/two"))?
-            out = "${leech.status(t)?.state}, pieces ${had.count()} and ${has.count()}, ${if right { "right" } else { "WRONG" }}, ${(std.sys.Fs.list(to.path()) ?? []).len()} left in the folder"
+            out = "${leech.status(t)?.state}, pieces ${had.count()} and ${has.count()}, ${if right { "right" } else { "WRONG" }}, ${(std.sys.Fs.list(to.path()) ?? []).filter({ e => !e.name.ends_with(".notes") }).len()} left in the folder"
         }
     }
     out

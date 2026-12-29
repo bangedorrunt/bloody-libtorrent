@@ -41,8 +41,13 @@ pub struct Torrent {
     /// Calls of `set_file_priorities` whose job runs or waits, and those whose `Alert.FilePrio` waits for such a file.
     pub asked: u32 = 0
     pub owed: u32 = 0
+    /// Calls that came after an error. The disk hears of them once the torrent is resumed, and only then are they answered.
+    pub late: u32 = 0
     /// Files that are wanted again and may not have their place on the disk yet. Nobody can read them under their name.
     pub nameless: Vec<u32> = []
+    /// Wanted files that somebody put their own in the place of. For the disk and the picker they are skipped, and the torrent
+    /// isn't finished without them.
+    pub refused: Vec<u32> = []
     /// Whether the lanes were told last that it is finished. While such a file waits, the state does not say so.
     pub told_finished: bool = false
     /// Without its info dictionary, which is long: see `info`.
@@ -143,6 +148,8 @@ pub struct Torrent {
     pub checked: Option<(u32, btorrent.Bitfield)>
     /// Every piece has to be checked again before the torrent goes on.
     pub recheck: bool
+    /// A person asked for that, so the wanted files count as the torrent's, whoever made them.
+    pub mine: bool = false
     /// The first piece that a check still has to look at, while the torrent is paused.
     pub waits: Option<u32> = .None
     /// Where the check that goes on began.
@@ -197,6 +204,8 @@ pub struct Origin {
     pub have_pieces: Option<btorrent.Bitfield>
     pub verified_pieces: Option<btorrent.Bitfield>
     pub partial_pieces: Vec<btorrent.PartialPiece>
+    /// What the disk remembered of the files when it last had them.
+    pub known_files: Vec<u8>
     pub trees: Vec<btorrent.FileTree>
     pub root_certificate: str
     pub comment: str
@@ -212,7 +221,7 @@ fn Origin.of(p: btorrent.AddTorrent) -> Origin {
     Origin {
         part_file_dir: p.part_file_dir.clone(), dht_nodes: p.dht_nodes.clone(), peers: p.peers.clone(), banned_peers: p.banned_peers.clone(), ban_reason: p.ban_reason, max_uploads: p.max_uploads, max_connections: p.max_connections,
         total_uploaded: p.total_uploaded, total_downloaded: p.total_downloaded, last_download: p.last_download, last_upload: p.last_upload,
-        have_pieces: p.have_pieces.clone(), verified_pieces: p.verified_pieces.clone(), partial_pieces: p.partial_pieces.clone(), trees: p.trees.clone(), root_certificate: p.root_certificate.clone(),
+        have_pieces: p.have_pieces.clone(), verified_pieces: p.verified_pieces.clone(), partial_pieces: p.partial_pieces.clone(), known_files: p.known_files.clone(), trees: p.trees.clone(), root_certificate: p.root_certificate.clone(),
         comment: p.comment.clone(), created_by: p.created_by.clone(), created: p.created, tracker_complete: p.tracker_complete, tracker_incomplete: p.tracker_incomplete, tracker_downloaded: p.tracker_downloaded, tracker_id: p.tracker_id.clone(),
     }
 }
@@ -222,7 +231,7 @@ priv fn Origin.params(o: Origin, storage: btorrent.StorageMode) -> btorrent.AddT
     btorrent.AddTorrent {
         save_path: "", storage, part_file_dir: o.part_file_dir.clone(), dht_nodes: o.dht_nodes.clone(), max_uploads: o.max_uploads, max_connections: o.max_connections,
         total_uploaded: o.total_uploaded, total_downloaded: o.total_downloaded, last_download: o.last_download, last_upload: o.last_upload,
-        have_pieces: o.have_pieces.clone(), trees: o.trees.clone(), root_certificate: o.root_certificate.clone(),
+        have_pieces: o.have_pieces.clone(), known_files: o.known_files.clone(), trees: o.trees.clone(), root_certificate: o.root_certificate.clone(),
         comment: o.comment.clone(), created_by: o.created_by.clone(), created: o.created, tracker_complete: o.tracker_complete, tracker_incomplete: o.tracker_incomplete, tracker_downloaded: o.tracker_downloaded, tracker_id: o.tracker_id.clone(),
     }
 }
@@ -462,6 +471,32 @@ priv fn Torrent.file_count(t: Torrent) -> u64 { if t.metainfo is .Some(m) { m.la
 /// How much a piece of the torrent matters.
 fn Torrent.piece_priority(t: Torrent, piece: u32) -> btorrent.Priority { if t.pieces.is_empty() { btorrent.Priority.NORMAL } else { t.pieces[piece.to_u64()] } }
 
+/// The file priorities for the disk.
+fn Torrent.disk_priorities(t: Torrent) -> Vec<btorrent.Priority> {
+    let out = t.file_priorities.clone()
+    for f in t.refused { if f.to_u64() < out.len() { out[f.to_u64()] = btorrent.Priority.SKIP } }
+    out
+}
+
+/// Whether the piece has bytes for refused files and for no other that is wanted.
+fn Torrent.is_refused(t: Torrent, piece: u32) -> bool {
+    if t.refused.is_empty() { return false }
+    let .Some(m) = t.metainfo else { return false }
+    let refused = false
+    for x in m.layout.slices(piece.to_u64() * m.layout.piece_length.to_u64(), m.layout.piece_size(piece).to_u64()) {
+        if m.layout.files[x.file].pad { continue }
+        if t.refused.contains(x.file) { refused = true } else if t.file_priorities[x.file] != btorrent.Priority.SKIP { return false }
+    }
+    refused
+}
+
+/// Whether the torrent has a wanted file beside those.
+fn Torrent.wants_others(t: Torrent, than: Vec<u32>) -> bool {
+    let .Some(m) = t.metainfo else { return false }
+    for i in 0..m.layout.files.len() { if !m.layout.files[i].pad && m.layout.files[i].size > 0 && t.file_priorities[i] != btorrent.Priority.SKIP && !than.contains(i.to_u32()) { return true } }
+    false
+}
+
 /// Whether every piece matters the same, as in a torrent nobody chose files of.
 fn Torrent.is_even(t: Torrent) -> bool { t.pieces.is_empty() }
 
@@ -558,9 +593,9 @@ pub fn Torrent.seeds_unproven(t: Torrent) -> bool {
     if t.origin.have_pieces is .Some(_) { t.done.is_full() } else { true }
 }
 
-/// Every selected piece is done.
+/// Every selected piece is done, and no wanted file is refused.
 pub fn Torrent.is_finished(t: Torrent) -> bool {
-    if t.metainfo is .None { return false }
+    if t.metainfo is .None || !t.refused.is_empty() { return false }
     t.done.has_all(t.selected)
 }
 
@@ -574,7 +609,7 @@ pub fn Torrent.wants_nothing(t: Torrent) -> bool { t.is_finished() && !t.lacks_h
 /// The counter this torrent is in, one of the `Num...Torrents`.
 pub fn Torrent.gauge(t: Torrent) -> btorrent.Metric {
     if t.fault is .Some(_) { return .NumErrorTorrents }
-    let whole = t.metainfo is .Some(_) && t.done.is_full()
+    let whole = t.metainfo is .Some(_) && t.done.is_full() && t.refused.is_empty()
     if t.flags.paused {
         if !t.flags.auto_managed { return .NumStoppedTorrents }
         return if whole { .NumQueuedSeedingTorrents } else { .NumQueuedDownloadTorrents }
@@ -586,7 +621,7 @@ pub fn Torrent.gauge(t: Torrent) -> btorrent.Metric {
 /// a file waits for its place on the disk.
 pub fn Torrent.settled(t: Torrent) -> btorrent.State {
     let waits = !t.nameless.is_empty() && (t.asked > 0 || t.awaits is .Some(_) || t.fault is .Some(_))
-    if t.metainfo is .None { .DownloadingMetadata } else if waits { if (t.state == .Finished || t.state == .Seeding) && t.is_finished() { t.state } else { .Downloading } } else if t.done.is_full() { .Seeding } else if t.is_finished() { .Finished } else { .Downloading }
+    if t.metainfo is .None { .DownloadingMetadata } else if waits { if (t.state == .Finished || t.state == .Seeding) && t.is_finished() { t.state } else { .Downloading } } else if t.done.is_full() && t.refused.is_empty() { .Seeding } else if t.is_finished() { .Finished } else { .Downloading }
 }
 
 /// Puts a range of a file first: its missing pieces are due a tenth of a second apart, and reading
