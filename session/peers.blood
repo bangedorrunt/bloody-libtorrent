@@ -467,9 +467,10 @@ fn Session.unlist(mut s: Session, k: u64, how: btorrent.policy.Ended, now: u64) 
 fn Session.verdict(s: Session, k: u64, fault: Fault, operation: Operation) -> btorrent.policy.Ended {
     let link = s.links.list[k]
     if (link.torrent is .Some(id) && s.spot(id) is .Some(i) && !s.torrents[i].attached) || link.parted == .Some(Fault.of(.TorrentPaused)) {
-        // We hung up, to pause the torrent or to check its files, so a peer that answered before may be called at once after that.
+        // We hung up, to pause the torrent or to check its files, so a peer that answered before may be called at once after that. A look at the
+        // files can come right after a start, before anyone could answer.
         // When we go another way from now on, it would see both addresses right after each other.
-        return btorrent.policy.Ended { ours: link.id is .Some(_) && !s.rerouting }
+        return btorrent.policy.Ended { ours: (link.id is .Some(_) || fault == Fault.of(.StoppingTorrent)) && !s.rerouting }
     }
     if link.blameless { return btorrent.policy.Ended { never: true } }
     let again = link.id is .None && (link.again || link.outran)

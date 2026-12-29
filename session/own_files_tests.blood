@@ -530,3 +530,60 @@ test "a file that somebody replaces right after the start is found at resume, an
         }
     } }
 }
+
+/// Somebody replaces one of two files while the download is paused. Answers whether the other one is whole within ten seconds
+/// after that, with one peer that is called again only after a minute.
+priv fn goes_on_without(utp: bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+    let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
+    defer std.r#test.TempDir.close_quiet(move from)
+    let to = std.r#test.TempDir.with_prefix("btorrent-own")?
+    defer std.r#test.TempDir.close_quiet(move to)
+    let p = torrent_of(from.path(), [("t/one", 2_000_000), ("t/two", 1_000_000)], CreateOptions { format: .V1, piece_length: 32768 })?
+    let config = quiet()
+    config.settings.enable_outgoing_tcp = !utp
+    config.settings.enable_outgoing_utp = utp
+    let (seed, seed_lanes) = start(config.clone())?
+    defer seed_lanes.close()
+    scope {
+        let seed_work = fork { seed_lanes.run() }
+        defer seed_work.join_ok()
+        defer seed.stop()
+        let _ = seed.add(p.clone())?
+        while seed.listen_port() == 0 { let _ = seed.wait_alerts(1_000_000)? }
+        let (leech, lanes) = start(config)?
+        defer lanes.close()
+        scope {
+            let work = fork { lanes.run() }
+            defer work.join_ok()
+            defer leech.stop()
+            let q = p.clone()
+            q.have_pieces = .None
+            q.save_path = to.path()
+            q.peers = [std.sys.SocketAddr.localhost(seed.listen_port())]
+            q.download_limit = 1_500_000
+            let said: Vec<str> = []
+            let t = leech.add(q)?.torrent
+            // Pieces come in any order, so the second file has some of them by then.
+            work_until(mut seed, mut leech, t, 20, mut said)?
+            leech.pause(t)?
+            work_both(mut seed, mut leech, 5_000_000_000, "torrent_paused", mut said)?
+            swap_in("${to.path()}/t/two", .Another)?
+            leech.set_limits(t, 0, 0)?
+            leech.resume(t)?
+            let end = std.sys.Clock.now() + 10_000_000_000
+            let whole = false
+            while !whole && std.sys.Clock.now() < end {
+                work_both(mut seed, mut leech, 20_000_000, "", mut said)?
+                whole = true
+                for piece in 0u64..61 { if !leech.status(t)?.pieces.has(piece) { whole = false } }
+            }
+            whole && said_times(said, "file_error") == 1 && is_theirs("${to.path()}/t/two", .Another)
+        }
+    }
+}
+
+test "the other files go on at once when somebody replaced one during a pause, though min_reconnect_time is a minute" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for utp in [false, true] { assert (utp, goes_on_without(utp)?) == (utp, true) }
+    }
+}
