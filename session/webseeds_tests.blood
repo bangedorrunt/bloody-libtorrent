@@ -121,8 +121,7 @@ test "a file that one web server lacks comes from another" {
 test "a file that comes wrong from one web server comes from another, and the first keeps its other files" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = from_web(.V1, HERE, [btorrent.lane.Manner { spoil: .Some(0) }, btorrent.lane.Manner {}], Settings {})?
-        assert got.finished && got.wrong == []
-        assert got.seeds.len() == 2
+        assert (got.finished, got.wrong, got.seeds.len()) == (true, [], 2u64)
     }
 }
 

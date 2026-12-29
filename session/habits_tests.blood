@@ -232,7 +232,8 @@ priv fn watched() -> Vec<(u64, str)> {
     out
 }
 
-/// Downloads from the peers and answers the names of the counters that moved, or were above 0 for a while.
+/// Downloads from the peers and answers the names of the counters that moved, or were above 0 for a while. Only the first peer
+/// may be banned.
 priv fn moved_with(habits: [Habit], settings: Settings) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let to = std.r#test.TempDir.with_prefix("btorrent-habits")?
     defer std.r#test.TempDir.close_quiet(move to)
@@ -247,6 +248,7 @@ priv fn moved_with(habits: [Habit], settings: Settings) -> Vec<str> needs { std.
     let most: Vec<i64> = Vec.filled(Metric.all().len(), 0)
     let finished = false
     let parole = false
+    let innocent = false
     scope {
         let work = fork { lanes.run() }
         defer work.join_ok()
@@ -254,10 +256,19 @@ priv fn moved_with(habits: [Habit], settings: Settings) -> Vec<str> needs { std.
         let t = s.add(habit_torrent(to.path())?)?.torrent
         for p in peers { s.connect_peer(t, std.sys.SocketAddr.localhost(p.port))? }
         let end = std.sys.Clock.now() + 30_000 * MS
+        let turned = std.sys.Clock.now()
         // The last piece can end the download just before the disk has told who spoiled it.
         while (!finished || !s.torrents[0].trials.is_empty()) && std.sys.Clock.now() < end {
-            for a in s.wait_alerts(MS)? { if a.alert is .TorrentFinished { .. } { finished = true } }
-            turn_peers(mut peers, std.sys.Clock.now())
+            for a in s.wait_alerts(MS)? {
+                if a.alert is .TorrentFinished { .. } { finished = true }
+                if a.alert is .PeerDisconnected { peer, error, .. } && error == Fault.of(.PeerBanned) && peer.port() != peers[0].port { innocent = true }
+            }
+            // They send a block each millisecond. Windows ends the wait up to 15 ms late, and then they make up for it.
+            let now = std.sys.Clock.now()
+            turned = std.num.max(turned + MS, now - std.num.min(now, 20 * MS))
+            while turned < now { turn_peers(mut peers, turned); turned += MS }
+            turn_peers(mut peers, now)
+            turned = now
             for x in s.peers(t)? { if x.on_parole { parole = true } }
             let c = s.counters()
             for i in 0..most.len() { most[i] = std.num.max(most[i], c.all()[i]) }
@@ -267,6 +278,7 @@ priv fn moved_with(habits: [Habit], settings: Settings) -> Vec<str> needs { std.
     let out: Vec<str> = []
     if !finished { out.push("not finished") }
     if parole { out.push("on parole") }
+    if innocent { out.push("the wrong one was banned") }
     if most[Metric.PiecePickerRareLoops.index()] + most[Metric.PiecePickerRandStartLoops.index()] == 0 { out.push("no loop was counted") }
     for w in watched() { if most[w.0] > 0 { out.push(w.1.clone()) } }
     out
