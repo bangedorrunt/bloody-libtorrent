@@ -76,6 +76,7 @@ test "a download loses nothing while its lanes go from task to task" {
     }
 }
 
+@timeout(ms: 180000)
 test "lanes have one task at rest, one each under load, and one again after" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-rest")?
@@ -107,7 +108,8 @@ test "lanes have one task at rest, one each under load, and one again after" {
                 }
                 s.connect_peer(t, std.sys.SocketAddr.localhost(seed.listen_port()))?
                 let most: u32 = 0
-                let end = std.sys.Clock.now() + 20_000_000_000
+                // It takes half a minute on Windows.
+                let end = std.sys.Clock.now() + 150_000_000_000
                 while s.status(t)?.state != .Seeding && std.sys.Clock.now() < end {
                     let _ = seed.wait_alerts(500_000)?
                     let _ = s.wait_alerts(500_000)?
@@ -121,6 +123,7 @@ test "lanes have one task at rest, one each under load, and one again after" {
     }
 }
 
+@timeout(ms: 180000)
 test "lanes with uTP peers share a task again once a download is slow" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-slower")?
@@ -153,13 +156,15 @@ test "lanes with uTP peers share a task again once a download is slow" {
                     q.save_path = "${dir.path()}/to"
                     here.push(s.add(move q)?.torrent)
                 }
-                let end = std.sys.Clock.now() + 25_000_000_000
+                let end = std.sys.Clock.now() + 100_000_000_000
                 while s.fabric.with({ f => f.lane_tasks() }) == 1 && std.sys.Clock.now() < end {
                     let _ = seed.wait_alerts(500_000)?
                     let _ = s.wait_alerts(500_000)?
                 }
                 assert s.fabric.with({ f => f.lane_tasks() }) > 1
-                for t in there { seed.set_limits(t, 0, 1_500_000)? }
+                // Windows takes one datagram at a time, and at three times 1.5 MB/s that alone is much to do for a lane.
+                let slow: u64 = if std.os.target() is .Windows { 300_000 } else { 1_500_000 }
+                for t in there { seed.set_limits(t, 0, slow)? }
                 while s.fabric.with({ f => f.lane_tasks() }) > 1 && std.sys.Clock.now() < end {
                     let _ = seed.wait_alerts(1_000_000)?
                     let _ = s.wait_alerts(1_000_000)?

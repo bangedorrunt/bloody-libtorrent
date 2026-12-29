@@ -25,7 +25,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PASSING = os.path.join(HERE, "passing.txt")
-LIMIT = 120
+LIMIT = 400
 
 # What passing.txt has and macOS or Windows can't run, and why. It is left out there, and run.py says so.
 _NAME = "macOS' disk takes no file name that isn't UTF-8"

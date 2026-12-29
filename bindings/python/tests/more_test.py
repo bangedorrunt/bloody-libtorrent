@@ -248,7 +248,7 @@ class FixedTest(MoreTest):
         """No error has the same words whatever failed before, and on Windows they are those of Windows."""
         with self.assertRaises(OSError):
             os.stat("/no/such/file")
-        said = "The operation completed successfully" if os.name == "nt" else "Success"
+        said = "The operation completed successfully" if os.name == "nt" else os.strerror(0)
         self.assertEqual((lt.error_code().message(), lt.system_category().message(0)), (said, said))
         if os.name == "nt":
             self.assertEqual(lt.system_category().message(-1), "Unknown error (-1)")

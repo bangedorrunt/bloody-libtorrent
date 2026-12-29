@@ -13,18 +13,18 @@ btorrent is made for Linux on x86-64. This is what has been shown on the others:
 
 **The tests on a Mac:** `session/check/macos.sh` runs them. On 25 December 2026, 2,612 of 2,615 passed in one run with commit 9138d31, three repairs before 0.1.1. The 13 tests that came with those repairs were run there by themselves with 0.1.1, and all passed. The three that failed in the whole run:
 
-- "libtorrent's own Python tests pass on the module" fails because of `test_no_error`.
-- "libtorrent's C example builds and runs unchanged" ended with an I/O error, and passed 3 of 3 times by itself. It fails there now and then. Why isn't known.
-- "a piece that waits to be hashed while a move has the files is counted ..." found a counter at 0 instead of 1, and passed 3 of 3 times by itself. Why isn't known.
+- "libtorrent's own Python tests pass on the module" failed because `test_no_error` expected Linux's words for no error. Now it expects the system's.
+- "libtorrent's C example builds and runs unchanged" ended with an I/O error, and passed 3 of 3 times by itself. It failed there now and then. Why isn't known. `macos.sh` gives the Mac hundreds of addresses, and the example listens on all of them, so its two minutes may have run out. It has ten now, and names the call that failed.
+- "a piece that waits to be hashed while a move has the files is counted ..." found a counter at 0 instead of 1, and passed 3 of 3 times by itself. Its steps shared ten seconds, and on Linux it fails at the same place when those run out. Now each has its own time.
 
-In a run on the day before, with commit 91de5c7, "a lane that stops closes its peers because the session is closing" failed once. The test closes a connection right after it opens it. If the system hasn't finished the handshake by then, the other side never sees the connection. Dropping the first packet on Linux makes the test fail the same way, and the lane still closes its peers rightly. Whether that was the cause on the Mac isn't proven.
+In a run on the day before, with commit 91de5c7, "a lane that stops closes its peers because the session is closing" failed once. The test closes a connection right after it opens it. If the system hasn't finished the handshake by then, the other side never sees the connection. Dropping the first packet on Linux makes the test fail the same way, and the lane still closes its peers rightly. Whether that was the cause on the Mac isn't proven. The test now also stops a lane whose connection has arrived, and only there expects the other side to know of it.
 
 What can't work there says so in the script's last lines, with the reason: names that are not UTF-8, which the disk refuses, tests that build their own network on Linux, system calls that macOS lacks, and two tests of libtorrent that leave macOS out themselves. Nothing runs on real macOS or Windows by itself, so only a new run by hand would notice when that breaks.
 
-**The tests on Windows:** on 25 December 2026, 2,626 of 2,628 passed on Windows Server 2025 in one run with 0.1.1. The two that failed do so every time there:
+**The tests on Windows:** on 25 December 2026, 2,626 of 2,628 passed on Windows Server 2025 in one run with 0.1.1. The two that failed did so every time there:
 
-- "lanes have one task at rest, one each under load, and one again after" runs out of time, because its download takes longer there. With 100 s it passed 2 of 2 times.
-- "lanes with uTP peers share a task again once a download is slow" ends with four tasks. They didn't come back within 100 s either, at about 4.4 MB/s. 0.1.0 does the same. Why isn't known.
+- "lanes have one task at rest, one each under load, and one again after" runs out of time, because its download takes longer there. With 100 s it passed 2 of 2 times. It has 150 s now.
+- "lanes with uTP peers share a task again once a download is slow" ends with four tasks. They didn't come back within 100 s either, at about 4.4 MB/s. 0.1.0 did the same. On Linux the test fails the same way when each datagram is made to cost 40 µs more and all lanes share one socket, as on Windows. Then this speed keeps a lane busy for more than a tenth of its time, and so it stays apart. On Windows the test now slows the download down to a fifth of that.
 
 **A port that Windows denies** makes way for another. With a fifth of the ports held by another program, 80 of 80 sessions had a TCP port with commit 9138d31. With 0.1.0 it was 66 of 80.
 

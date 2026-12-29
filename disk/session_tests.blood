@@ -1706,7 +1706,7 @@ priv layer Halted(go: std.sync.Shared<std.sync.Atomic<bool>>, hold: std.sync.Sha
 
 /// Waits until the session counts `want`, and says whether it did in time.
 priv fn counts(mut s: Session, m: Metric, want: i64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
-    let end = std.sys.Clock.now() + 10_000_000_000
+    let end = std.sys.Clock.now() + 60_000_000_000
     while s.counters().get(m) != want && std.sys.Clock.now() < end { let _ = s.wait_alerts(1_000_000)? }
     s.counters().get(m) == want
 }
@@ -1744,7 +1744,7 @@ priv fn hash_that_waits() -> (Counters, Counters, State) needs { std.sys.TlsRoot
             defer go.with({ g => g.store(true, .Release) })
             defer hold.with({ g => g.store(false, .Release) })
             let t = s.add(p)?.torrent
-            let end = std.sys.Clock.now() + 10_000_000_000
+            let end = std.sys.Clock.now() + 60_000_000_000
             let line = loop {
                 if move (try std.sys.Net.accept_nonblocking(door)) is .Ok(l) { break move l }
                 if std.sys.Clock.now() > end { fail Error.of(.TimedOut) }
@@ -1789,14 +1789,23 @@ priv fn hash_that_waits() -> (Counters, Counters, State) needs { std.sys.TlsRoot
                 std.sys.Net.send(line, block)?
                 if n < 3 && !counts(mut s, .NumBlocksWritten, n.to_i64() + 1)? { fail Error.of(.TimedOut) }
             }
-            while !held.with({ g => g.load(.Acquire) }) && std.sys.Clock.now() < end { let _ = s.wait_alerts(1_000_000)? }
+            // What the counters say only means something once each step is done, so a slow system has to be told apart.
+            end = std.sys.Clock.now() + 60_000_000_000
+            while !held.with({ g => g.load(.Acquire) }) {
+                if std.sys.Clock.now() > end { fail Error.of(.TimedOut) }
+                let _ = s.wait_alerts(1_000_000)?
+            }
             s.move_storage(t, dir.join("new")?, .Replace)?
             // From now on the move waits for the write, and nobody else gets to the files.
-            while !taken(s, t) && std.sys.Clock.now() < end { let _ = s.wait_alerts(1_000_000)? }
+            while !taken(s, t) {
+                if std.sys.Clock.now() > end { fail Error.of(.TimedOut) }
+                let _ = s.wait_alerts(1_000_000)?
+            }
             hold.with({ g => g.store(false, .Release) })
             let _ = counts(mut s, .NumFencedHash, 1)?
             out.0 = s.counters()
             go.with({ g => g.store(true, .Release) })
+            end = std.sys.Clock.now() + 60_000_000_000
             while s.status(t)?.state != .Seeding && std.sys.Clock.now() < end { let _ = s.wait_alerts(1_000_000)? }
             out.1 = s.counters()
             out.2 = s.status(t)?.state
@@ -1805,6 +1814,7 @@ priv fn hash_that_waits() -> (Counters, Counters, State) needs { std.sys.TlsRoot
     out
 }
 
+@timeout(ms: 300000)
 test "a piece that waits to be hashed while a move has the files is counted, and no longer once it is done" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (during, after, state) = hash_that_waits()?

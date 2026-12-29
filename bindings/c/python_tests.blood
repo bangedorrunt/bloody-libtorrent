@@ -27,7 +27,7 @@ priv fn script(name: str, arguments: Vec<str>) needs { std.sys.Process, std.sys.
     c.args.push("python3")
     c.args.push("bindings/python/tests/$name")
     for a in arguments { c.args.push(a.clone()) }
-    c.timeout_ns = 600_000_000_000
+    c.timeout_ns = 850_000_000_000
     let o = std.sys.run_bytes(c, 1 << 24)?
     judge(name, o)?
 }

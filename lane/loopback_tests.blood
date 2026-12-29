@@ -268,6 +268,40 @@ test "a piece with one wrong byte fails its check" {
 /// the peer it should connect to heard from it. `said` has each answer of the lane in words.
 priv struct Openings { refused: u32 = 0, ports: Vec<btorrent.Transport> = [], reached: bool = false, faults: Vec<btorrent.Fault> = [], said: Vec<str> = [] }
 
+/// Has a lane call two peers, and tells it to stop once the one with TCP has its connection. Answers whether that one got it
+/// in time, and why the lane closed them.
+priv fn stops_connected() -> (bool, Vec<btorrent.Fault>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError } {
+    let target = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move target)
+    std.sys.Net.set_nonblocking(target, true)?
+    let address = std.sys.SocketAddr.localhost(std.sys.Net.local_port(target)?)
+    let side = Side.new()?
+    defer side.close()
+    let session = std.sys.Poll.open()?
+    let waker = session.waker(std.sys.WAKE_TOKEN)?
+    defer waker.release()
+    side.homes.put(Home.new(TORRENT, .V1(btorrent.Sha1Hash { bytes: [9; 20] }), btorrent.PeerId { bytes: [1; 20] }, .None))
+    side.tell([.Configure { settings: std.Box.new(btorrent.Settings {}) }, .Listen { address: std.sys.SocketAddr.localhost(free_port()?), transport: .Utp }])
+    side.tell([.Connect { peer: Peer { number: 0 }, torrent: TORRENT, address, transport: .Tcp, encrypt: false, fallback: .None, patience: 60_000_000_000 }, .Connect { peer: Peer { number: 1 }, torrent: TORRENT, address, transport: .Utp, encrypt: false, fallback: .None, patience: 60_000_000_000 }])
+    let reached = false
+    let lines = Vec.new_linear<std.os.Fd>()
+    scope {
+        let work = fork { side.run(waker) }
+        defer work.join_ok()
+        defer side.tell([.Stop])
+        let end = std.sys.Clock.now() + 20_000_000_000
+        while !reached && std.sys.Clock.now() < end {
+            // It stays open until the lane has stopped, or the lane would close it for that.
+            if move (try std.sys.Net.accept_nonblocking(target)) is .Ok(l) { lines.push_linear(move l); reached = true } else { std.sys.Clock.sleep(std.time.millis(1)) }
+        }
+    }
+    lines.drain_with({ move l => std.sys.Net.close_quiet(move l) })
+    let faults: Vec<btorrent.Fault> = []
+    while side.events.try_recv() is .Ok(batch) { for e in batch { if e is .Closed { fault, .. } { faults.push(fault.clone()) } } }
+    std.sys.Poll.close(mut session)?
+    (reached, faults)
+}
+
 /// Tells a lane to open four sockets, and answers how many it refused to open and how many it opened.
 priv fn refusals(settings: Option<btorrent.Settings>) -> (u32, u32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
     let o = openings(settings)?
@@ -327,10 +361,11 @@ test "a lane opens no socket before its settings came" {
 }
 
 test "a lane that stops closes its peers because the session is closing" {
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let closing = btorrent.Fault.of(.SessionIsClosing)
-        let o = openings(.Some(btorrent.Settings {}))?
-        assert o.reached && o.faults == [closing.clone(), closing]
+        // Right after it called them. Whether they still hear of it is up to the system.
+        assert openings(.Some(btorrent.Settings {}))?.faults == [closing.clone(), closing.clone()]
+        assert stops_connected()? == (true, [closing.clone(), closing])
     }
 }
 
