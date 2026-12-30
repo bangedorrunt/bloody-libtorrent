@@ -338,7 +338,8 @@ priv fn look_again(s: Store, file: u32, st: std.sys.Stat, was: Note, whole: bool
     let k = note_of(s, file)
     // Without a number it is a file that nobody can open right now.
     if k.state != .Made || k.id is .Some(_) && st.file_id() is .None { return .None }
-    clear_bit(s.dirty, file)
+    // One without a number gets another time when it closes, and is noted again then.
+    if k.id is .Some(_) { clear_bit(s.dirty, file) }
     let same = st.file_id() == k.id
     if st.len == 0 { fail gone(file) }
     // Its note stays as it is, so that the next start can tell.
@@ -408,7 +409,7 @@ priv fn look_now(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device
     tend_notes(s)
 }
 
-/// Notes the files that were written to, before they close.
+/// Notes the files that were written to. Call it right before they close.
 priv fn note_written(s: Store) needs { std.sys.Fs } {
     let all: Vec<(u32, Note)> = []
     for i in 0..s.layout.files.len() {
@@ -416,6 +417,8 @@ priv fn note_written(s: Store) needs { std.sys.Fs } {
         if !bit(s.dirty, file) || bit(s.parted, file) { continue }
         clear_bit(s.dirty, file)
         let was = note_of(s, file)
+        // Where files have no numbers, Windows sets their time when they close.
+        if was.id is .None { s.files.with { f => files_drop(f, s.id, file) } }
         let .Ok(.Some(st)) = try look_quickly(s, file) else { continue }
         if (try look_again(s, file, st, was, was.whole)) is .Ok(.Some(k)) { all.push((file, k)) }
     }
