@@ -1,0 +1,161 @@
+/// A film that plays while its blocks come from peers of very different speeds.
+namespace btorrent.picker
+
+/// A peer that sends what it was asked for in turn. What it began to send is on its way for `delay`.
+priv struct Sender {
+    rate: u64
+    delay: u64
+    /// From `slow_at` on it is `slower` times as slow for `slow_for`.
+    slow_at: u64
+    slow_for: u64
+    slower: u64
+    queue: Vec<Block> = []
+    asked_at: Vec<u64> = []
+    /// Bytes of the first block in `queue` that it has sent.
+    sent: u64 = 0
+    /// When each block on its way gets here, and when it was asked for.
+    way: Vec<(u64, Block, u64)> = []
+    /// What it sent in each of the last ten tenths of a second, which is the speed we know.
+    tenths: [u64; 10] = [0; 10]
+    /// The usual time to an answer.
+    answer: u64 = 0
+}
+
+priv const WATCHED: u64 = 40 * SECOND
+/// Milliseconds between two looks at everything.
+priv const STEP: u64 = 10
+
+priv fn Sender.speed(s: Sender) -> u64 {
+    let n: u64 = 0
+    for x in s.tenths { n += x }
+    n
+}
+
+/// Plays a film of 1 MB/s for `WATCHED`, or to its end. The peers send `speed` bytes a second together, one up to 32 times as
+/// much as another, and each is `slower` for a while. Answers how many milliseconds the film stood still after its start,
+/// and how many steps the picker took to have late blocks sent by others.
+priv fn film(seed: u64, peers: u32, speed: u64, slower: u64, pieces: u32) -> (u64, u64) fails { btorrent.Fault } {
+    let rng = std.rand.seeded(seed)
+    let p = Picker.new(pieces.to_u64() * 262144, 262144, seed)?
+    p.rules.relieves = true
+    p.rules.sequential = true
+    let all: Vec<Sender> = []
+    let weights: Vec<u64> = []
+    let sum: u64 = 0
+    for _ in 0..peers {
+        let w = 1u64 << rng.below(6)
+        weights.push(w)
+        sum += w
+    }
+    for i in 0u32..peers {
+        assert p.peer_joined(peer(i + 1), btorrent.Bitfield.full(pieces.to_u64()))
+        all.push(Sender { rate: speed * weights[i.to_u64()] / sum, delay: (20 + rng.below(180)) * MS, slow_at: SECOND * 3 + rng.below(WATCHED / SECOND) * SECOND, slow_for: (3 + rng.below(12)) * SECOND, slower })
+    }
+    let due: Vec<u32> = []
+    let (read, still, plays) = (0u64, 0u64, false)
+    let now = SECOND
+    while now < SECOND + WATCHED {
+        let next = (read / 262144).to_u32()
+        if now % (100 * MS) == 0 {
+            let ahead = std.num.clamp(read * 4, 1048576, 8 * 1048576) / 262144
+            for d in due { if d < next || d.to_u64() >= next.to_u64() + 4 + ahead { p.clear_deadline(d) } }
+            due.clear()
+            p.pieces.set_range(next, pieces - 1)
+            let k: u64 = 0
+            for i in next..std.num.min(next + 4 + ahead.to_u32(), pieces) {
+                if p.pieces.has(i) { continue }
+                if p.set_deadline(i, now + k * 100 * MS) { due.push(i) }
+                k += 1
+            }
+            for i in 0..all.len() {
+                for j in 0u64..9 { all[i].tenths[9 - j] = all[i].tenths[8 - j] }
+                all[i].tenths[0] = 0
+            }
+        }
+        let given: Vec<(btorrent.lane.Peer, btorrent.lane.Lease)> = []
+        p.rush(now, mut given)
+        for i in 0..all.len() {
+            let known = all[i].speed()
+            let target = std.num.clamp(known * 3 / 16384, if all[i].answer == 0 { 16 } else { 2 }, 500).to_u32()
+            let owed = p.asked(peer(i.to_u32() + 1))
+            if owed <= target + target / 2 {
+                let out: Vec<btorrent.lane.Lease> = []
+                let _ = p.lease(peer(i.to_u32() + 1), PeerView { rate: known, round_trip: all[i].answer }, target * 2 - owed, now, mut out)
+                for l in out { given.push((peer(i.to_u32() + 1), l)) }
+            }
+        }
+        for c in cancels(mut p) {
+            let s = c.0.number.to_u64() - 1
+            let (q, at): (Vec<Block>, Vec<u64>) = ([], [])
+            for i in 0..all[s].queue.len() {
+                let b = all[s].queue[i]
+                if (i > 0 || all[s].sent == 0) && b.piece == c.1.piece && b.block >= c.1.first && b.block < c.1.first + c.1.count { continue }
+                q.push(b)
+                at.push(all[s].asked_at[i])
+            }
+            all[s].queue = move q
+            all[s].asked_at = move at
+        }
+        for (who, l) in given {
+            let s = who.number.to_u64() - 1
+            for b in l.first..l.first + l.count {
+                all[s].queue.push(Block { piece: l.piece, block: b })
+                all[s].asked_at.push(now + all[s].delay)
+            }
+        }
+        now += STEP * MS
+        for i in 0..all.len() {
+            let rate = if now >= all[i].slow_at && now < all[i].slow_at + all[i].slow_for { all[i].rate / all[i].slower } else { all[i].rate }
+            all[i].sent += rate * STEP / 1000
+            while all[i].queue.len() > 0 && all[i].asked_at[0] <= now && all[i].sent >= 16384 {
+                all[i].sent -= 16384
+                let b = all[i].queue[0]
+                let at = all[i].asked_at[0]
+                let _ = all[i].queue.try_remove(0)
+                let _ = all[i].asked_at.try_remove(0)
+                all[i].way.push((now + all[i].delay / 2, b, at - all[i].delay))
+            }
+            if all[i].queue.is_empty() || all[i].asked_at[0] > now { all[i].sent = 0 }
+            while all[i].way.len() > 0 && all[i].way[0].0 <= now {
+                let (_, b, at) = all[i].way[0]
+                let _ = all[i].way.try_remove(0)
+                all[i].tenths[0] += 16384
+                let took = now - at
+                all[i].answer = if all[i].answer == 0 { took } else { (all[i].answer * 9 + took) / 10 }
+                if has_block(p.members[i].asked, b.piece, b.block) {
+                    p.arrived(peer(i.to_u32() + 1), run_of(b.piece, b.block, 1), now)
+                    if p.pieces.is_complete(b.piece) && !p.pieces.has(b.piece) { p.passed(b.piece, now) }
+                }
+            }
+        }
+        if !plays {
+            plays = p.pieces.has(0) && p.pieces.has(1) && p.pieces.has(2) && p.pieces.has(3)
+            continue
+        }
+        if read / 262144 >= pieces.to_u64() { break }
+        if p.pieces.has((read / 262144).to_u32()) { read += STEP * 1000 } else { still += STEP }
+    }
+    p.check()
+    (still, p.relief_steps)
+}
+
+/// The numbers are the same in every run. They change only with the picker, or with what `film` says of peers.
+test "a film hardly stops while some of its peers send late" {
+    // Twelve peers that together send twice what the film needs. It is 14 s in 20 films, and 28 s when a quick peer
+    // begins later pieces before it sends the late blocks of the next ones.
+    let still: u64 = 0
+    for seed in 1u64..21 { still += film(seed, 12, 2 * MB, 20, 800)?.0 }
+    assert still < 20_000
+    // Sixty that send three times as much. It is 2 s in 6 films, and 10 s when they keep long queues while a piece is
+    // late.
+    still = 0
+    for seed in 8u64..14 { still += film(seed, 60, 3 * MB, 20, 800)?.0 }
+    assert still < 5000
+}
+
+test "at the end of a film with many peers the late blocks take little work" {
+    let steps: u64 = 0
+    for seed in 1u64..4 { steps += film(seed, 20, 2_500_000, 20, 150)?.1 }
+    // It is 106,000, and 2 million when each peer looks for itself.
+    assert steps < 500_000
+}
