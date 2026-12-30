@@ -384,6 +384,55 @@ test "files that were there before the torrent are taken over, also when it star
     }
 }
 
+/// A disk whose files have no number, as exFAT and FAT32 on Windows.
+priv layer Numberless: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { without_number(std.sys.Fs.stat(path)?) }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } { without_number(std.sys.Fs.stat_fd(fd)?) }
+    ..
+}
+
+priv fn without_number(st: std.sys.Stat) -> std.sys.Stat {
+    let out = st
+    out.inode = 0
+    out.inode_hi = 0
+    out
+}
+
+test "a file that had only just begun before an update goes on where files have no numbers, and after a recheck" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } {
+        let data = sample(200_000, 3)
+        let l = layout_of(65536, [("film", 200_000)])
+        let m = torrent_of(l.clone(), data)
+        let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        for way in 0u32..3 {
+            // The earlier version was stopped after the first block.
+            let folder = "${dir.path()}/$way"
+            std.sys.Fs.make_dir_all(folder)?
+            let b = Vec.filled(200_000, 0u8)
+            for i in 0u64..16384 { b[i] = data[i] }
+            std.sys.Fs.write("$folder/film", b)?
+            let known: Vec<u8> = []
+            // It starts once more before anything came, or a person asks for a recheck.
+            for start in 0u32..(if way == 1 { 2 } else { 1 }) {
+                let s = Store.open(disk, l.clone(), folder, Options { known })?
+                defer quit(move s)
+                let r = if start == 0 { Resume { have: .Some(btorrent.Bitfield.new(4)) } } else { Resume { have: .Some(s.pieces()) } }
+                let got = s.perform(.Load { resume: r, metainfo: m.clone(), tasks: 1 })
+                assert (way, start, got is .Loaded { taken, failure, .. } && failure.is_none() && taken.is_empty()) == (way, start, true)
+                if way == 2 { let _ = s.perform(.Check { metainfo: m.clone(), tasks: 1, from: 0 }) }
+                known = s.known_files()
+                if way == 1 && start == 0 { s.release()?; continue }
+                for p in 0u32..4 { let at = p.to_u64() * 65536; s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; s.confirm(p)?; s.passed(p) }
+                s.release()?
+            }
+            assert std.sys.Fs.read("$folder/film")? == data
+        }
+    } }
+}
+
 test "a file that somebody makes just before the disk takes up space for one stays as it is" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let disk = Disk.new(btorrent.Settings {})

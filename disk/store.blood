@@ -222,13 +222,7 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs, btorrent.device.D
         // One that cannot be looked at may well be there.
         let .Ok(there) = try look_past_deleted(s, x.file) else { continue }
         let why = gone(x.file)
-        if there is .Some(found) {
-            let st = found
-            // Some file systems on Windows set the time of a file that was written to only when it closes.
-            if whole && std.os.windows() && st.file_id().is_some() {
-                s.files.with { f => files_drop(f, s.id, x.file) }
-                if (try look_at(s, x.file)) is .Ok(.Some(now)) && now.file_id() == st.file_id() { st = now }
-            }
+        if there is .Some(st) {
             tell(s, x.file)
             match (try look_again(s, x.file, st, was, whole)) {
                 .Ok(k) => { if k is .Some(k) { seen.push((x.file, k)) }; continue }
