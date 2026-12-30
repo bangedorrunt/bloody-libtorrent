@@ -44,9 +44,15 @@ priv fn own_bytes(o: Own) -> Vec<u8> { Vec.filled(if o is .Shorter | .OverShorte
 
 priv fn is_theirs(path: str, o: Own) -> bool needs { std.sys.Fs } { (std.sys.Fs.read(path) ?? []) == own_bytes(o) }
 
-/// It waits a little first. A file system keeps times in steps of some milliseconds, and nobody is as quick as that.
+/// Waits until a file that changes has another time. File systems keep times in steps of some milliseconds, FAT32 in steps of two
+/// seconds, and nobody is as quick as that.
+priv fn let_time_pass(path: str) needs { std.sys.Fs, std.sys.Clock } {
+    let coarse = if (try std.sys.Fs.stat(path)) is .Ok(st) { st.modified.ns % 10_000_000 == 0 } else { false }
+    std.sys.Clock.sleep(std.time.millis(if coarse { 4200 } else { 20 }))
+}
+
 priv fn swap_in(path: str, o: Own) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    std.sys.Clock.sleep(std.time.millis(20))
+    let_time_pass(path)
     if o is .Over | .OverShorter && std.sys.Fs.exists(path)? {
         let fd = std.sys.Fs.open(path, .ReadWrite)?
         defer std.sys.Fs.close_quiet(move fd)
@@ -289,6 +295,7 @@ priv fn taken_back(theirs: bool, alone: bool) -> str needs { std.sys.Net, std.sy
         q.file_priorities = [if alone { Priority.SKIP } else { Priority.NORMAL }, Priority.NORMAL]
         for again in [false, true] {
             if again && theirs { swap_in(two, .Another)? } else if again {
+                let_time_pass(two)
                 let was = std.sys.Fs.stat(two)?
                 let fd = std.sys.Fs.open(two, .ReadWrite)?
                 defer std.sys.Fs.close_quiet(move fd)
@@ -422,6 +429,7 @@ test "resume data tells whose files they are, also without the notes on disk" {
                 }
                 if again { continue }
                 for e in std.sys.Fs.list(to.path())? { if e.name.ends_with(".notes") { std.sys.Fs.remove("${to.path()}/${e.name}")? } }
+                let_time_pass(two)
                 // Of the same size, so nothing but what is known of the file can tell.
                 std.sys.Fs.write("$two.new", Vec.filled(1_000_000, 90u8))?
                 std.sys.Fs.rename("$two.new", two)?

@@ -528,14 +528,14 @@ test "reading leaves the time a file was last read alone when asked to" {
         let dir = std.r#test.TempDir.with_prefix("btorrent-device")?
         defer std.r#test.TempDir.close_quiet(move dir)
         std.sys.Fs.write(dir.join("a")?, b"held".to_vec())?
-        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: 1_000_000_000_000 } }
+        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: 950_400_000_000_000_000 } }
         std.sys.Fs.set_times(dir.join("a")?, old, old)?
         let fd = std.sys.Fs.open(dir.join("a")?, .Read)?
         defer std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
         Device.skip_access_time(fd)?
         let got = std.bytes.Bytes.new()
         assert std.sys.Fs.read_at(fd, 0, 4, mut got)? == 4
-        assert last_read(fd)? == 1000
+        assert last_read(fd)? == 950_400_000
     }
 }
 
@@ -577,7 +577,8 @@ test "with no_atime_storage a torrent's file keeps the time it was last read" {
         let dir = std.r#test.TempDir.with_prefix("btorrent-device")?
         defer std.r#test.TempDir.close_quiet(move dir)
         std.sys.Fs.write(dir.join("a")?, b"held".to_vec())?
-        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: 1_000_000_000_000 } }
+        // The start of a day in 2000. FAT32 begins in 1980, and keeps only the day when a file was last read.
+        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: 950_400_000_000_000_000 } }
         for keep in [true, false] {
             std.sys.Fs.set_times(dir.join("a")?, old, old)?
             let l = btorrent.FileLayout.new("t", 16)
@@ -592,7 +593,7 @@ test "with no_atime_storage a torrent's file keeps the time it was last read" {
             let fd = std.sys.Fs.open(dir.join("a")?, .Read)?
             defer std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
             // A file system can be told never to note the time, so only the first half says anything.
-            assert !keep || last_read(fd)? == 1000
+            assert !keep || last_read(fd)? == 950_400_000
         }
     }
 }

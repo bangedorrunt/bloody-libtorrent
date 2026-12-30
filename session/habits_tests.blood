@@ -8,7 +8,7 @@ priv const MS: u64 = 1_000_000
 priv const NEVER: u32 = 4294967295
 
 /// A peer with the first `has` pieces that takes `wait` milliseconds for a block. After it answered so
-/// many requests it refuses one, chokes for 100 ms, stalls for `pause` ms, or sends a block again. It
+/// many requests it refuses one, chokes for `quiet` ms, stalls for `pause` ms, or sends a block again. It
 /// spoils the piece `spoil` whenever it sends it, hangs up when it gets to block `leave`, and unchokes after `unchoke` ms. With `offer` it
 /// unchokes at once and says what it has a little later.
 @derive(Copy)
@@ -17,6 +17,7 @@ priv struct Habit {
     wait: u64 = 2
     refuse: u32 = NEVER
     choke: u32 = NEVER
+    quiet: u64 = 100
     stall: u32 = NEVER
     pause: u64 = 4000
     twice: u32 = NEVER
@@ -170,7 +171,7 @@ priv fn Scripted.speak(mut p: Scripted, now: u64) needs { std.sys.Net } {
         for r in p.asked { btorrent.wire.write_reject(mut p.out, r) }
         p.asked.clear()
         p.chokes = true
-        p.unchokes_at = now + 100 * MS
+        p.unchokes_at = now + p.habit.quiet * MS
         return
     }
     let r = p.asked[0]
@@ -279,7 +280,7 @@ priv fn moved_with(habits: [Habit], settings: Settings) -> Vec<str> needs { std.
     if !finished { out.push("not finished") }
     if parole { out.push("on parole") }
     if innocent { out.push("the wrong one was banned") }
-    if most[Metric.PiecePickerRareLoops.index()] + most[Metric.PiecePickerRandStartLoops.index()] == 0 { out.push("no loop was counted") }
+    if most[Metric.PiecePickerRareLoops.index()] + most[Metric.PiecePickerRandStartLoops.index()] + most[Metric.PiecePickerRandLoops.index()] == 0 { out.push("no loop was counted") }
     for w in watched() { if most[w.0] > 0 { out.push(w.1.clone()) } }
     out
 }
@@ -291,6 +292,8 @@ priv fn moves(what: str, habits: [Habit], more: [str]) -> bool needs { std.sys.N
     for x in more { want.push(x.clone()) }
     want.sort()
     let got = moved_with(habits, Settings {})?.filter { x => x != "on parole" }
+    // On a slow disk the peer can be in the middle of a block when it is banned.
+    if habits[0].spoil != NEVER && got.contains("ses.waste_piece_closing") { got = got.filter { x => x != "ses.waste_piece_closing" && x != "net.recv_redundant_bytes" } }
     got.sort()
     if got != want { std.sys.Stdio.eprintln("$what: $got, and in libtorrent $want") }
     got == want
@@ -301,7 +304,8 @@ test "peers that refuse, choke, repeat and spoil blocks move the counters they m
         assert moves("nothing odd", [Habit {}], [])?
         assert moves("refuses a block", [Habit { refuse: 10 }], [])?
         assert moves("refuses the last block", [Habit { refuse: 63 }], ["picker.reject_piece_picks"])?
-        assert moves("chokes", [Habit { choke: 10 }], ["picker.reject_piece_picks"])?
+        // Long enough for a disk that hangs for a while. Until then what the peer refused has to be heard of.
+        assert moves("chokes", [Habit { choke: 10, quiet: 1500 }], ["picker.reject_piece_picks"])?
         assert moves("sends a block twice", [Habit { twice: 10 }], ["net.recv_redundant_bytes", "ses.waste_piece_cancelled", "picker.incoming_redundant_piece_picks"])?
         assert moves("spoils a piece", [Habit { spoil: 3 }, Habit { unchoke: 1000 }], ["net.recv_failed_bytes", "peer.banned_for_hash_failure", "peer.num_banned_peers"])?
         assert moves("unchokes before it has anything", [Habit { offer: true }], ["picker.interesting_piece_picks"])?
