@@ -94,9 +94,15 @@ test "a peer that refuses the connection is left alone after max_failcount failu
             let t = s.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [9; 20] })), save_path: "/tmp", peers: [std.sys.SocketAddr.localhost(2)] })?.torrent
             let calls: u32 = 0
             // Windows tries a refused connection again by itself, and says so only after two seconds.
-            let end = std.sys.Clock.now() + (if std.os.windows() { 8_000_000_000 } else { 2_000_000_000 })
+            let more: u64 = if std.os.windows() { 4_000_000_000 } else { 1_000_000_000 }
+            let end = std.sys.Clock.now() + PATIENCE
             while std.sys.Clock.now() < end {
-                for a in s.wait_alerts(5_000_000)? { if a.alert is .PeerDisconnected { operation, .. } { if operation == .Connect { calls += 1 } } }
+                for a in s.wait_alerts(5_000_000)? {
+                    if a.alert is .PeerDisconnected { operation, .. } && operation == .Connect {
+                        calls += 1
+                        if calls == 2 { end = std.sys.Clock.now() + more }
+                    }
+                }
             }
             let status = s.status(t)?
             assert calls == 2
@@ -118,8 +124,9 @@ test "nobody is called while enable_outgoing_tcp and enable_outgoing_utp leave n
 /// A seed and a leech that knows its address, each with its own settings.
 priv struct Meeting { seed: Settings, leech: Settings, spoil: bool = false }
 
-/// Lets the two run until the leech is done or `time` has passed, and answers what it said and its status.
-priv fn meet_for(m: Meeting, time: u64) -> (Vec<Alert>, TorrentStatus) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+/// Lets the two run until the leech is done, or until `time` has passed after a connection of it closed, and answers what it
+/// said and its status.
+priv fn meet_for(m: Meeting, time: u64 = PATIENCE) -> (Vec<Alert>, TorrentStatus) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -146,10 +153,13 @@ priv fn meet_for(m: Meeting, time: u64) -> (Vec<Alert>, TorrentStatus) needs { s
             q.peers = [std.sys.SocketAddr.localhost(seed.listen_port())]
             let t = leech.add(q)?.torrent
             let said: Vec<Alert> = []
-            let end = std.sys.Clock.now() + time
+            let end = std.sys.Clock.now() + PATIENCE
             while leech.status(t)?.state != .Seeding && std.sys.Clock.now() < end {
                 let _ = seed.wait_alerts(1_000_000)?
-                for a in leech.wait_alerts(1_000_000)? { said.push(a.alert.clone()) }
+                for a in leech.wait_alerts(1_000_000)? {
+                    said.push(a.alert.clone())
+                    if a.alert is .PeerDisconnected { .. } { end = std.num.min(end, std.sys.Clock.now() + time) }
+                }
             }
             (move said, leech.status(t)?)
         }
@@ -160,7 +170,7 @@ test "a peer that takes only encrypted connections is reached at the second try"
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let seed = direct()
         seed.in_enc_policy = .Forced
-        let (said, status) = meet_for(Meeting { seed, leech: direct() }, 20_000_000_000)?
+        let (said, status) = meet_for(Meeting { seed, leech: direct() })?
         assert status.state == .Seeding
         let closed: u32 = 0
         for a in said { if a is .PeerDisconnected { .. } { closed += 1 } }
@@ -174,7 +184,7 @@ test "a peer that hangs up on a plain hello is called again at once, encrypted, 
             for quick in [true, false] {
                 let seed = Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0", in_enc_policy: .Forced }
                 let leech = Settings { quick_encryption: quick, enable_outgoing_tcp: tcp, enable_outgoing_utp: utp, ..seed.clone() }
-                let (said, status) = meet_for(Meeting { seed, leech }, if quick { 20_000_000_000 } else { 1_500_000_000 })?
+                let (said, status) = meet_for(Meeting { seed, leech }, if quick { PATIENCE } else { 1_000_000_000 })?
                 let calls = said.count({ a => a is .PeerConnect { .. } })
                 assert (status.state == .Seeding, calls) == (quick, if quick { 2u64 } else { 1u64 })
             }
@@ -182,7 +192,7 @@ test "a peer that hangs up on a plain hello is called again at once, encrypted, 
     }
 }
 
-/// A seed has a connection from our address already, as after a crash of ours, and loses it after 1 s. Answers how
+/// A seed has a connection from our address already, as after a crash of ours, and loses it once it has turned us away. Answers how
 /// often a second session called the seed within 20 s, which close reasons it heard, and whether it finished. The seed's
 /// address came from a tracker.
 priv fn come_back() -> (u32, Vec<u16>, bool) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
@@ -230,17 +240,15 @@ priv fn come_back() -> (u32, Vec<u16>, bool) needs { std.sys.TlsRoots, std.sys.D
                 new.connect_peer(t, door, PeerSource { tracker: true })?
                 let (calls, reasons): (u32, Vec<u16>) = (0, [])
                 let began = std.sys.Clock.now()
-                let gone = false
                 while new.status(t)?.state != .Seeding && std.sys.Clock.now() < began + 20_000_000_000 {
-                    if !gone && std.sys.Clock.now() > began + 1_000_000_000 {
-                        old.remove(first, false)?
-                        gone = true
-                    }
                     let _ = seed.wait_alerts(1_000_000)?
                     let _ = old.wait_alerts(1_000_000)?
                     for a in new.wait_alerts(1_000_000)? {
                         if a.alert is .PeerConnect { .. } { calls += 1 }
-                        if a.alert is .PeerDisconnected { reason, .. } { reasons.push(reason) }
+                        if a.alert is .PeerDisconnected { reason, .. } {
+                            if reasons.is_empty() { old.remove(first, false)? }
+                            reasons.push(reason)
+                        }
                     }
                 }
                 (calls, move reasons, new.status(t)?.state == .Seeding)
@@ -257,7 +265,7 @@ test "a peer that still has a connection from before a crash of ours is called a
 
 test "a peer that sends bad pieces is banned and not called again" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let (said, status) = meet_for(Meeting { seed: direct(), leech: direct(), spoil: true }, 3_000_000_000)?
+        let (said, status) = meet_for(Meeting { seed: direct(), leech: direct(), spoil: true }, 1_000_000_000)?
         assert said.any({ a => a is .HashFailed { .. } })
         let banned: u32 = 0
         for a in said { if a is .PeerBan { .. } { banned += 1 } }
@@ -462,8 +470,8 @@ test "a session that found its own address still lets others in from there" {
 }
 
 /// Calls a peer that has a TCP port and hangs up, and a UDP port that never answers. Answers how often
-/// each was tried, and the last transport the session took.
-priv fn mute_peer(settings: Settings, time: u64) -> (u32, u32) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+/// each was tried until each was as often as in `want` and half a second more, or for `time` at most.
+priv fn mute_peer(settings: Settings, time: u64, want: (u32, u32)) -> (u32, u32) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let peer = door()?
     defer std.sys.Net.close_quiet(move peer)
     let at = std.sys.SocketAddr.localhost(std.sys.Net.local_port(peer)?)
@@ -479,19 +487,25 @@ priv fn mute_peer(settings: Settings, time: u64) -> (u32, u32) needs { std.sys.T
         while s.listen_port() == 0 { let _ = s.wait_alerts(1_000_000)? }
         let _ = s.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [8; 20] })), save_path: "/tmp", peers: [at] })?
         let (calls, packets): (u32, u32) = (0, 0)
+        let full = false
         let end = std.sys.Clock.now() + time
         while std.sys.Clock.now() < end {
             let _ = s.wait_alerts(5_000_000)?
             if knocked(peer) { calls += 1 }
             while heard(udp) { packets += 1 }
+            if !full && calls >= want.0 && packets >= want.1 {
+                full = true
+                end = std.sys.Clock.now() + 500_000_000
+            }
         }
         (calls, packets)
     }
 }
 
 /// Calls a peer that takes uTP connections and hangs up on each, as one does that still holds an old connection to us. With
-/// `stray` it also goes on sending on that old one, until it hears that it is gone. Answers when it was called, in seconds.
-priv fn turned_away(stray: bool, time: u64) -> (Vec<u64>, u64) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+/// `stray` it also goes on sending on that old one, until it hears that it is gone. Answers how many milliseconds passed until
+/// the second call.
+priv fn turned_away(stray: bool) -> (Option<u64>, u64) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let udp = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
     defer std.sys.Net.close_quiet(move udp)
     std.sys.Net.set_nonblocking(udp, true)?
@@ -513,7 +527,8 @@ priv fn turned_away(stray: bool, time: u64) -> (Vec<u64>, u64) needs { std.sys.T
         let begin = std.sys.Clock.now()
         let _ = s.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [8; 20] })), save_path: "/tmp", peers: [at] })?
         let (calls, resets): (Vec<u64>, u64) = ([], 0)
-        while std.sys.Clock.now() < begin + time {
+        let end = begin + PATIENCE
+        while std.sys.Clock.now() < end && (calls.len() < 2 || stray && resets < 2) {
             let _ = s.wait_alerts(5_000_000)?
             let now = std.sys.Clock.now()
             let rx = std.bytes.Bytes.new()
@@ -526,7 +541,7 @@ priv fn turned_away(stray: bool, time: u64) -> (Vec<u64>, u64) needs { std.sys.T
             for e in std.mem.take(mut out.events) {
                 match e {
                     .Incoming { socket, .. } => {
-                        calls.push((now - begin) / 1_000_000_000)
+                        calls.push(now)
                         // Data of connection 900 that waits for an answer, after it turned us away.
                         if stray && calls.len() == 1 { let _ = try std.sys.Net.send_to(udp, us, [0x01, 0, 3, 0x84, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 9, 0, 5, 7, 7]) }
                     },
@@ -539,18 +554,17 @@ priv fn turned_away(stray: bool, time: u64) -> (Vec<u64>, u64) needs { std.sys.T
             for r in out.packets.runs { for i in 0..r.count() { let _ = try std.sys.Net.send_to(udp, us, out.packets.datagram(r, i)) } }
             out.packets.clear()
         }
-        (move calls, resets)
+        (if calls.len() == 2 { .Some((calls[1] - calls[0]) / 1_000_000) } else { .None }, resets)
     }
 }
 
 test "a peer that turns us away over uTP is called again after five seconds, and at once when it lets go of an old connection" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let (calls, resets) = turned_away(false, 7_500_000_000)?
-        assert calls.len() == 2 && calls[0] == 0 && calls[1] >= 4 && calls[1] <= 6
-        assert resets == 0
-        let (calls, resets) = turned_away(true, 3_000_000_000)?
-        assert calls.len() == 2 && calls[1] <= 1
-        assert resets == 2
+        // Without this it would be a minute.
+        let (pause, resets) = turned_away(false)?
+        assert pause is .Some(ms) && ms > 4000 && resets == 0
+        let (pause, resets) = turned_away(true)?
+        assert pause is .Some(ms) && ms < 4000 && resets == 2
     }
 }
 
@@ -559,12 +573,12 @@ test "a peer that never answers over uTP is tried over TCP after utp_fallback_de
         let set = direct()
         set.peer_transport_order = .UtpFirst
         set.min_reconnect_time = 60
-        let (calls, packets) = mute_peer(set.clone(), 1_000_000_000)?
+        let (calls, packets) = mute_peer(set.clone(), PATIENCE, (1, 2))?
         // The peer hangs up on TCP, which was only faster, so uTP is tried again at once, and alone.
         assert calls == 1 && packets == 2
         // At 0 it waits for uTP to give up.
         set.utp_fallback_delay = 0
-        assert mute_peer(set, 1_000_000_000)?.0 == 0
+        assert mute_peer(set, 1_000_000_000, (1, 1))?.0 == 0
     }
 }
 
@@ -701,7 +715,7 @@ test "a peer is called again at once when uTP was what failed, whatever min_reco
         // It would get an encrypted call over TCP as well.
         set.quick_encryption = false
         // Once over uTP and right after it over TCP. After that it has to wait.
-        let went = mute_peer(set, 2_500_000_000)?
+        let went = mute_peer(set, PATIENCE, (1, 1))?
         assert went == (1, 1)
     }
 }

@@ -42,8 +42,15 @@ test "a torrent only for I2P takes nobody else, unless others are allowed too" {
             let t = s.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [3; 20] })), save_path: "/tmp", peers: [at], flags: TorrentFlags { i2p_torrent: true } })?.torrent
             s.connect_peer(t, at)?
             let blocked: u32 = 0
-            let end = std.sys.Clock.now() + 1_000_000_000
-            while std.sys.Clock.now() < end { for a in s.wait_alerts(20_000_000)? { if a.alert is .PeerBlocked { reason: .I2pMixed, .. } { blocked += 1 } } }
+            let end = std.sys.Clock.now() + 10_000_000_000
+            while std.sys.Clock.now() < end {
+                for a in s.wait_alerts(20_000_000)? {
+                    if a.alert is .PeerBlocked { reason: .I2pMixed, .. } {
+                        blocked += 1
+                        if blocked == 2 { end = std.sys.Clock.now() + 300_000_000 }
+                    }
+                }
+            }
             assert blocked == 2 && !knocked(peer)
             let mixed = direct()
             mixed.allow_i2p_mixed = true

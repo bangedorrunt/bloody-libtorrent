@@ -113,8 +113,9 @@ test "a peer that connects starts a queued torrent when the settings say so" {
                 let (peer, _) = call_in(s.listen_port(), Sha1Hash { bytes: [2; 20] }, 1, false)?
                 defer std.sys.Net.close_quiet(move peer)
                 let want = if starts { "rr" } else { "r-" }
-                run_for(mut s, 500_000_000)?
-                assert running(s, all)? == want && s.status(all[1])?.connections == (if starts { 1u32 } else { 0 })
+                let end = std.sys.Clock.now() + (if starts { 10_000_000_000u64 } else { 500_000_000 })
+                while s.status(all[1])?.connections == 0 && std.sys.Clock.now() < end { let _ = s.wait_alerts(5_000_000)? }
+                assert becomes(mut s, all, want)? == want && s.status(all[1])?.connections == (if starts { 1u32 } else { 0 })
             }
         }
     }

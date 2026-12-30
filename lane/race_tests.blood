@@ -114,13 +114,17 @@ priv fn reach(target: Target, fallback: Option<u64>, encrypt: bool, settings: bt
 
 priv const MS: u64 = 1_000_000
 
+/// Less than the wait and the patience of a call, so that neither is what ended it. A busy machine takes some of it, and Windows two
+/// seconds, because it tries a refused connection again by itself.
+priv const IN_TIME: u64 = 10_000 * MS
+
 test "a peer that never answers over uTP is reached over TCP after the wait" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for encrypt in [false, true] {
             let o = reach(Target { utp: false, tcp: true }, .Some(250 * MS), encrypt, btorrent.Settings {})?
             assert o.ready && o.came == .Some(.Tcp) && o.incoming == 1 && o.closed is .None
             assert o.fell_back == .Some(false)
-            assert o.time >= 250 * MS && o.time < 2000 * MS
+            assert o.time >= 250 * MS && o.time < IN_TIME
         }
     }
 }
@@ -131,16 +135,14 @@ priv fn by_tcp(utp: bool, tcp: bool, deaf: bool, wait: u64) -> Outcome needs { s
 }
 
 test "a peer that refuses TCP is reached over uTP at once, and one that never answers after the wait" {
-    // Windows tries a refused connection again by itself, and says so only after two seconds.
-    let soon = if std.os.windows() { 4000 * MS } else { 2000 * MS }
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for wait in [5000 * MS, std.u64.MAX] {
+        for wait in [12_000 * MS, std.u64.MAX] {
             let refused = by_tcp(true, false, false, wait)?
             assert refused.ready && refused.came == .Some(.Utp) && refused.incoming == 1 && refused.came_over
-            assert refused.closed is .None && refused.time < soon
+            assert refused.closed is .None && refused.time < IN_TIME
         }
         let deaf = by_tcp(true, false, true, 250 * MS)?
         assert deaf.ready && deaf.came == .Some(.Utp) && deaf.incoming == 1 && deaf.came_over && deaf.closed is .None
-        assert deaf.time >= 250 * MS && deaf.time < 2000 * MS
+        assert deaf.time >= 250 * MS && deaf.time < IN_TIME
     }
 }

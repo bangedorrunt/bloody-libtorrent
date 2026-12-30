@@ -420,11 +420,13 @@ priv fn looks_soon(quick: bool) -> bool needs { std.sys.Net, std.sys.Poll, std.s
         let _ = s.add(wanted_one(7))?
         before = !s.is_dht_running()
         let packet = std.bytes.Bytes.new()
-        for _ in 0..75 {
+        let end = std.sys.Clock.now() + 10_000_000_000
+        while !looked && std.sys.Clock.now() < end {
             let _ = s.wait_alerts(20_000_000)?
             loop {
                 packet.clear()
                 if (try std.sys.Net.recv_from(node, mut packet, 2048)).is_err() { break }
+                if !asked { end = std.sys.Clock.now() + 3_000_000_000 }
                 asked = true
                 if std.text.from_utf8_lossy(packet.view_of()).contains("info_hash20:${"\u{7}".repeat(20)}") { looked = true }
             }

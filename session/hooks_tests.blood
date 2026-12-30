@@ -450,6 +450,7 @@ test "a session tells whether a peer has the metadata as libtorrent does" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (p, hash) = hook_torrent(.None)?
         let ours: Vec<str> = []
+        let theirs = hook_lines("metadata")?
         let (s, lanes) = start(Config { settings: direct(), lanes: 1 })?
         defer lanes.close()
         scope {
@@ -468,11 +469,17 @@ test "a session tells whether a peer has the metadata as libtorrent does" {
             for b in [hook_hello(hash, 'a', []), lacks.clone(), have, lacks.clone()] {
                 step += 1
                 std.sys.Net.send(fd, b)?
-                run_for(mut s, 600_000_000)?
-                for x in s.peers(t)? { ours.push("metadata step=$step has=${yes(x.has_metadata)}") }
+                // Until the peer stands as in the recording, and long enough for a message that changes nothing.
+                let begun = std.sys.Clock.now()
+                let line = ""
+                while (line != theirs[ours.len()] || std.sys.Clock.now() < begun + 300_000_000) && std.sys.Clock.now() < begun + 5_000_000_000 {
+                    let _ = s.wait_alerts(5_000_000)?
+                    for x in s.peers(t)? { line = "metadata step=$step has=${yes(x.has_metadata)}" }
+                }
+                ours.push(line)
             }
         }
-        assert ours == hook_lines("metadata")?
+        assert ours == theirs
     }
 }
 

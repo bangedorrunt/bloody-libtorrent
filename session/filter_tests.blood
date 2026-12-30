@@ -16,14 +16,28 @@ priv fn hear_out(mut s: Session, time: u64) -> Vec<Alert> needs { std.sys.Net, s
     said
 }
 
+/// What it says until that is `enough`, for ten seconds at most, and in the tenth of a second after it.
+priv fn hear_all(mut s: Session, enough: |[Alert]| -> bool) -> Vec<Alert> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+    let said = hear_until(mut s, enough)?
+    said.append_move(hear_out(mut s, 100_000_000)?)
+    said
+}
+
+/// Whether the torrent gets to `n` connections, within ten seconds.
+priv fn gets_to(mut s: Session, t: TorrentId, n: u32) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+    let end = std.sys.Clock.now() + 10_000_000_000
+    while s.status(t)?.connections != n && std.sys.Clock.now() < end { let _ = s.wait_alerts(5_000_000)? }
+    s.status(t)?.connections == n
+}
+
 /// The peers that were blocked, and why.
-priv fn blocked_in(said: Vec<Alert>) -> Vec<(std.sys.SocketAddr, BlockReason)> {
+priv fn blocked_in(said: [Alert]) -> Vec<(std.sys.SocketAddr, BlockReason)> {
     let out: Vec<(std.sys.SocketAddr, BlockReason)> = []
     for a in said { if a is .PeerBlocked { peer, reason, .. } { out.push((peer, reason)) } }
     out
 }
 
-priv fn closed_for(said: Vec<Alert>, code: Code) -> u32 {
+priv fn closed_for(said: [Alert], code: Code) -> u32 {
     let n: u32 = 0
     for a in said { if a is .PeerDisconnected { error, .. } && error == Fault.of(code) { n += 1 } }
     n
@@ -63,14 +77,20 @@ test "a blocked address is not called over TCP or uTP, whoever names it and howe
             let t = s.add(AddTorrent { info_hash: .Some(.V1(FILTERED)), save_path: "/tmp", peers: [at] })?.torrent
             s.connect_peer(t, at)?
             s.connect_peer(t, std.sys.SocketAddr.V6 { ip: std.sys.Ipv6Addr { hi: 0, lo: 0xffff7f000001 }, port: at.port() })?
-            assert blocked_in(hear_out(mut s, 700_000_000)?) == [(at, .IpFilter), (at, .IpFilter), (at, .IpFilter)]
+            assert blocked_in(hear_all(mut s, { said => blocked_in(said).len() >= 3 })?) == [(at, .IpFilter), (at, .IpFilter), (at, .IpFilter)]
             assert !knocked(peer) && !heard(udp)
             assert s.status(t)?.known_peers == 0
             // Without the filter the same peer is called, so the silence before was its doing.
             s.set_ip_filter(btorrent.policy.IpFilter.new())
             s.connect_peer(t, at)?
-            assert blocked_in(hear_out(mut s, 700_000_000)?).is_empty()
-            assert knocked(peer) && heard(udp)
+            let (tcp, utp) = (false, false)
+            let end = std.sys.Clock.now() + 10_000_000_000
+            while !(tcp && utp) && std.sys.Clock.now() < end {
+                assert blocked_in(hear_out(mut s, 20_000_000)?).is_empty()
+                if knocked(peer) { tcp = true }
+                if heard(udp) { utp = true }
+            }
+            assert tcp && utp
         }
     }
 }
@@ -88,10 +108,9 @@ test "a blocked address is not let in, and loses its connection when it is block
 
             let (first, first_at) = call_in(s.listen_port(), FILTERED, 1, false)?
             defer std.sys.Net.close_quiet(move first)
-            let _ = hear_out(mut s, 300_000_000)?
-            assert s.status(t)?.connections == 1
+            assert gets_to(mut s, t, 1)?
             s.ban_ip(first_at.ip())
-            let said = hear_out(mut s, 300_000_000)?
+            let said = hear_all(mut s, { said => closed_for(said, .BannedByIpFilter) == 1 })?
             let banned: Vec<std.sys.IpAddr> = []
             for a in said { if a is .IpBan { address } { banned.push(address) } }
             assert banned == [first_at.ip()]
@@ -101,7 +120,7 @@ test "a blocked address is not let in, and loses its connection when it is block
 
             let (second, second_at) = call_in(s.listen_port(), FILTERED, 2, false)?
             defer std.sys.Net.close_quiet(move second)
-            let turned_away = hear_out(mut s, 300_000_000)?
+            let turned_away = hear_all(mut s, { said => !blocked_in(said).is_empty() })?
             assert blocked_in(turned_away) == [(second_at, .IpFilter)]
             assert s.status(t)?.connections == 0 && s.status(t)?.known_peers == 0
 
@@ -113,11 +132,10 @@ test "a blocked address is not let in, and loses its connection when it is block
             assert s.counters().get(.NonFilterTorrents) == 1
             let (third, third_at) = call_in(s.listen_port(), FILTERED, 3, false)?
             defer std.sys.Net.close_quiet(move third)
-            assert blocked_in(hear_out(mut s, 300_000_000)?).is_empty()
-            assert s.status(t)?.connections == 1
+            assert gets_to(mut s, t, 1)? && blocked_in(hear_out(mut s, 100_000_000)?).is_empty()
             flags.apply_ip_filter = true
             s.set_flags(t, flags)?
-            assert blocked_in(hear_out(mut s, 300_000_000)?) == [(third_at.with_port(0), .IpFilter)]
+            assert blocked_in(hear_all(mut s, { said => !blocked_in(said).is_empty() })?) == [(third_at.with_port(0), .IpFilter)]
             assert s.status(t)?.connections == 0
         }
     }
@@ -138,28 +156,28 @@ test "blocked and privileged ports are not called, and peers there are forgotten
             defer work.join_ok()
             defer s.stop()
             let t = s.add(AddTorrent { info_hash: .Some(.V1(FILTERED)), save_path: "/tmp", peers: [at] })?.torrent
-            assert blocked_in(hear_out(mut s, 500_000_000)?).is_empty()
+            assert blocked_in(hear_all(mut s, { said => said.any({ a => a is .PeerConnect { .. } }) })?).is_empty()
             let call = std.sys.Net.accept_nonblocking(peer)?
             defer std.sys.Net.close_quiet(move call)
             let f = btorrent.policy.PortFilter.new()
             let _ = f.add_rule(at.port(), at.port(), btorrent.policy.BLOCKED)
             s.set_port_filter(f)
             assert s.port_filter().blocks(at.port())
-            let said = hear_out(mut s, 300_000_000)?
+            let said = hear_all(mut s, { said => closed_for(said, .BannedByPortFilter) == 1 })?
             assert blocked_in(said) == [(at, .PortFilter)] && closed_for(said, .BannedByPortFilter) == 1
             s.connect_peer(t, at)?
-            assert blocked_in(hear_out(mut s, 300_000_000)?) == [(at, .PortFilter)]
+            assert blocked_in(hear_all(mut s, { said => !blocked_in(said).is_empty() })?) == [(at, .PortFilter)]
             assert !knocked(peer) && s.status(t)?.known_peers == 0
 
             let low = std.sys.SocketAddr.localhost(80)
             s.connect_peer(t, low)?
-            // The call has to be refused before the setting ends it, which Windows says only after two seconds.
-            assert blocked_in(hear_out(mut s, if std.os.windows() { 3_000_000_000 } else { 200_000_000 })?).is_empty() && s.status(t)?.known_peers == 1
+            // The call has to be refused before the setting ends it.
+            assert blocked_in(hear_all(mut s, { said => said.any({ a => a is .PeerDisconnected { .. } }) })?).is_empty() && s.status(t)?.known_peers == 1
             set.no_connect_privileged_ports = true
             s.apply(set.clone())?
             assert s.status(t)?.known_peers == 0
             s.connect_peer(t, low)?
-            assert blocked_in(hear_out(mut s, 200_000_000)?) == [(low, .PrivilegedPorts)]
+            assert blocked_in(hear_all(mut s, { said => !blocked_in(said).is_empty() })?) == [(low, .PrivilegedPorts)]
             assert s.status(t)?.known_peers == 0
         }
     }
@@ -174,19 +192,18 @@ test "whoever asks for a hash that our DHT node made up is banned" {
             defer work.join_ok()
             defer s.stop()
             let t = s.add(AddTorrent { info_hash: .Some(.V1(FILTERED)), save_path: "/tmp" })?.torrent
-            run_for(mut s, 100_000_000)?
+            while s.listen_port() == 0 { let _ = s.wait_alerts(1_000_000)? }
             let (peer, at) = call_in(s.listen_port(), FILTERED, 1, false)?
             defer std.sys.Net.close_quiet(move peer)
             // Any other hash that we don't have is only turned away.
             let (lost, _) = call_in(s.listen_port(), Sha1Hash { bytes: [9; 20] }, 2, false)?
             defer std.sys.Net.close_quiet(move lost)
-            let said = hear_out(mut s, 300_000_000)?
-            assert !said.any({ a => a is .IpBan { .. } }) && s.status(t)?.connections == 1
+            assert gets_to(mut s, t, 1)? && !hear_out(mut s, 300_000_000)?.any({ a => a is .IpBan { .. } })
             let (spy, _) = call_in(s.listen_port(), btorrent.dht.invent(mut s.dht.node), 3, false)?
             defer std.sys.Net.close_quiet(move spy)
-            said = hear_out(mut s, 300_000_000)?
+            let said = hear_until(mut s, { said => said.any({ a => a is .IpBan { .. } }) })?
             assert said.any({ a => a is .IpBan { address } && address == at.ip() })
-            assert s.ip_filter().blocks(at.ip()) && s.status(t)?.connections == 0
+            assert s.ip_filter().blocks(at.ip()) && gets_to(mut s, t, 0)?
         }
     }
 }

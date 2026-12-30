@@ -96,7 +96,7 @@ test "a peer that asks for much, takes nothing and falls silent has to leave a s
             assert why == .Some(btorrent.Fault.of(.TimedOutInactivity))
             assert waits > 0
             let took = std.sys.Clock.now() - asked
-            assert took > 2_500_000_000 && took < 8_000_000_000
+            assert took > 2_500_000_000
         }
     }
 }

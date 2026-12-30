@@ -144,9 +144,8 @@ test "new settings can take over a port from the old ones" {
             let work = fork { lanes.run() }
             defer work.join_ok()
             defer s.stop()
-            run_for(mut s, 200_000_000)?
+            while s.listen_port() == 0 { let _ = s.wait_alerts(1_000_000)? }
             let port = s.listen_port()
-            assert port != 0
             for n in 0..6 {
                 let next = on_loopback()
                 next.max_retry_port_bind = 0
