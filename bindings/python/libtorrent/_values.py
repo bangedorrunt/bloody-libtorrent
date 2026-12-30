@@ -94,7 +94,11 @@ def file_text(b):
 
 def _drive(path):
     """The drive or share that a whole path begins with, which is nothing outside Windows, and what follows it."""
-    return (ntpath if WINDOWS else posixpath).splitdrive(path)
+    if not WINDOWS:
+        return posixpath.splitdrive(path)
+    # From Python 3.13 on this refuses bytes that aren't UTF-8, so it gets them as text with one character for each.
+    drive, rest = ntpath.splitdrive(path.decode("latin-1"))
+    return drive.encode("latin-1"), rest.encode("latin-1")
 
 
 def _is_whole(path):
