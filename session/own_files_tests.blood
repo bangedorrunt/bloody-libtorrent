@@ -920,8 +920,13 @@ test "a file that is chosen during a pause doesn't have the others checked" {
             // Right after the start nothing would be looked at.
             hear_for(mut s, mut said, 1_200_000_000)?
             s.set_file_priorities(t, [Priority.NORMAL, Priority.NORMAL])?
-            hear_for(mut s, mut said, 200_000_000)?
-            assert std.sys.Fs.stat("${to.path()}/t/two")?.len == 300_000
+            // A slow disk needs longer than 200 ms to make it.
+            let end = std.sys.Clock.now() + 10_000_000_000
+            loop {
+                hear_for(mut s, mut said, 200_000_000)?
+                if (try std.sys.Fs.stat("${to.path()}/t/two")) is .Ok(st) && st.len == 300_000 { break }
+                assert std.sys.Clock.now() < end
+            }
             said = []
             s.resume(t)?
             hear_for(mut s, mut said, 500_000_000)?
