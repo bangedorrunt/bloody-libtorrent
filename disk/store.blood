@@ -229,6 +229,7 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs, btorrent.device.D
                 s.files.with { f => files_drop(f, s.id, x.file) }
                 if (try look_at(s, x.file)) is .Ok(.Some(now)) { st = now }
             }
+            if whole { st = settle(s, x.file, st) }
             tell(s, x.file)
             match (try look_again(s, x.file, st, was, whole)) {
                 .Ok(k) => { if k is .Some(k) { seen.push((x.file, k)) }; continue }

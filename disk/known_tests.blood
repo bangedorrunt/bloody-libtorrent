@@ -481,6 +481,107 @@ test "a whole file stays the torrent's beside one that somebody replaced, also w
     } } }
 }
 
+/// Shows an old time of a file, in steps, until what was written to it is synced, as macOS does on exFAT and FAT32.
+priv layer Unsettled(wrote: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn write_at(fd: std.os.Fd, offset: u64, data: [u8]) -> u64 fails { std.sys.IoError } {
+        let file = 1u64 << std.sys.Fs.stat_fd(fd)?.inode % 64
+        wrote.with { a => { let _ = a.fetch_or(file, .AcqRel) } }
+        std.sys.Fs.write_at(fd, offset, data)?
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.sync(fd, how)?
+        let file = 1u64 << std.sys.Fs.stat_fd(fd)?.inode % 64
+        wrote.with { a => { let _ = a.fetch_and(~file, .AcqRel) } }
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { in_steps(std.sys.Fs.stat(path)?, wrote.with({ a => a.load(.Acquire) })) }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } { in_steps(std.sys.Fs.stat_fd(fd)?, wrote.with({ a => a.load(.Acquire) })) }
+    ..
+}
+
+priv fn in_steps(st: std.sys.Stat, wrote: u64) -> std.sys.Stat {
+    let out = st
+    out.modified = std.time.Timestamp { ns: st.modified.ns - st.modified.ns % 10_000_000 - if st.kind is .File && wrote >> st.inode % 64 & 1 == 1 { 40_000_000_000 } else { 0 } }
+    out.changed = out.modified
+    out
+}
+
+test "on macOS a file is noted with its last time, also where the system shows the old one until a sync" {
+    if !(std.os.target() is .MacOs) { return btorrent.device.skipped("only macOS does that") }
+    // A whole film beside one that somebody replaces, and one that was there before and gets only 421 bytes.
+    for few in [false, true] {
+        let wrote = Shared.new_atomic(0u64)
+        defer Shared.release_atomic(move wrote)
+        provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Unsettled(wrote) } {
+            let first: u64 = if few { 2 * 65536 + 421 } else { 150_000 }
+            let data = sample(400_000, 3)
+            let l = layout_of(65536, [("one", first), ("two", 400_000 - first)])
+            let m = torrent_of(l.clone(), data)
+            let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            if few { std.sys.Fs.write("${dir.path()}/one", Vec.filled(first, 90u8))? }
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let known: Vec<u8> = []
+            let have = btorrent.Bitfield.new(7)
+            {
+                let s = Store.open(disk, l.clone(), dir.path(), Options {})?
+                defer quit(move s)
+                let _ = s.perform(.Load { resume: Resume { mine: few }, metainfo: m.clone(), tasks: 1 })
+                let next: Vec<u32> = if few { [2] } else { [0, 1, 2, 3, 4, 5, 6] }
+                for p in next { let at = p.to_u64() * 65536; s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; s.confirm(p)?; s.passed(p) }
+                s.release()?
+                known = s.known_files()
+                have = s.pieces()
+            }
+            // By now the system has written everything out.
+            wrote.with { a => a.store(0, .Release) }
+            if !few { std.sys.Fs.write("${dir.path()}/two", Vec.filled(400_000 - first, 9u8))? }
+            let s = Store.open(disk, l.clone(), dir.path(), Options { known })?
+            defer quit(move s)
+            let got = s.perform(.Load { resume: Resume { have: .Some(have) }, metainfo: m.clone(), tasks: 1 })
+            let refused: Vec<u32> = if got is .Loaded { taken, .. } { [f.file ?? 99 for f in taken] } else { [77] }
+            assert (few, refused) == (few, if few { [] } else { [1u32] })
+        } }
+    }
+}
+
+test "on macOS a file that somebody wrote over while it loaded, or right before the torrent is resumed, isn't the torrent's" {
+    if !(std.os.target() is .MacOs) { return btorrent.device.skipped("only macOS does that") }
+    // With `closed` too many files were open meanwhile.
+    for (whole, closed) in [(false, false), (false, true), (true, false)] {
+        let wrote = Shared.new_atomic(0u64)
+        defer Shared.release_atomic(move wrote)
+        provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Unsettled(wrote) } {
+            let data = sample(200_000, 3)
+            let l = layout_of(65536, [("one", 200_000)])
+            let m = torrent_of(l.clone(), data)
+            let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let one = "${dir.path()}/one"
+            let disk = Disk.new(btorrent.Settings {})
+            defer Disk.close(move disk)
+            let s = Store.open(disk, l.clone(), dir.path(), Options {})?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+            for p in 0u32..(if whole { 4 } else { 2 }) { let at = p.to_u64() * 65536; s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; s.confirm(p)?; s.passed(p) }
+            // The look every five seconds came by.
+            if whole { s.release()? } else { tell(s, 0) }
+            {
+                let was = std.sys.Fs.stat(one)?.modified.ns
+                let fd = std.sys.Fs.open(one, .ReadWrite)?
+                defer std.sys.Fs.close_quiet(move fd)
+                let _ = std.sys.Fs.write_at(fd, 0, Vec.filled(200_000, 9u8))?
+                // Until a sync the whole one has the time that was noted.
+                std.sys.Fs.set_times_fd(fd, .Omit, .At { value: std.time.Timestamp { ns: was + if whole { 40_000_000_000 } else { 90_000_000_000 } } })?
+            }
+            if closed { s.files.with { f => files_drop(f, s.id, 0) } }
+            if !whole { s.release()? }
+            assert (whole, closed, (try s.look_whose(m)).is_err()) == (whole, closed, true)
+            assert std.sys.Fs.read(one)? == Vec.filled(200_000, 9u8)
+        } }
+    }
+}
+
 test "a file of which only a small last piece was whole before an update goes on, and one that somebody changed there or filled doesn't" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-known")?

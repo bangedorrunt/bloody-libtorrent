@@ -746,7 +746,10 @@ test "a file takes a name only when nobody has it" {
         assert said.is_err() && std.sys.Fs.read(old)? == b"ours".to_vec() && std.sys.Fs.read(new)? == b"theirs".to_vec()
         std.sys.Fs.remove(new)?
         if said is .Err(e) && !(e.kind is .Exists) { return skipped("this file system can't do that") }
-        Device.rename_new(old, new)?
+        // exFAT on macOS looks for the name first, and says only then that it lacks the call.
+        let free = try Device.rename_new(old, new)
+        if free is .Err(e) && btorrent.is_errno(e, std.os.ENOTSUP) { assert std.sys.Fs.read(old)? == b"ours".to_vec() && !std.sys.Fs.exists(new)?; return skipped("this file system can't do that") }
+        free?
         assert !std.sys.Fs.exists(old)? && std.sys.Fs.read(new)? == b"ours".to_vec()
         assert (try Device.rename_new(old, dir.join("other")?)) is .Err(e) && e.kind is .NotFound
     }

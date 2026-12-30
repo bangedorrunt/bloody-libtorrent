@@ -139,6 +139,32 @@ priv fn seen_as(k: Note, st: std.sys.Stat) -> Note {
 /// was unplugged.
 priv fn is_time(was: i64, now: i64) -> bool { was == now || now % 10_000_000 == 0 && now <= was + 2_000_000_000 && now >= was - 2_000_000_000 }
 
+/// Whether the file can get another time without anybody writing to it. On exFAT and FAT32 macOS shows the old time until it
+/// writes the new bytes out, which takes some seconds. Only file systems like those keep times in steps.
+priv fn is_unsettled(st: std.sys.Stat) -> bool { std.os.target() is .MacOs && st.kind is .File && st.len > 0 && st.modified.ns % 10_000_000 == 0 }
+
+/// What `st` says of the file `leaf` of a folder once its time is the last one.
+priv fn settled(d: Folder, leaf: str, st: std.sys.Stat) -> std.sys.Stat needs { std.sys.Fs } {
+    if !is_unsettled(st) { return st }
+    let now = try {
+        let fd = d.open_file(leaf, false, false)?
+        defer shut(move fd)
+        std.sys.Fs.sync(fd, .Ordered)?
+        d.look(leaf)?
+    }
+    if now is .Ok(.Some(x)) { x } else { st }
+}
+priv fn settled_below(base: str, name: str, links: bool, st: std.sys.Stat) -> std.sys.Stat needs { std.sys.Fs } {
+    if !is_unsettled(st) { return st }
+    let .Ok(d) = try parent_of(base, name, false, links) else { return st }
+    defer Folder.close(move d)
+    settled(d, leaf_of(name), st)
+}
+priv fn settle(s: Store, file: u32, st: std.sys.Stat) -> std.sys.Stat needs { std.sys.Fs } {
+    let (base, name) = place_of(s, file)
+    settled_below(base, name, s.links, st)
+}
+
 /// Whether the file has the size that it was left with, and nobody wrote to it since.
 priv fn is_untouched(k: Note, st: std.sys.Stat) -> bool { st.len == k.size && is_time(k.modified, st.modified.ns) }
 
@@ -338,8 +364,8 @@ priv fn look_again(s: Store, file: u32, st: std.sys.Stat, was: Note, whole: bool
     let k = note_of(s, file)
     // Without a number it is a file that nobody can open right now.
     if k.state != .Made || k.id is .Some(_) && st.file_id() is .None { return .None }
-    // One without a number gets another time when it closes, and is noted again then.
-    if k.id is .Some(_) { clear_bit(s.dirty, file) }
+    // One that can still get another time is noted again when it closes.
+    if k.id is .Some(_) && (whole || !is_unsettled(st)) { clear_bit(s.dirty, file) }
     let same = st.file_id() == k.id
     if st.len == 0 { fail gone(file) }
     // Its note stays as it is, so that the next start can tell.
@@ -351,8 +377,8 @@ priv fn look_again(s: Store, file: u32, st: std.sys.Stat, was: Note, whole: bool
             right = if same {
                 let h = (s.files.with { f => try files_take(f, s, file, false) })?
                 defer let_go(move h)
-                // Reading it now would show in its times.
-                s.files.with({ f => files_untold(f, h) }) || with_fd(h, |fd| has_first(fd, k, file)?)?
+                // Reading it now would show in its times. Where a time says little, it is read all the same.
+                !is_unsettled(st) && s.files.with({ f => files_untold(f, h) }) || with_fd(h, |fd| has_first(fd, k, file)?)?
             } else {
                 let (base, name) = place_of(s, file)
                 let fd = io(try open_quickly(s, base, name, false, false, false), .FileOpen, .Some(file))?
@@ -419,7 +445,8 @@ priv fn note_written(s: Store) needs { std.sys.Fs } {
         let was = note_of(s, file)
         // Where files have no numbers, Windows sets their time when they close.
         if was.id is .None { s.files.with { f => files_drop(f, s.id, file) } }
-        let .Ok(.Some(st)) = try look_quickly(s, file) else { continue }
+        let .Ok(.Some(seen)) = try look_quickly(s, file) else { continue }
+        let st = settle(s, file, seen)
         if (try look_again(s, file, st, was, was.whole)) is .Ok(.Some(k)) { all.push((file, k)) }
     }
     note_looks(s, all)
@@ -809,6 +836,8 @@ priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut look
         if !is_kept(s, file) { continue }
         clear_bit(s.foreign, file)
         let .Ok(there) = try look_at(s, file) else { continue }
+        // An earlier version can have written to it seconds ago.
+        if there is .Some(st) { there = .Some(settle(s, file, st)) }
         looks.insert(file, there)
         let k = note_of(s, file)
         // A piece that it shares with another file is read from it, and not from the part file.
@@ -1002,7 +1031,8 @@ fn Store.look_whose(s: Store, m: btorrent.Metainfo) -> bool needs { std.sys.Fs, 
     for i in 0..s.layout.files.len() {
         let file = i.to_u32()
         if !is_kept(s, file) || s.priority(file) == btorrent.Priority.SKIP || !is_begun(s, file) || note_of(s, file).state != .Made { continue }
-        let .Ok(.Some(st)) = try look_at(s, file) else { continue }
+        let .Ok(.Some(seen)) = try look_at(s, file) else { continue }
+        let st = settle(s, file, seen)
         if st.len == 0 || is_left(note_of(s, file), st) { continue }
         let same = is_untouched(note_of(s, file), st)
         // One that is still open can have lost its name to another.
@@ -1030,7 +1060,7 @@ priv fn note_new(s: Store, file: u32, st: std.sys.Stat, places: Vec<Noted>, soun
 priv fn note_moved(s: Store, file: u32, old: std.sys.Stat, base: str, name: str) needs { std.sys.Fs } {
     if !is_kept(s, file) { return }
     let k = note_of(s, file)
-    if k.state == .Made && old.file_id() == k.id && is_untouched(k, old) && (try look_below(base, name, s.links)) is .Ok(.Some(st)) { set_note(s, file, seen_as(k, st)) }
+    if k.state == .Made && old.file_id() == k.id && is_untouched(k, old) && (try look_below(base, name, s.links)) is .Ok(.Some(st)) { set_note(s, file, seen_as(k, settled_below(base, name, s.links, st))) }
 }
 
 /// Notes the copy of a file on another file system.

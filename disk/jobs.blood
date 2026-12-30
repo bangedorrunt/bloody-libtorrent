@@ -602,7 +602,8 @@ priv fn look_at_spare(s: Store, file: u32) -> Option<std.sys.Stat> needs { std.s
     let (base, name) = place_of(s, file)
     let d = parent_of(base, name, false, s.links)?
     defer Folder.close(move d)
-    d.peek(spare_leaf(s, file))?
+    let leaf = spare_leaf(s, file)
+    if d.peek(leaf)? is .Some(st) { .Some(settled(d, leaf, st)) } else { .None }
 }
 
 /// Whether `now` can be the new file `x`: a file of the right size, with `same` the very one that we left, and with
