@@ -481,6 +481,40 @@ test "a whole file stays the torrent's beside one that somebody replaced, also w
     } } }
 }
 
+test "a file of which only a small last piece was whole before an update goes on, and one that somebody changed there or filled doesn't" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+        let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        for small in [5u64, 1023, 1024, 2000] { for what in 0u32..3 {
+            let size = 4 * 65536 + small
+            let data = sample(size, 3)
+            let l = layout_of(65536, [("film", size)])
+            let m = torrent_of(l.clone(), data)
+            let folder = "${dir.path()}/$small-$what"
+            std.sys.Fs.make_dir_all(folder)?
+            let b = Vec.filled(size, if what == 2 { 9u8 } else { 0u8 })
+            for i in size - small..size { b[i] = data[i] }
+            if what == 1 { b[size - 3] = b[size - 3] ^ 1 }
+            std.sys.Fs.write("$folder/film", b)?
+            let have = btorrent.Bitfield.new(5)
+            have.insert(4)
+            let s = Store.open(disk, l.clone(), folder, Options {})?
+            defer quit(move s)
+            let got = s.perform(.Load { resume: Resume { have: .Some(have) }, metainfo: m.clone(), tasks: 1 })
+            let refused = got is .Loaded { taken, .. } && taken.any({ f => f.file == .Some(0) })
+            // Somebody's own that ends in enough of the film's bytes is loaded over, as before.
+            assert (small, what, refused) == (small, what, what == 1 || what == 2 && small < 1024)
+            if what == 0 {
+                for p in 0u32..4 { let at = p.to_u64() * 65536; s.write(p, 0, data[at..at + 65536])?; s.confirm(p)?; s.passed(p) }
+                s.release()?
+                assert std.sys.Fs.read("$folder/film")? == data
+            } else if refused { assert std.sys.Fs.read("$folder/film")? == b }
+        } }
+    }
+}
+
 test "a file that somebody makes just before the disk takes up space for one stays as it is" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let disk = Disk.new(btorrent.Settings {})

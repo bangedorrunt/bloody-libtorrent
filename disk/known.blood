@@ -583,7 +583,7 @@ priv fn judge(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.
     let .Some(new) = proves(s, m, r, file, st)? else {
         // Another program or an earlier version may know only of blocks in a small file. No piece can tell those.
         // Nor can they tell one that has no whole piece of its own yet.
-        if told || !can_be(s, r, file, st.len) || !ends_with_block(s, file, st.len) || (claims_any(s, r, file) || !has_begun(s, r, file)) && is_full(s, r, file, st.len)? { return .Theirs }
+        if told || !can_be(s, r, file, st.len) || !ends_with_block(s, file, st.len) || (claims_any(s, r, file) || !has_begun(s, r, file)) && is_full(s, m, r, file, st.len)? { return .Theirs }
         set_note(s, file, seen_as(Note { taken: true }, st))
         return .Ours
     }
@@ -606,11 +606,16 @@ priv fn is_whole_in(s: Store, piece: u32, file: u32) -> bool { let (from, to) = 
 
 /// Whether a piece that is only in this file is claimed, or whether the file looks like a whole one. One that was loading when
 /// the program was killed can have bytes that `r` doesn't know of, but then its first such piece is right or lacks a block. A
-/// few more are looked at, for somebody can have changed that one.
-priv fn is_full(s: Store, r: Resume, file: u32, size: u64) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+/// few more are looked at, for somebody can have changed that one. A claimed piece that is right and too small to tell the file
+/// says nothing.
+priv fn is_full(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, size: u64) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let (first, end) = range_of(s, file)
     let own = [p for p in first..end if is_whole_in(s, p, file)]
-    if own.any({ p => claimed(r, p) }) { return true }
+    for p in own {
+        if !claimed(r, p) { continue }
+        let (from, to) = range_in(s, p, file)
+        if to - from >= LEAST || !((try is_right(s, m, p)).ok() ?? false) { return true }
+    }
     let fd = open_seen(s, file)?
     defer shut(move fd)
     for i in 0..std.num.min(own.len(), TRIES) {
