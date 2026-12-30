@@ -380,3 +380,30 @@ test "before a lane knows its proxy it opens only the UDP port that a relay need
         }
     }
 }
+
+test "a piece that came wrong is written again, also when the system sets its file's time late" {
+    provide { std.sys.Host, btorrent.device.System } {
+        let dir = std.r#test.TempDir.with_prefix("btorrent-lane")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let layout = btorrent.FileLayout.new("t", 32768)
+        layout.push(btorrent.FileEntry { path: "t", size: 100_000, offset: 0 })
+        let hashes: Vec<u8> = []
+        for i in 0..layout.pieces() { hashes.push_bytes(std.crypto.sha1(piece_data(i, layout.piece_size(i)))) }
+        let disk = btorrent.disk.Disk.new(btorrent.Settings {})
+        defer btorrent.disk.Disk.close(move disk)
+        let h = home(1, hashes, btorrent.disk.Store.open(disk, layout.clone(), dir.path(), btorrent.disk.Options {})?, btorrent.Bitfield.new(layout.pieces().to_u64()))
+        defer h.close()
+        let .Some(c) = h.files() else { assert false; return }
+        let events: Vec<Event> = []
+        let wrong = piece_data(0, 32768)
+        wrong[3] = wrong[3] ^ 1
+        c.put(TORRENT, 0, wrong, false, mut events)
+        for i in 1..layout.pieces() { c.put(TORRENT, i, piece_data(i, layout.piece_size(i)), false, mut events) }
+        let path = "${dir.path()}/t"
+        std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: std.sys.Fs.stat(path)?.modified.ns + 1_000_000 } })?
+        c.put(TORRENT, 0, piece_data(0, 32768), false, mut events)
+        assert events.filter({ e => e is .Failed { .. } }).len() == 1
+        assert !events.any({ e => e is .DiskError { .. } })
+        assert events.filter({ e => e is .Passed { .. } }).len() == layout.pieces().to_u64()
+    }
+}

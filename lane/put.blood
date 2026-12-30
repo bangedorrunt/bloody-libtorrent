@@ -22,7 +22,7 @@ pub fn Content.put(c: Content, torrent: btorrent.TorrentId, piece: u32, data: [u
         if (try c.store.write(piece, 0, data)) is .Err(x) { events.push(.DiskError { torrent, piece, file: x.file, operation: x.operation, fault: x.fault.clone(), tries: std.u32.MAX }) }
         return
     }
-    if overwrite { c.pieces.with({ mut p => p.start_over(piece) }) }
+    if overwrite { c.pieces.with({ mut p => { c.store.failed(piece); p.start_over(piece) } }) }
     let shape = c.shape(piece)
     let b = Bench { now: 0, desk: btorrent.wire.Desk.new(), scratch: std.bytes.Bytes.new(), events: [], owed: [], hands: false, segs: [], head: std.bytes.Bytes.new() }
     for block in 0u32..shape.data {

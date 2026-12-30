@@ -72,10 +72,16 @@ pub fn Content.written(c: Content) -> Vec<btorrent.PartialPiece> { c.pieces.with
 
 /// Takes the v2 hash of a piece that peers sent and a proof confirmed. If the piece was waiting for it,
 /// the verdict is what `Event.Passed` or `Event.Failed` would have said.
-pub fn Content.learn(c: Content, piece: u32, hash: btorrent.Sha256Hash) -> Verdict {
-    let v = c.pieces.with({ mut p => p.learn(piece, hash) })
+pub fn Content.learn(c: Content, piece: u32, hash: btorrent.Sha256Hash) -> Verdict needs { std.sys.Fs } {
+    let v = c.pieces.with({ mut p => c.told(piece, move p.learn(piece, hash)) })
     if v is .Passed(_) { c.store.passed(piece) }
     v
+}
+
+/// Answers the verdict, once the store heard of a piece that is wrong. Call it while no other lane can begin the piece anew.
+pub fn Content.told(c: Content, piece: u32, move v: Verdict) -> Verdict needs { std.sys.Fs } {
+    if v is .Failed(_) | .Inconsistent { c.store.failed(piece) }
+    move v
 }
 
 /// The SHA-1 hash of a piece. Empty without v1.
@@ -132,7 +138,7 @@ priv const PROOF: u32 = 131072
 
 /// Has a piece start over whose data the disk could not take or give in `turn`. The store hears of it before a block of the
 /// next turn can come.
-pub fn Content.start_over(c: Content, piece: u32, turn: u32) {
+pub fn Content.start_over(c: Content, piece: u32, turn: u32) needs { std.sys.Fs } {
     c.pieces.with({ mut p =>
         if p.is_at(piece, turn) { c.store.starts_over(piece) }
         p.reset(piece, turn)
@@ -163,7 +169,7 @@ pub fn Content.prove(c: Content, piece: u32, turn: Option<u32>, mut scratch: std
     }
     let right: Option<bool> = if c.use_v1 { .Some(std.slice.eq(sha.finish(), c.v1_hash(piece))) } else { .None }
     let root: Option<btorrent.Sha256Hash> = if shape.width > 0 { .Some(btorrent.codec.merkle.root(leaves, shape.width.to_u64(), btorrent.Sha256Hash.zero())) } else { .None }
-    let verdict = c.pieces.with({ mut p => if turn is .Some(t) { p.judge(piece, t, right, root) } else { p.settle(piece, right, root) } })
+    let verdict = c.pieces.with({ mut p => c.told(piece, move if turn is .Some(t) { p.judge(piece, t, right, root) } else { p.settle(piece, right, root) }) })
     if verdict is .Passed(_) { c.store.passed(piece) }
     verdict
 }

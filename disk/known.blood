@@ -48,7 +48,9 @@ priv fn note_looks(s: Store, all: [(u32, Note)]) needs { std.sys.Fs } {
         go_on(s, mut n, mut b)
         for (file, k) in all {
             let was = n.files.get_cloned(file) ?? Note {}
-            let now = if was.turn == k.turn { k.clone() } else { joined(was, k, (was.whole || k.whole) && is_ending(s, file)) }
+            let now = if was.turn == k.turn { k.clone() } else { joined(was, k) }
+            // A piece can have turned out wrong since the look.
+            if now.whole && !was.whole { now.whole = is_ending(s, file) }
             n.turn += 1
             now.turn = n.turn
             put_file(mut b, file, now)
@@ -60,11 +62,37 @@ priv fn note_looks(s: Store, all: [(u32, Note)]) needs { std.sys.Fs } {
 }
 
 /// What is known now, with what the look `k` found if that is newer.
-priv fn joined(was: Note, k: Note, whole: bool) -> Note {
+priv fn joined(was: Note, k: Note) -> Note {
     let now = was.clone()
     if k.id != was.id || k.modified > was.modified || k.modified == was.modified && k.changed > was.changed { now.id = k.id; now.size = k.size; now.modified = k.modified; now.changed = k.changed }
-    now.whole = whole
+    now.whole = was.whole || k.whole
     now
+}
+
+/// Hears that a piece whose files may be noted as whole has to be loaded again, so that they are not. Call it before a block
+/// of it can come.
+priv fn note_missing(s: Store, piece: u32) needs { std.sys.Fs } {
+    if !bit(s.ending, piece) || s.has(piece) { return }
+    // While a job has the files, only the memory hears of it.
+    let open = (try gate_enter(s.gate)).is_ok()
+    defer if open { gate_leave(s.gate) }
+    s.notes.with { mut n => {
+        set_bit(s.stale, piece)
+        clear_bit(s.ending, piece)
+        let b = std.bytes.Bytes.new()
+        for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
+            if !bit(s.full, x.file) || bit(s.parted, x.file) { continue }
+            let k = n.files.get_cloned(x.file) ?? Note {}
+            if b.len() == 0 && open { go_on(s, mut n, mut b) }
+            n.turn += 1
+            k.turn = n.turn
+            k.whole = false
+            put_file(mut b, x.file, k)
+            full_bit(s, x.file, k)
+            n.files.insert(x.file, k)
+        }
+        if open && b.len() > 0 { notes_add(s, mut n, b) }
+    } }
 }
 
 /// Notes that something is written again after the end.
@@ -301,8 +329,9 @@ priv fn noted(s: Store, file: u32, bytes: u64) {
 }
 
 /// Looks whether the file `st`, which has the name, is still the one that is being written to, and that nobody wrote over
-/// it or changed it once it was whole. Answers what to note of it. An empty one lost its bytes.
-priv fn look_again(s: Store, file: u32, st: std.sys.Stat, whole: bool) -> Option<Note> needs { std.sys.Fs } fails { Failure } {
+/// it or changed it once it was whole. `was` is what was noted before `st` was taken: another lane can have noted a later
+/// time since. Answers what to note of it. An empty one lost its bytes.
+priv fn look_again(s: Store, file: u32, st: std.sys.Stat, was: Note, whole: bool) -> Option<Note> needs { std.sys.Fs } fails { Failure } {
     if !is_kept(s, file) { return .None }
     if bit(s.foreign, file) { if st.len > 0 { fail taken(file) } else { return .None } }
     let k = note_of(s, file)
@@ -312,7 +341,7 @@ priv fn look_again(s: Store, file: u32, st: std.sys.Stat, whole: bool) -> Option
     let same = st.file_id() == k.id
     if st.len == 0 { fail gone(file) }
     // Its note stays as it is, so that the next start can tell.
-    if is_edited(k, st) { fail taken(file) }
+    if is_edited(was, st) { fail taken(file) }
     if !k.places.is_empty() {
         let right = false
         // Another lane can be writing there right now.
@@ -335,6 +364,7 @@ priv fn look_again(s: Store, file: u32, st: std.sys.Stat, whole: bool) -> Option
     } else if !same { fail taken(file) }
     let now = seen_as(note_of(s, file), st)
     now.whole = whole
+    now.turn = was.turn
     .Some(now)
 }
 
@@ -345,12 +375,13 @@ priv fn has_first(fd: std.os.Fd, k: Note, file: u32) -> bool needs { std.sys.Fs 
 
 /// Whether somebody put theirs in the place of a file that nobody looked at for a while, or wrote over it.
 priv fn is_swapped(s: Store, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let was = note_of(s, file)
     let .Some(st) = look_past_deleted(s, file)? else { return false }
-    if is_left(note_of(s, file), st) || st.len == 0 { return false }
+    if is_left(was, st) || st.len == 0 { return false }
     // The first noted bytes say nothing of the others, and the check that follows reads all of them.
-    if is_edited(note_of(s, file), st) { return true }
+    if is_edited(was, st) { return true }
     tell(s, file)
-    match (try look_again(s, file, st, note_of(s, file).whole)) {
+    match (try look_again(s, file, st, was, was.whole)) {
         .Ok(k) => { if k is .Some(k) { set_note(s, file, k) }; false }
         .Err(e) => if e.is_taken() { true } else { fail e.clone() }
     }
@@ -365,13 +396,14 @@ priv fn tell(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device } {
 /// Looks at a file that is being written to, and notes how it is now. One that has lost its name takes whatever comes until
 /// the piece is there: see [[Store.confirm]].
 priv fn look_now(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+    let was = note_of(s, file)
     let there = try look_past_deleted(s, file)
     let st = match there {
-        .Ok(.Some(x)) if x.file_id() == note_of(s, file).id => x
+        .Ok(.Some(x)) if x.file_id() == was.id => x
         _ => { let seen: [Atomic<u64>] = s.seen; seen[file].store(1, .Relaxed); return }
     }
     tell(s, file)
-    if look_again(s, file, st, note_of(s, file).whole)? is .Some(k) { note_looks(s, [(file, k)]) }
+    if look_again(s, file, st, was, was.whole)? is .Some(k) { note_looks(s, [(file, k)]) }
     tend_notes(s)
 }
 
@@ -382,8 +414,9 @@ priv fn note_written(s: Store) needs { std.sys.Fs } {
         let file = i.to_u32()
         if !bit(s.dirty, file) || bit(s.parted, file) { continue }
         clear_bit(s.dirty, file)
+        let was = note_of(s, file)
         let .Ok(.Some(st)) = try look_quickly(s, file) else { continue }
-        if (try look_again(s, file, st, note_of(s, file).whole)) is .Ok(.Some(k)) { all.push((file, k)) }
+        if (try look_again(s, file, st, was, was.whole)) is .Ok(.Some(k)) { all.push((file, k)) }
     }
     note_looks(s, all)
 }

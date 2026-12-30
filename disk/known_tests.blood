@@ -226,13 +226,82 @@ test "what one lane notes stays when another one looked at the file just before"
             for p in 1u32..7 { let at = p.to_u64() * 32768; s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; if p < 6 { s.confirm(p)?; s.passed(p) } }
             // One lane looks, and the other one writes the piece that was wrong before the first has noted what it saw.
             let st = std.sys.Fs.stat("/$last/film")?
-            let .Some(k) = look_again(s, 0, st, false)? else { assert false; return }
+            let .Some(k) = look_again(s, 0, st, note_of(s, 0), false)? else { assert false; return }
             s.write(0, 0, data[..32768])?
             if last { s.confirm(6)?; s.passed(6); s.confirm(0)?; s.passed(0) }
             note_looks(s, [(0, k)])
             if !last { s.confirm(6)?; s.passed(6); s.confirm(0)?; s.passed(0) }
             assert (note_of(s, 0).whole, is_edited(note_of(s, 0), std.sys.Fs.stat("/$last/film")?)) == (true, false)
             assert noted_there(s, 0, "/$last/film")? > 0
+        }
+    } }
+}
+
+test "a file is not whole while a piece of it that came wrong is missing, whenever the system sets its time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let data = sample(200_000, 3)
+        let spoiled = sample(200_000, 4)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        // The wrong piece is found out before the last other one is there, after it, or while a lane looks at the file.
+        for order in 0u32..3 {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+                let path = "/$order/film"
+                let s = Store.open(disk, layout_of(32768, [("film", 200_000)]), "/$order", Options {})?
+                defer quit(move s)
+                s.write(0, 0, spoiled[..32768])?
+                for p in 1u32..7 { let at = p.to_u64() * 32768; s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; if p < 6 { s.confirm(p)?; s.passed(p) } }
+                s.confirm(0)?
+                if order == 0 { s.failed(0) }
+                if order == 2 {
+                    let was = note_of(s, 0)
+                    let .Some(k) = look_again(s, 0, std.sys.Fs.stat(path)?, was, true)? else { assert false; return }
+                    s.failed(0)
+                    note_looks(s, [(0, k)])
+                }
+                s.confirm(6)?
+                s.passed(6)
+                if order == 1 { s.failed(0) }
+                assert !note_of(s, 0).whole
+                std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: std.sys.Fs.stat(path)?.modified.ns + 1_000_000 } })?
+                s.write(0, 0, data[..32768])?
+                s.confirm(0)?
+                s.passed(0)
+                assert (note_of(s, 0).whole, is_edited(note_of(s, 0), std.sys.Fs.stat(path)?)) == (true, false)
+            }
+        }
+    }
+}
+
+test "two lanes can end a file at the same moment, whichever looks first" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        let data = sample(200_000, 3)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        for (one, two) in [(5u32, 6u32), (6, 5)] {
+            let path = "/$one/film"
+            let s = Store.open(disk, layout_of(32768, [("film", 200_000)]), "/$one", Options {})?
+            defer quit(move s)
+            for p in 0u32..5 { let at = p.to_u64() * 32768; s.write(p, 0, data[at..at + 32768])?; s.confirm(p)?; s.passed(p) }
+            s.write(one, 0, data[one.to_u64() * 32768..one.to_u64() * 32768 + s.layout.piece_size(one).to_u64()])?
+            set_bit(s.ending, one)
+            let was = note_of(s, 0)
+            let st = std.sys.Fs.stat(path)?
+            std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: st.modified.ns + 1_000_000 } })?
+            s.write(two, 0, data[two.to_u64() * 32768..two.to_u64() * 32768 + s.layout.piece_size(two).to_u64()])?
+            s.confirm(two)?
+            s.passed(two)
+            let .Some(k) = look_again(s, 0, st, was, false)? else { assert false; return }
+            note_looks(s, [(0, k)])
+            assert (note_of(s, 0).whole, is_edited(note_of(s, 0), std.sys.Fs.stat(path)?)) == (true, false)
+            // The other way round: the file is noted as whole before the second lane marks its piece, and then the time moves.
+            s.forget(two)
+            s.write(two, 0, data[two.to_u64() * 32768..two.to_u64() * 32768 + s.layout.piece_size(two).to_u64()])?
+            note_down(s, [(0, Note { whole: true, ..note_of(s, 0) })])
+            std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: std.sys.Fs.stat(path)?.modified.ns + 1_000_000 } })?
+            s.confirm(two)?
+            s.passed(two)
+            assert (note_of(s, 0).whole, is_edited(note_of(s, 0), std.sys.Fs.stat(path)?)) == (true, false)
         }
     } }
 }

@@ -468,7 +468,7 @@ priv fn Conn.claimed(mut c: Conn, content: Content, piece: u32, block: u32, turn
 
 /// Gives up the piece that is arriving, because the disk would not take or give its bytes. Answers why
 /// the connection closes.
-pub fn Conn.spoil(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) -> Failure {
+pub fn Conn.spoil(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) -> Failure needs { std.sys.Fs } {
     let .Some(a) = c.arriving else { return Failure { fault: x.fault.clone(), operation: x.operation } }
     // Padding that isn't zero. Only this block is lost: the connection gives it back as it closes.
     if x.fault == btorrent.Fault.of(.FailedHashCheck) { return protocol(btorrent.Fault.of(.InvalidPiece)) }
@@ -486,7 +486,7 @@ pub fn Conn.spoil(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Benc
 
 /// Goes on after the arriving block's piece has to start over, because somebody removed a skipped file with bytes of it.
 /// The peer did nothing wrong. What still comes of the block is dropped, and the session asks for it again.
-priv fn Conn.start_over(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) {
+priv fn Conn.start_over(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) needs { std.sys.Fs } {
     let .Some(a) = c.arriving else { return }
     c.arriving = .None
     // The session has to hear that the block came, or it waits for it. After a failed check it knows.
@@ -635,7 +635,7 @@ pub fn finish(content: Content, torrent: btorrent.TorrentId, a: Arriving, move f
                 confirm(content, torrent, a, mut b)?
                 let right: Option<bool> = if sha is .Some(h) { .Some(std.slice.eq(h.bytes, content.v1_hash(a.piece))) } else { .None }
                 let root: Option<btorrent.Sha256Hash> = if width > 0 { .Some(btorrent.codec.merkle.root(leaves, width.to_u64(), btorrent.Sha256Hash.zero())) } else { .None }
-                let verdict = content.pieces.with({ mut p => p.judge(a.piece, a.turn, right, root) })
+                let verdict = content.pieces.with({ mut p => content.told(a.piece, move p.judge(a.piece, a.turn, right, root)) })
                 if verdict is .Passed(_) { content.store.passed(a.piece) }
                 say_verdict(verdict, torrent, a.piece, mut b.events)
                 return

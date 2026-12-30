@@ -204,7 +204,7 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs, btorrent.device.D
     gate_enter(s.gate)?
     defer gate_leave(s.gate)
     let ending: [Atomic<u64>] = s.ending
-    let _ = ending[piece.to_u64() / 64].fetch_or(1u64 << (piece % 64), .SeqCst)
+    let again = ending[piece.to_u64() / 64].fetch_or(1u64 << (piece % 64), .SeqCst) >> (piece % 64) & 1 != 0
     let seen: Vec<(u32, Note)> = []
     for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
         if s.layout.files[x.file].pad { continue }
@@ -216,12 +216,21 @@ pub fn Store.confirm(s: Store, piece: u32) needs { std.sys.Fs, btorrent.device.D
         let skipped = s.priority(x.file) == btorrent.Priority.SKIP
         let whole = is_ending(s, x.file)
         if !skipped && !whole && !is_due(s, x.file) { continue }
+        let was = note_of(s, x.file)
+        // The piece was just written, so only another lane can have noted the file as whole.
+        if !again { was.whole = false }
         // One that cannot be looked at may well be there.
         let .Ok(there) = try look_past_deleted(s, x.file) else { continue }
         let why = gone(x.file)
-        if there is .Some(st) {
+        if there is .Some(found) {
+            let st = found
+            // Some file systems on Windows set the time of a file that was written to only when it closes.
+            if whole && std.os.windows() && st.file_id().is_some() {
+                s.files.with { f => files_drop(f, s.id, x.file) }
+                if (try look_at(s, x.file)) is .Ok(.Some(now)) && now.file_id() == st.file_id() { st = now }
+            }
             tell(s, x.file)
-            match (try look_again(s, x.file, st, whole)) {
+            match (try look_again(s, x.file, st, was, whole)) {
                 .Ok(k) => { if k is .Some(k) { seen.push((x.file, k)) }; continue }
                 .Err(e) => why = e.clone()
             }
@@ -303,6 +312,10 @@ pub fn Store.forget(s: Store, piece: u32) {
     clear_bit(s.ending, piece)
 }
 
+/// Says that the piece did not match its hash after [[Store.confirm]], so that its files are not whole. Call it before a block
+/// of it can come again.
+pub fn Store.failed(s: Store, piece: u32) needs { std.sys.Fs } { if piece < s.layout.pieces() { note_missing(s, piece) } }
+
 /// Where `length` bytes of a piece start in the torrent, or a failure when the piece lacks them.
 priv fn Store.start_of(s: Store, piece: u32, start: u32, length: u64, operation: btorrent.Operation) -> u64 fails { Failure } {
     if piece >= s.layout.pieces() || start.to_u64() + length > s.layout.piece_size(piece).to_u64() { fail invalid(operation, .None) }
@@ -378,7 +391,8 @@ priv fn lose_skipped(s: Store, piece: u32, file: u32) -> Failure needs { std.sys
 
 /// Says that none of the piece's blocks count any more. Those that come from now on go to the part file for each skipped file
 /// that was removed, so [[Store.confirm]] lets the piece pass. Call it before the first of them can come.
-pub fn Store.starts_over(s: Store, piece: u32) {
+pub fn Store.starts_over(s: Store, piece: u32) needs { std.sys.Fs } {
+    note_missing(s, piece)
     set_bit(s.stale, piece)
     for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
         if bit(s.parted, x.file) && bit(s.sized, x.file) { s.renewed.with { mut r => r.insert(renewal(piece, x.file), true) } }
