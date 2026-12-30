@@ -102,8 +102,8 @@ priv enum Moment {
 priv layer Around(what: Moment, on: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
     fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
         let n = if what == .Unsteady || path.contains(".parts.") { on.with { x => x.fetch_add(1, .AcqRel) } } else { 0 }
-        // It is looked at when it is made and written out, and twice when it is to get its name.
-        if what == .GoneAndOwn && n == 3 {
+        // It is looked at when it is made and written out, on macOS twice each time, and three times when it is to get its name.
+        if what == .GoneAndOwn && n == (if std.os.target() is .MacOs { 5 } else { 3 }) {
             std.sys.Fs.remove(path)?
             std.sys.Fs.write("/save/t/b", Vec.filled(77, 9u8))?
         }
