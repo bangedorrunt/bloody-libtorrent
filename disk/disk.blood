@@ -381,6 +381,12 @@ priv fn files_drop_where(f: Files, which: (Open) -> bool) needs { std.sys.Fs } {
     files_drop_folders(f, 0)
 }
 
+/// Closes one file of a store.
+priv fn files_drop(f: Files, store: u64, file: u32) needs { std.sys.Fs } {
+    let i = stripe_of(store, file)
+    let _ = files_drop_some(f, i..i + 1, 1) { o => o.store == store && o.file == file }
+}
+
 /// Whether somebody deleted a file that is open here. It stays open: what else is written has to go into that one, and not
 /// into a file that gets its name meanwhile.
 priv fn files_lost(f: Files, store: u64, file: u32) -> bool needs { btorrent.device.Device } {

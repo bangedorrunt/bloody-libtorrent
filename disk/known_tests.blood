@@ -433,6 +433,54 @@ test "a file that had only just begun before an update goes on where files have 
     } }
 }
 
+/// Sets the time of a file that was written to when it closes, as exFAT and FAT32 on Windows. `wrote` is its descriptor.
+priv layer Late(wrote: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn write_at(fd: std.os.Fd, offset: u64, data: [u8]) -> u64 fails { std.sys.IoError } {
+        let n = fd.borrow().raw_fd().to_u64()
+        if data.len() > 8192 { wrote.with { a => a.store(n, .Release) } }
+        std.sys.Fs.write_at(fd, offset, data)?
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        if wrote.with({ a => a.load(.Acquire) }) == fd.borrow().raw_fd().to_u64() {
+            wrote.with { a => a.store(0, .Release) }
+            if (try std.sys.Fs.stat_fd(fd)) is .Ok(st) { let _ = try std.sys.Fs.set_times_fd(fd, .Omit, .At { value: std.time.Timestamp { ns: st.modified.ns + 60_000_000_000 } }) }
+        }
+        std.sys.Fs.close(move fd)?
+    }
+    ..
+}
+
+test "a whole file stays the torrent's beside one that somebody replaced, also where its time is set when it closes" {
+    let wrote = Shared.new_atomic(0u64)
+    defer Shared.release_atomic(move wrote)
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } { provide { Late(wrote) } {
+        let data = sample(300_000, 3)
+        let l = layout_of(65536, [("one", 150_000), ("two", 150_000)])
+        let m = torrent_of(l.clone(), data)
+        let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let known: Vec<u8> = []
+        let have = btorrent.Bitfield.new(5)
+        {
+            let s = Store.open(disk, l.clone(), dir.path(), Options {})?
+            defer quit(move s)
+            let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
+            for p in 0u32..5 { let at = p.to_u64() * 65536; s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; s.confirm(p)?; s.passed(p) }
+            s.release()?
+            known = s.known_files()
+            have = s.pieces()
+        }
+        std.sys.Fs.write("${dir.path()}/two", Vec.filled(150_000, 9u8))?
+        let s = Store.open(disk, l.clone(), dir.path(), Options { known })?
+        defer quit(move s)
+        let got = s.perform(.Load { resume: Resume { have: .Some(have) }, metainfo: m.clone(), tasks: 1 })
+        let refused: Vec<u32> = if got is .Loaded { taken, .. } { [f.file ?? 99 for f in taken] } else { [77] }
+        assert refused == [1u32]
+    } } }
+}
+
 test "a file that somebody makes just before the disk takes up space for one stays as it is" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let disk = Disk.new(btorrent.Settings {})
