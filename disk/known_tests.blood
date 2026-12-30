@@ -515,6 +515,34 @@ test "a file of which only a small last piece was whole before an update goes on
     }
 }
 
+test "somebody's own file that takes the place of one while it loads is refused after a pause, also where files have no numbers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } {
+        let data = sample(200_000, 3)
+        let l = layout_of(65536, [("film", 200_000)])
+        let m = torrent_of(l.clone(), data)
+        let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let disk = Disk.new(btorrent.Settings {})
+        defer Disk.close(move disk)
+        let s = Store.open(disk, l, dir.path(), Options {})?
+        defer quit(move s)
+        let _ = s.prepare(Resume {})?
+        s.write(0, 0, data[..65536])?
+        s.confirm(0)?
+        s.passed(0)
+        let theirs = Vec.filled(200_000, 9u8)
+        std.sys.Fs.rename("${dir.path()}/film", "${dir.path()}/ours")?
+        std.sys.Fs.write("${dir.path()}/film", theirs)?
+        // The disk looks at the name while it writes to the file that is still open.
+        let seen: [Atomic<u64>] = s.seen
+        seen[0].store(1, .Relaxed)
+        let _ = try s.write(1, 0, data[65536..131072])
+        s.release()?
+        assert (try s.look_whose(m)) is .Err(e) && e.is_taken()
+        assert std.sys.Fs.read("${dir.path()}/film")? == theirs
+    } }
+}
+
 test "a file that somebody makes just before the disk takes up space for one stays as it is" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let disk = Disk.new(btorrent.Settings {})
