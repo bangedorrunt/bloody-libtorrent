@@ -146,8 +146,8 @@ priv fn is_untouched(k: Note, st: std.sys.Stat) -> bool { st.len == k.size && is
 priv fn is_edited(k: Note, st: std.sys.Stat) -> bool { k.state == .Made && k.whole && !is_untouched(k, st) }
 
 /// Whether the file is as it was left. exFAT and FAT32 give a file no number on Windows. There its size and time have to do as
-/// long as no bytes of it are noted, and after that those tell.
-priv fn is_left(k: Note, st: std.sys.Stat) -> bool { k.state == .Made && (k.id is .Some(_) || k.places.is_empty()) && st.file_id() == k.id && st.len == k.size && st.modified.ns == k.modified && st.changed.ns == k.changed }
+/// long as too few bytes of it are noted, and after that those tell.
+priv fn is_left(k: Note, st: std.sys.Stat) -> bool { k.state == .Made && (k.id is .Some(_) || sizes_of(k.places) < std.num.min(LEAST, k.size)) && st.file_id() == k.id && st.len == k.size && st.modified.ns == k.modified && st.changed.ns == k.changed }
 
 /// How long after its last note a file can change by what the torrent wrote before it was killed, in nanoseconds.
 priv const LATE: i64 = 10_000_000_000
