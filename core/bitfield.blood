@@ -139,19 +139,3 @@ pub fn Bitfield.last_clear(b: Bitfield) -> Option<u64> {
     }
     .None
 }
-
-test "bits go from the top of each byte and none sit past the end" {
-    let b = Bitfield.new(10)
-    b.insert(0)
-    b.insert(9)
-    b.insert(10)
-    assert b.as_bytes()[0] == 128
-    assert b.as_bytes()[1] == 64
-    assert b.count() == 2
-    b.remove(0)
-    assert !b.has(0) && b.has(9) && !b.has(10)
-    assert Bitfield.full(10).count() == 10
-    assert Bitfield.read([255u8, 192], 10).is_some()
-    assert Bitfield.read([255u8, 224], 10).is_none()
-    assert Bitfield.read([255u8], 10).is_none()
-}

@@ -1,54 +1,52 @@
 namespace btorrent.disk
 
-test "a range of a file is found in its piece" {
-    let l = layout_of(512, [("temp_storage/test1.tmp", 17), ("temp_storage/test2.tmp", 612), ("temp_storage/test3.tmp", 0), ("temp_storage/test4.tmp", 0), ("temp_storage/test5.tmp", 3253), ("temp_storage/test6.tmp", 841)])
-    for (file, length, piece, start, got) in [(0u64, 10u64, 0u64, 0u64, 10u64), (5, 10, 7, 298, 10), (5, 1000, 7, 298, 841)] {
-        let at = l.files[file].offset
-        assert at / 512 == piece && at % 512 == start
-        let s = l.slices(at, std.num.min(length, l.files[file].size))
-        assert s.len() == 1 && s[0].size == got && s[0].file.to_u64() == file
-    }
-}
-
-test "a file's pieces are all those it touches" {
-    let l = layout_of(16, [("temp_storage/0", 16), ("temp_storage/1", 65), ("temp_storage/2", 63)])
-    assert l.piece_range(0, 0, 16) == (0, 1)
-    assert l.piece_range(1, 0, 65) == (1, 6)
-    assert l.piece_range(2, 0, 63) == (5, 9)
-    let m = layout_of(0x4000, [("temp_storage/0", 0x4000 * 3), ("temp_storage/1", 0x4000 * 3 + 0x30)])
-    assert m.piece_range(0, 0, 0x4000 * 3) == (0, 3)
-    assert m.piece_range(1, 0, 0x4000 * 3 + 0x30) == (3, 7)
-}
-
-test "only the last piece is short" {
-    assert layout_of(1024, [("0", 100)]).piece_size(0) == 100
-    let l = layout_of(1024, [("0", 2000)])
-    assert l.piece_size(0) == 1024
-    assert l.piece_size(1) == 2000 - 1024
-}
-
-test "every byte belongs to the right file" {
-    let l = layout_of(1024, [("test/0", 1), ("test/1", 2), ("test/2", 3), ("test/3", 4), ("test/4", 5)])
-    let files: Vec<u32> = [0, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4]
-    for i in 0..files.len() {
-        assert l.file_at(i) == .Some(files[i])
-        let s = l.slices(i, 1)
-        assert s.len() == 1 && s[0].file == files[i] && s[0].offset <= i && s[0].size == 1
-    }
-}
-
-test "a run from the start of a piece covers its files in order" {
-    let l = layout_of(1024, [("test/0", 1), ("test/1", 2), ("test/2", 3), ("test/3", 4), ("test/4", 5)])
-    let counts: Vec<u64> = [0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5]
-    for length in 0..counts.len() {
-        let s = l.slices(0, length)
-        assert s.len() == counts[length]
-        let sum: u64 = 0
-        for i in 0..s.len() {
-            assert s[i].file.to_u64() == i && s[i].offset == 0
-            sum += s[i].size
+test "a range of a file is found in its pieces, and a piece in its files" {
+    {
+        let l = layout_of(512, [("temp_storage/test1.tmp", 17), ("temp_storage/test2.tmp", 612), ("temp_storage/test3.tmp", 0), ("temp_storage/test4.tmp", 0), ("temp_storage/test5.tmp", 3253), ("temp_storage/test6.tmp", 841)])
+        for (file, length, piece, start, got) in [(0u64, 10u64, 0u64, 0u64, 10u64), (5, 10, 7, 298, 10), (5, 1000, 7, 298, 841)] {
+            let at = l.files[file].offset
+            assert at / 512 == piece && at % 512 == start
+            let s = l.slices(at, std.num.min(length, l.files[file].size))
+            assert s.len() == 1 && s[0].size == got && s[0].file.to_u64() == file
         }
-        assert sum == length
+    }
+    {
+        let l = layout_of(16, [("temp_storage/0", 16), ("temp_storage/1", 65), ("temp_storage/2", 63)])
+        assert l.piece_range(0, 0, 16) == (0, 1)
+        assert l.piece_range(1, 0, 65) == (1, 6)
+        assert l.piece_range(2, 0, 63) == (5, 9)
+        let m = layout_of(0x4000, [("temp_storage/0", 0x4000 * 3), ("temp_storage/1", 0x4000 * 3 + 0x30)])
+        assert m.piece_range(0, 0, 0x4000 * 3) == (0, 3)
+        assert m.piece_range(1, 0, 0x4000 * 3 + 0x30) == (3, 7)
+    }
+    {
+        assert layout_of(1024, [("0", 100)]).piece_size(0) == 100
+        let l = layout_of(1024, [("0", 2000)])
+        assert l.piece_size(0) == 1024
+        assert l.piece_size(1) == 2000 - 1024
+    }
+    {
+        let l = layout_of(1024, [("test/0", 1), ("test/1", 2), ("test/2", 3), ("test/3", 4), ("test/4", 5)])
+        let files: Vec<u32> = [0, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4]
+        for i in 0..files.len() {
+            assert l.file_at(i) == .Some(files[i])
+            let s = l.slices(i, 1)
+            assert s.len() == 1 && s[0].file == files[i] && s[0].offset <= i && s[0].size == 1
+        }
+    }
+    {
+        let l = layout_of(1024, [("test/0", 1), ("test/1", 2), ("test/2", 3), ("test/3", 4), ("test/4", 5)])
+        let counts: Vec<u64> = [0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5]
+        for length in 0..counts.len() {
+            let s = l.slices(0, length)
+            assert s.len() == counts[length]
+            let sum: u64 = 0
+            for i in 0..s.len() {
+                assert s[i].file.to_u64() == i && s[i].offset == 0
+                sum += s[i].size
+            }
+            assert sum == length
+        }
     }
 }
 
@@ -59,7 +57,7 @@ priv fn pattern(from: u64, n: u64) -> Vec<u8> {
     out
 }
 
-test "bytes that cross files land in each at the right place, and read back" {
+test "bytes that cross files are written and read at the right place" {
     provide { std.sys.Host, btorrent.device.Device.None } {
         for files in [[("readwrite/1", 3u64), ("readwrite/2", 9u64), ("readwrite/3", 81u64), ("readwrite/4", 6561u64)], [("readwrite/1", 3), ("readwrite/2", 0), ("readwrite/3", 81), ("readwrite/4", 6561)]] {
             let l = layout_of(0x1000, files)
@@ -77,9 +75,6 @@ test "bytes that cross files land in each at the right place, and read back" {
             assert got.view_of() == pattern(0, total)
         }
     }
-}
-
-test "a read past the end of a file says which file is short" {
     provide { std.sys.Host, btorrent.device.Device.None } {
         let r = rig(btorrent.Settings {}, layout_of(0x2000, [("readwrite/1", 3), ("readwrite/2", 9), ("readwrite/3", 81), ("readwrite/4", 6561)]), Options {})?
         defer clean(move r)
@@ -97,9 +92,6 @@ test "a read past the end of a file says which file is short" {
         std.sys.Fs.make_dir_all(at(r, "readwrite/3"))?
         assert error_of(try r.s.read_back(0, 0, 100, mut got)) == .Some(failed(std.sys.io_of(std.os.EISDIR, ""), .FileRead, .Some(2)))
     }
-}
-
-test "pieces written in parts, in any order, read back at any offset" {
     provide { std.sys.Host, btorrent.device.Device.None } {
         let piece: u64 = 262144
         for mode in [btorrent.StorageMode.Sparse, btorrent.StorageMode.Allocate] {
@@ -128,9 +120,6 @@ test "pieces written in parts, in any order, read back at any offset" {
             }
         }
     }
-}
-
-test "a request over two blocks is served whichever block came first" {
     provide { std.sys.Host, btorrent.device.Device.None } {
         let data = sample(32768, 9)
         for order in [[0u32, 16384], [16384, 0]] {
@@ -145,12 +134,56 @@ test "a request over two blocks is served whichever block came first" {
     }
 }
 
-test "a layout gives each file its name, size and place" {
-    let l = layout_of(0x4000, [("test/a", 10000), ("test/b", 20000), ("test/c/a", 30000), ("test/c/b", 40000)])
-    let offsets: Vec<u64> = [0, 10000, 30000, 60000]
-    for i in 0..4 { assert l.files[i].offset == offsets[i] }
-    assert leaf_of(l.files[2].path) == "a" && leaf_of(l.files[3].path) == "b"
-    assert l.total == 100000 && size_on_disk(l) == 100000 && l.pieces() == (100000 + 0x3fff) / 0x4000
+test "a layout gives each file its name, size and place, and has a largest size" {
+    {
+        let l = layout_of(0x4000, [("test/a", 10000), ("test/b", 20000), ("test/c/a", 30000), ("test/c/b", 40000)])
+        let offsets: Vec<u64> = [0, 10000, 30000, 60000]
+        for i in 0..4 { assert l.files[i].offset == offsets[i] }
+        assert leaf_of(l.files[2].path) == "a" && leaf_of(l.files[3].path) == "b"
+        assert l.total == 100000 && size_on_disk(l) == 100000 && l.pieces() == (100000 + 0x3fff) / 0x4000
+    }
+    {
+        let l = btorrent.FileLayout.new("test", 0x8000)
+        assert size_on_disk(l) == 0
+        let sum: u64 = 0
+        for (size, pad) in [(100u64, false), (80, true), (333, false), (800, false), (1337, false)] {
+            l.push(btorrent.FileEntry { path: "test/$size", size, offset: 0, pad })
+            if !pad { sum += size }
+            assert size_on_disk(l) == sum
+        }
+        assert size_on_disk(l) < l.total
+    }
+    {
+        provide { std.sys.Host, btorrent.device.Device.None } {
+            let most: u64 = 1073741823 * 16384
+            assert refusal(layout_of(0x4000000, [("test/0", most + 1)])) is .Some(e) && e.fault.code == std.os.EFBIG
+            assert refusal(layout_of(0x4000000, [("test/0", most)])) == .None
+            let l = btorrent.FileLayout.new("test", 0x4000000)
+            for i in 0u64..16 { l.push(btorrent.FileEntry { path: "test/$i", size: most, offset: 0 }) }
+            let (over, just) = (l.clone(), l.clone())
+            over.push(btorrent.FileEntry { path: "test/16", size: 262144, offset: 0 })
+            just.push(btorrent.FileEntry { path: "test/8", size: 262143, offset: 0 })
+            assert refusal(move over) is .Some(e) && e.fault == btorrent.Fault.of(.TorrentInvalidLength)
+            assert refusal(move just) == .None
+            let name = "test/path/${"0".repeat(4096)}"
+            assert refusal(layout_of(0x4000, [(name, 10)])) is .Some(e) && e.fault.code == std.os.ENAMETOOLONG
+        }
+    }
+    {
+        assert btorrent.Metainfo.parse(tiny(1, 32767 * 16384))?.layout.piece_length == 32767 * 16384
+        assert code_of(try btorrent.Metainfo.parse(tiny(1, 32768 * 16384))) == .Some(btorrent.Code.TorrentMissingPieceLength.number())
+        // A torrent of one byte pieces, with room for more of them than any torrent may have.
+        let limits = btorrent.TorrentLimits { pieces: std.u32.MAX }
+        assert code_of(try btorrent.Metainfo.parse_with(tiny(1 << 30, 1), limits)) == .Some(btorrent.Code.TooManyPiecesInTorrent.number())
+    }
+    {
+        let first = Held { bytes: std.bytes.Bytes.new() }
+        first.bytes.push_bytes(b"abcdef")
+        let second = hand_on(move first)
+        assert second.bytes.view_of() == b"abcdef"
+        second = hand_on(Held { bytes: std.bytes.Bytes.new() })
+        assert second.bytes.is_empty()
+    }
 }
 
 test "a renamed file is where its new name says" {
@@ -178,41 +211,12 @@ test "a renamed file is where its new name says" {
     }
 }
 
-test "pad files take no room on disk" {
-    let l = btorrent.FileLayout.new("test", 0x8000)
-    assert size_on_disk(l) == 0
-    let sum: u64 = 0
-    for (size, pad) in [(100u64, false), (80, true), (333, false), (800, false), (1337, false)] {
-        l.push(btorrent.FileEntry { path: "test/$size", size, offset: 0, pad })
-        if !pad { sum += size }
-        assert size_on_disk(l) == sum
-    }
-    assert size_on_disk(l) < l.total
-}
-
 priv fn refusal(move l: btorrent.FileLayout) -> Option<Failure> needs { std.sys.Fs } {
     let disk = Disk.new(btorrent.Settings {})
     defer Disk.close(move disk)
     match move (try Store.open(disk, move l, "/nowhere", Options {})) {
         .Ok(s) => { quit(move s); .None }
         .Err(e) => .Some(e.clone())
-    }
-}
-
-test "files and torrents have a largest size" {
-    provide { std.sys.Host, btorrent.device.Device.None } {
-        let most: u64 = 1073741823 * 16384
-        assert refusal(layout_of(0x4000000, [("test/0", most + 1)])) is .Some(e) && e.fault.code == std.os.EFBIG
-        assert refusal(layout_of(0x4000000, [("test/0", most)])) == .None
-        let l = btorrent.FileLayout.new("test", 0x4000000)
-        for i in 0u64..16 { l.push(btorrent.FileEntry { path: "test/$i", size: most, offset: 0 }) }
-        let (over, just) = (l.clone(), l.clone())
-        over.push(btorrent.FileEntry { path: "test/16", size: 262144, offset: 0 })
-        just.push(btorrent.FileEntry { path: "test/8", size: 262143, offset: 0 })
-        assert refusal(move over) is .Some(e) && e.fault == btorrent.Fault.of(.TorrentInvalidLength)
-        assert refusal(move just) == .None
-        let name = "test/path/${"0".repeat(4096)}"
-        assert refusal(layout_of(0x4000, [(name, 10)])) is .Some(e) && e.fault.code == std.os.ENAMETOOLONG
     }
 }
 
@@ -237,14 +241,6 @@ test "any path is refused or stays below the save folder" (seed: u64) {
     }
 }
 
-test "a piece and the number of pieces have a largest size" {
-    assert btorrent.Metainfo.parse(tiny(1, 32767 * 16384))?.layout.piece_length == 32767 * 16384
-    assert code_of(try btorrent.Metainfo.parse(tiny(1, 32768 * 16384))) == .Some(btorrent.Code.TorrentMissingPieceLength.number())
-    // A torrent of one byte pieces, with room for more of them than any torrent may have.
-    let limits = btorrent.TorrentLimits { pieces: std.u32.MAX }
-    assert code_of(try btorrent.Metainfo.parse_with(tiny(1 << 30, 1), limits)) == .Some(btorrent.Code.TooManyPiecesInTorrent.number())
-}
-
 priv fn code_of(r: Result<btorrent.Metainfo, btorrent.Fault>) -> Option<i32> { match r { .Ok(_) => .None, .Err(e) => .Some(e.code) } }
 
 /// A torrent file of one file of `length` bytes, with one hash.
@@ -252,12 +248,3 @@ priv fn tiny(length: u64, piece: u64) -> str { "d4:infod6:lengthi${length}e4:nam
 
 priv struct Held { bytes: std.bytes.Bytes }
 priv fn hand_on(move h: Held) -> Held { h }
-
-test "bytes that are handed on arrive whole" {
-    let first = Held { bytes: std.bytes.Bytes.new() }
-    first.bytes.push_bytes(b"abcdef")
-    let second = hand_on(move first)
-    assert second.bytes.view_of() == b"abcdef"
-    second = hand_on(Held { bytes: std.bytes.Bytes.new() })
-    assert second.bytes.is_empty()
-}

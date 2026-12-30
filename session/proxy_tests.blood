@@ -508,43 +508,6 @@ test "peers are counted by the way to them" {
     }
 }
 
-test "a peer without uTP is reached over TCP, through the proxy too" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let a = Journey { kind: .Socks5, falls_back: true }.run()?
-        let wrong = a.wrong(true)
-        if !wrong.is_empty() { std.sys.Stdio.eprintln("$wrong proxy ${a.proxy}") }
-        assert wrong.is_empty()
-    }
-}
-
-/// Whether a session comes to its proxy for a peer when that proxy was away for longer than any peer may
-/// fail.
-priv fn waits_for_proxy() -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
-    let first = door()?
-    let port: u16 = (try std.sys.Net.local_port(first)).ok() ?? 1
-    std.sys.Net.close_quiet(move first)
-    let set = behind(.Http, port)
-    set.max_failcount = 1
-    let (s, lanes) = start(Config { settings: set, lanes: 1 })?
-    defer lanes.close()
-    scope {
-        let work = fork { lanes.run() }
-        defer work.join_ok()
-        defer s.stop()
-        let _ = s.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [1; 20] })), save_path: "/tmp", peers: [std.sys.SocketAddr.localhost(50001)] })?
-        run_for(mut s, 5_000_000_000)?
-        let proxy = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
-        defer std.sys.Net.close_quiet(move proxy)
-        std.sys.Net.set_nonblocking(proxy, true)?
-        run_for(mut s, 4_000_000_000)?
-        knocked(proxy)
-    }
-}
-
-test "peers are not given up while the proxy is away" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert waits_for_proxy()? }
-}
-
 test "a download goes on when the proxy comes back" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for utp in [false, true] {

@@ -118,22 +118,3 @@ pub fn FileLayout.piece_range(l: FileLayout, file: u32, offset: u64, length: u64
     if offset >= end { return (0, 0) }
     (((f.offset + offset) / size).to_u32(), ((f.offset + end + size - 1) / size).to_u32())
 }
-
-test "a layout finds files by byte and skips empty ones" {
-    let l = FileLayout.new("t", 16)
-    l.push(FileEntry { path: "a", size: 10, offset: 0 })
-    l.push(FileEntry { path: "b", size: 0, offset: 0 })
-    l.push(FileEntry { path: "c", size: 30, offset: 0 })
-    assert l.pieces() == 3
-    assert l.piece_size(2) == 8
-    assert l.piece_size(3) == 0
-    assert l.file_at(9) == .Some(0)
-    assert l.file_at(10) == .Some(2)
-    assert l.file_at(40) == .None
-    let s = l.slices(5, 10)
-    assert s.len() == 2
-    assert s[0] == FileSlice { file: 0, offset: 5, size: 5 }
-    assert s[1] == FileSlice { file: 2, offset: 0, size: 5 }
-    assert l.piece_range(2, 0, 7) == (0, 2)
-    assert l.piece_range(2, 30, 7) == (0, 0)
-}

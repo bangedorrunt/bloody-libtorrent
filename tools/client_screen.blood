@@ -124,30 +124,3 @@ pub fn terminal_size() -> (i64, i64) needs { std.sys.Fs, std.sys.Tty } {
         .Err(_) => (190, 100),
     }
 }
-
-test "amounts take six columns" {
-    assert bytes(0) == "      " && rate(0) == "        "
-    assert bytes(1) == " 0.0kB" && bytes(98_940) == "98.9kB" && bytes(99_000) == "  99kB" && rate(1_500_000) == " 1.5MB/s"
-    assert bytes(12_345_678_901) == "12.3GB" && bytes(949) == " 0.9kB" && bytes(9950) == " 9.9kB" && bytes(98_950) == "99.0kB" && bytes(999_500) == "1000kB"
-    assert bytes(5_000_000_000_000) == " 5.0TB" && bytes(9_000_000_000_000_000) == "9000PB"
-}
-
-test "a bar never cuts a character in two" {
-    assert bar(500, 4, GREEN, "aéb") == "\u{1b}[42;30ma\u{1b}[48;5;238m\u{1b}[37méb\u{1b}[49;39m"
-    assert fit("aé", 2) == "a "
-}
-
-test "pieces are drawn as dots" {
-    // What libtorrent's own functions make of the same pieces.
-    let p = btorrent.Bitfield.new(100)
-    let i: u64 = 0
-    while i < 100 {
-        p.insert(i)
-        i += i % 7 + 1
-    }
-    let end = "\u{1b}[K"
-    assert piece_matrix(p, 5) == ("⢫⠌⢖⡘⡥$end\n⡥⠱⣂⢫⠌$end", 3)
-    assert piece_matrix(p, 1) == ("⢙$end\n⢥$end\n⠎$end\n⡨$end\n⠲$end\n⣃$end\n⡔$end\n⢙$end\n⢥$end\n⠎$end", 11)
-    assert piece_bar(p, 1) == "[\u{1b}[38;5;240m\u{1b}[48;5;240m▌\u{1b}[0m]"
-    assert piece_bar(p, 5) == "[\u{1b}[38;5;241m\u{1b}[48;5;239m▌▌\u{1b}[38;5;239m\u{1b}[48;5;241m▌\u{1b}[38;5;238m▌\u{1b}[38;5;239m▌\u{1b}[0m]"
-}

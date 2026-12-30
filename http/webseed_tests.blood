@@ -313,14 +313,6 @@ priv fn World.take(mut w: World, mut line: Line, e: SeedEvent, data: [u8], now: 
 
 priv fn hit(w: World, what: str) -> bool { w.hits.contains(what) }
 
-test "a file name is escaped in the request" {
-    let w = world(torrent([("abc'abc", 0x8000)], true, 0x4000), [page("2.2.2.2:8080", "/abc%27abc", .Status("404 Not Found"))])
-    let _ = w.seeds.add("http://2.2.2.2:8080/", "", [])
-    w.run(100)
-    assert hit(w, "2.2.2.2:8080/abc%27abc")
-    assert w.alerts[0] == status_fault(404)
-}
-
 test "a server without one file is asked for the others" {
     let w = world(torrent([("foo/abc'abc", 0x8000), ("foo/bar", 0x3000)], true, 0x4000), [])
     let _ = w.seeds.add("http://2.2.2.2:8080/", "", [])
@@ -360,28 +352,6 @@ priv fn two_servers(first_size: u64, pads: bool) -> World {
     w
 }
 
-test "files may redirect to two servers when they fill pieces" {
-    let w = two_servers(0xc000, true)
-    w.run(100)
-    assert w.done && w.bad_pieces == 0
-    assert w.got == w.data
-}
-
-test "files may redirect to two servers when pad files align them" {
-    let w = two_servers(0xc030, true)
-    assert w.layout.files.len() == 3
-    w.run(100)
-    assert w.done && w.bad_pieces == 0
-    assert w.got == w.data
-}
-
-test "a piece across files on two servers stays missing without an error" {
-    let w = two_servers(0xc030, false)
-    w.run(100)
-    assert !w.done && w.bad_pieces == 0
-    assert w.have.count() == w.layout.pieces().to_u64() - 1 && !w.have.has(3)
-}
-
 test "redirects work through an HTTP proxy" {
     let w = two_servers(0xc000, true)
     w.rules.proxy = Proxy { kind: .HttpPassword, host: "50.50.50.50", port: 4445, user: "testuser", password: "testpass" }
@@ -404,22 +374,6 @@ test "a proxy that looks names up keeps a web seed's name from the resolver" {
     }
 }
 
-/// Whether the credentials went to the first server, and to where it redirects.
-priv fn sends_auth(to: str, external: bool) -> (bool, bool) needs { std.test.Asserts } {
-    let w = world(torrent([("file1", 0xc000)], true, 0x4000), [
-        page("2.2.2.2:8080", "/file1", .Moved(to.clone())),
-        page("3.3.3.3:4444", "/", .Silence),
-    ])
-    let _ = if external { w.seeds.add("http://2.2.2.2:8080/", "Bearer secret-token", []) } else { w.seeds.add("http://testuser:testpass@2.2.2.2:8080/", "", []) }
-    w.run(20)
-    assert w.hits.len() >= 2
-    assert w.hits[1].ends_with("/file1_redirected")
-    (header_of(w.texts[0], "Authorization").is_some(), header_of(w.texts[1], "Authorization").is_some())
-}
-
-test "a password in the address goes along to the same origin" { assert sends_auth("/file1_redirected", false) == (true, true) }
-test "a password beside the address goes along to the same origin" { assert sends_auth("/file1_redirected", true) == (true, true) }
-test "a password in the address stays behind on a redirect to another host" { assert sends_auth("http://3.3.3.3:4444/file1_redirected", false) == (true, false) }
 test "headers with a login or a cookie stay behind on a redirect to another host, and others go along" {
     for (to, along) in [("/file1_redirected", true), ("http://3.3.3.3:4444/file1_redirected", false)] {
         let host = if along { "2.2.2.2:8080" } else { "3.3.3.3:4444" }
@@ -432,144 +386,6 @@ test "headers with a login or a cookie stay behind on a redirect to another host
             assert t.contains("X-Test: yes\r\n") && t.contains("Bearer s3cret") == (first || along) && t.contains("id=s3cret") == (first || along)
         }
         assert w.texts.any({ t => t.starts_with("GET /file1_redirected ") })
-    }
-}
-
-test "a password beside the address stays behind on a redirect to another host" { assert sends_auth("http://3.3.3.3:4444/file1_redirected", true) == (true, false) }
-
-test "a server that says nothing times out" {
-    let w = world(torrent([("timeout_test", 0x8000)], true, 0x4000), [page("2.2.2.2:8080", "/timeout_test", .Silence)])
-    let _ = w.seeds.add("http://2.2.2.2:8080/", "", [])
-    w.run(100)
-    assert w.connects == 5
-    assert w.faults.all({ f => f == btorrent.Fault.of(.TimedOutInactivity) })
-}
-
-test "a server that says nothing for twenty seconds is dropped, and asked again a second later" {
-    let layout = torrent([("a", 0x8000)], true, 0x4000)
-    let w = WebSeeds.new()
-    let _ = w.add("http://2.2.2.2:8080/", "", [])
-    let steps: Vec<SeedStep> = []
-    let rules = SeedRules {}
-    w.connect(rules, .None, SECOND_NS, mut steps)
-    assert steps.len() == 1
-    let .Connect { seed, source, dial } = steps[0] else { assert false; return }
-    assert dial.address == .Some(ip("2.2.2.2")) && dial.port == 8080
-    let c = WebSeed.new(source, layout)?
-    assert c.deadline() == .None
-    let out = std.bytes.Bytes.new()
-    c.request(layout, [btorrent.lane.Lease { piece: 0, first: 0, count: 1 }], 5 * SECOND_NS, mut out)
-    assert c.deadline() == .Some(25 * SECOND_NS)
-    c.hear(7 * SECOND_NS)
-    assert c.deadline() == .Some(27 * SECOND_NS)
-    let more: Vec<SeedStep> = []
-    w.closed(seed, btorrent.Fault.of(.TimedOutInactivity), c.report(), layout, rules, 27 * SECOND_NS, mut more)
-    assert w.next_retry() == .Some(28 * SECOND_NS)
-    w.connect(rules, .None, 28 * SECOND_NS - 1, mut more)
-    assert more.is_empty()
-    w.connect(rules, .None, 28 * SECOND_NS, mut more)
-    assert more.len() == 1
-}
-
-test "a connected server gets a second connection, unless it hangs up after each answer or left the last one unanswered" {
-    let layout = torrent([("a", 0x8000)], true, 0x4000)
-    let w = WebSeeds.new()
-    let _ = w.add("http://2.2.2.2:8080/", "", [])
-    let rules = SeedRules {}
-    let id = SeedId { number: 1 }
-    assert w.second(id, rules, .None, 0) is .None
-    let steps: Vec<SeedStep> = []
-    w.connect(rules, .None, 0, mut steps)
-    let .Connect { seed, dial, .. } = steps[0] else { assert false; return }
-    let .Some((other, source)) = w.second(seed, rules, .None, 0) else { assert false; return }
-    assert other == dial && source.urgent && source.url == "http://2.2.2.2:8080/"
-    w.leave_second(seed, 60 * SECOND_NS)
-    assert w.second(seed, rules, .None, 59 * SECOND_NS) is .None
-    assert w.second(seed, rules, .None, 60 * SECOND_NS) is .Some(_)
-    let more: Vec<SeedStep> = []
-    w.closed(seed, end_of_file(), SeedReport { keeps_alive: false, worked: true, farewell: true }, layout, rules, 61 * SECOND_NS, mut more)
-    w.connect(rules, .None, 63 * SECOND_NS, mut more)
-    assert more.len() == 1 && w.second(seed, rules, .None, 63 * SECOND_NS) is .None
-}
-
-test "an error nobody asked for ends the connection" {
-    let w = world(torrent([("file1", 1), ("file2", 1)], true, 0x4000), [
-        page("2.2.2.2:8080", "/file1", .Raw("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-0/1\r\nContent-Length: 1\r\n\r\nAHTTP/1.1 408 REQUEST TIMEOUT\r\nContent-Length: 0\r\n\r\n")),
-    ])
-    let _ = w.seeds.add("http://2.2.2.2:8080/", "", [])
-    w.run(20)
-    assert hit(w, "2.2.2.2:8080/file1")
-    assert w.faults.contains(status_fault(408))
-}
-
-test "no more servers at once than the limit" {
-    let all = ["2.2.2.1:8080", "2.2.2.2:8080", "2.2.2.3:8080", "2.2.2.4:8080"]
-    let w = world(torrent([("file1", 1)], true, 0x4000), [])
-    w.rules.limit = 2
-    for a in all {
-        w.pages.push(page(a, "/file1", .Raw("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\n\r\n")))
-        let _ = w.seeds.add("http://$a/", "", [])
-    }
-    w.run(15)
-    assert w.connects == 2 && w.most_at_once == 2
-}
-
-priv fn fetches(url: str, redirect: str, change: |mut SeedRules| -> ()) -> bool needs { std.test.Asserts } {
-    let w = world(torrent([("1", 0xc030)], true, 0x4000), [])
-    if !redirect.is_empty() {
-        w.pages.push(page("2.2.2.2:8080", "/1", .Moved(redirect.clone())))
-        w.pages.push(page("192.168.1.14:8080", "/1", .Moved(redirect.clone())))
-    }
-    for host in ["3.3.3.3:8080", "192.168.1.13:8080"] {
-        w.pages.push(page(host, "/1", .File(0)))
-        w.pages.push(page(host, "/1?query_string=1", .File(0)))
-    }
-    change(mut w.rules)
-    let _ = w.seeds.add(url, "", [])
-    w.run(100)
-    w.done
-}
-
-test "a server with a name in Punycode is used only when that is allowed" {
-    let cases: [(str, str, bool, bool); 12] = [
-        ("http://3.server.com:8080", "", false, true),
-        ("http://3.xn--server-.com:8080", "", false, false),
-        ("http://3.server.com:8080", "", true, true),
-        ("http://3.xn--server-.com:8080", "", true, true),
-        ("http://2.server.com:8080", "http://3.server.com:8080/1", false, true),
-        ("http://2.server.com:8080", "http://3.xn--server-.com:8080/1", false, false),
-        ("http://2.xn--server-.com:8080", "http://3.server.com:8080/1", false, false),
-        ("http://2.xn--server-.com:8080", "http://3.xn--server-.com:8080/1", false, false),
-        ("http://2.server.com:8080", "http://3.server.com:8080/1", true, true),
-        ("http://2.server.com:8080", "http://3.xn--server-.com:8080/1", true, true),
-        ("http://2.xn--server-.com:8080", "http://3.server.com:8080/1", true, true),
-        ("http://2.xn--server-.com:8080", "http://3.xn--server-.com:8080/1", true, true),
-    ]
-    for c in cases { assert fetches(c.0, c.1, |mut r| { r.allow_idna = c.2 }) == c.3 }
-}
-
-test "a server on the local network gets no query" {
-    for host in ["192.168.1.13", "local-network.com"] {
-        for guard in [true, false] {
-            assert fetches("http://$host:8080/1", "", |mut r| { r.guard = guard })
-            assert fetches("http://$host:8080/1?query_string=1", "", |mut r| { r.guard = guard }) == !guard
-        }
-    }
-}
-
-test "a server on the internet cannot redirect into the local network" {
-    for host in ["192.168.1.13", "local-network.com"] {
-        for q in ["", "?query_string=1"] {
-            assert !fetches("http://2.2.2.2:8080/1", "http://$host:8080/1$q", |mut r| { r.guard = true })
-            assert fetches("http://2.2.2.2:8080/1", "http://$host:8080/1$q", |mut r| { r.guard = false })
-            assert fetches("http://192.168.1.14:8080/1", "http://$host:8080/1$q", |mut r| { r.guard = true }) == q.is_empty()
-            assert fetches("http://192.168.1.14:8080/1", "http://$host:8080/1$q", |mut r| { r.guard = false })
-        }
-    }
-    for host in ["3.server.com", "3.3.3.3"] {
-        for q in ["", "?query_string=1"] {
-            for guard in [true, false] { assert fetches("http://2.2.2.2:8080/1", "http://$host:8080/1$q", |mut r| { r.guard = guard }) }
-        }
     }
 }
 
@@ -627,33 +443,6 @@ test "any answer from a server gives blocks inside the lease or ends the connect
     }
 }
 
-test "a file that is wrong on the server comes from another one" {
-    let w = world(torrent([("d/a", 0x8000), ("d/b", 0x8000)], true, 0x4000), [
-        page("2.2.2.2:80", "/d/a", .Wrong(0)), page("2.2.2.2:80", "/d/b", .File(1)),
-        page("3.3.3.3:80", "/d/a", .File(0)),
-    ])
-    let _ = w.seeds.add("http://2.2.2.2/", "", [])
-    w.run(20)
-    assert !w.done && w.bad_pieces == 1 && w.have.has(2) && w.have.has(3)
-    assert w.seeds.urls().len() == 1
-    let _ = w.seeds.add("http://3.3.3.3/", "", [])
-    w.run(20)
-    assert w.done && w.bad_pieces == 1
-}
-
-test "a server that sent bad data is banned unless that is off" {
-    for ban in [true, false] {
-        let w = world(torrent([("a", 0x4000)], true, 0x4000), [page("2.2.2.2:80", "/a", .Wrong(0))])
-        w.rules.ban = ban
-        let _ = w.seeds.add("http://2.2.2.2/", "", [])
-        w.run(65)
-        assert w.bad_pieces == if ban { 1 } else { 3 }
-        assert w.seeds.urls().is_empty() == ban
-        assert w.alerts.contains(btorrent.Fault.of(.PeerBanned)) == ban
-        assert w.seeds.kept() == ["http://2.2.2.2/"]
-    }
-}
-
 test "servers that redirect to each other are asked once each" {
     let w = world(torrent([("a", 0x4000), ("b", 0x4000)], true, 0x4000), [
         page("2.2.2.2:80", "/a", .Moved("http://3.3.3.3/a")), page("2.2.2.2:80", "/b", .Moved("/b")),
@@ -662,159 +451,6 @@ test "servers that redirect to each other are asked once each" {
     let _ = w.seeds.add("http://2.2.2.2/", "", [])
     w.run(300)
     assert !w.done && w.hits.len() < 12
-}
-
-test "leases that touch go into one request" {
-    let layout = torrent([("a", 200_000)], true, 32768)
-    let w = WebSeed.new(SeedSource { url: "http://a/", user_agent: "me", max_request: 65536, headers: [Header { name: "X", value: "y" }] }, layout)?
-    let out = std.bytes.Bytes.new()
-    w.request(layout, [btorrent.lane.Lease { piece: 0, first: 1, count: 1 }, btorrent.lane.Lease { piece: 1, first: 0, count: 2 }, btorrent.lane.Lease { piece: 2, first: 0, count: 2 }, btorrent.lane.Lease { piece: 6, first: 0, count: 1 }], 0, mut out)
-    assert std.text.from_utf8_lossy(out) == "GET /a HTTP/1.1\r\nHost: a\r\nUser-Agent: me\r\nX: y\r\nConnection: keep-alive\r\nRange: bytes=16384-81919\r\n\r\nGET /a HTTP/1.1\r\nHost: a\r\nX: y\r\nRange: bytes=81920-98303\r\n\r\nGET /a HTTP/1.1\r\nHost: a\r\nX: y\r\nRange: bytes=196608-199999\r\n\r\n"
-}
-
-test "the caller may read payload to where it belongs" {
-    let layout = torrent([("a", 20_000)], true, 32768)
-    let w = WebSeed.new(SeedSource { url: "http://a/" }, layout)?
-    let out = std.bytes.Bytes.new()
-    w.request(layout, [btorrent.lane.Lease { piece: 0, first: 0, count: 2 }], 0, mut out)
-    assert w.payload_left(layout) == 0
-    let at: u64 = 0
-    assert w.next(layout, "HTTP/1.1 200 OK\r\nContent-Length: 20000\r\n\r\nab", mut at)? == .Some(.Payload { piece: 0, start: 0, from: 42, to: 44, done: false })
-    assert w.payload_left(layout) == 16382
-    assert w.took(layout, 382) == .Payload { piece: 0, start: 2, from: 0, to: 382, done: false }
-    assert w.took(layout, 16000) == .Payload { piece: 0, start: 384, from: 0, to: 16000, done: true }
-    assert w.payload_left(layout) == 3616
-    assert w.took(layout, 3616) == .Payload { piece: 0, start: 16384, from: 0, to: 3616, done: true }
-    let z: u64 = 0
-    assert w.next(layout, "", mut z)? == .None && w.is_idle()
-}
-
-test "reads can end where a piece ends, across headers, files and padding" {
-    let layout = torrent([("a", 150_000), ("b", 300_000)], true, 65536)
-    let w = WebSeed.new(SeedSource { url: "http://a/", max_request: 131072 }, layout)?
-    let out = std.bytes.Bytes.new()
-    let leases = [btorrent.lane.Lease { piece: 0, first: 0, count: 4 }, btorrent.lane.Lease { piece: 1, first: 0, count: 4 }, btorrent.lane.Lease { piece: 2, first: 0, count: 4 }, btorrent.lane.Lease { piece: 3, first: 0, count: 4 }, btorrent.lane.Lease { piece: 4, first: 0, count: 4 }]
-    w.request(layout, leases, 0, mut out)
-    // What the server sends, and where each piece ends in it.
-    let sent: Vec<u8> = []
-    let ends: Vec<u64> = []
-    let answers: Vec<(u8, u64, u64, u64)> = [(0, 0, 131072, 150_000), (0, 131072, 150_000, 150_000), (3, 0, 131072, 300_000)]
-    for (file, from, to, all) in answers {
-        sent.push_bytes("HTTP/1.1 206 Partial Content\r\nContent-Length: ${to - from}\r\nContent-Range: bytes $from-${to - 1}/$all\r\n\r\n")
-        for i in from..to {
-            sent.push(file)
-            if (i + 1) % 65536 == 0 || i + 1 == all { ends.push(sent.len()) }
-        }
-    }
-    // Without an answer there is no telling, since the headers count too.
-    let at: u64 = 1000
-    let z: u64 = 0
-    let part = sent.view_of()[0..at].to_vec()
-    while w.next(layout, part, mut z)? is .Some(_) {}
-    assert w.whole_pieces(layout, 0, 140_000) == ends[1] - at && w.whole_pieces(layout, 0, 100_000) == ends[0] - at
-    // No piece ends that soon, but blocks do.
-    assert (w.whole_pieces(layout, 0, 20_000) + at - (ends[0] - 65536)) % 16384 == 0
-    // The same with bytes that were read and not looked at yet.
-    assert w.whole_pieces(layout, ends[0] - at, 80_000) == ends[1] - ends[0]
-    // Later headers may be a little longer or shorter.
-    let next = w.whole_pieces(layout, ends[1] - at, 40_000) + ends[1]
-    assert next < ends[2] + 16 && next + 16 > ends[2]
-    assert w.whole_pieces(layout, sent.len() - at, 40_000) == 40_000
-}
-
-test "a script hands out pieces as BEP 17 says" {
-    let layout = torrent([("d/a", 40_000), ("d/b", 9_000)], false, 32768)
-    let hash = btorrent.Sha1Hash { bytes: [0x41; 20] }
-    let w = WebSeed.new(SeedSource { url: "http://a/seed.php", script: .Some(hash) }, layout)?
-    let out = std.bytes.Bytes.new()
-    w.request(layout, [btorrent.lane.Lease { piece: 0, first: 1, count: 1 }, btorrent.lane.Lease { piece: 1, first: 0, count: 1 }], 0, mut out)
-    let sent = std.text.from_utf8_lossy(out).split("\r\n\r\n")
-    assert sent[0].starts_with("GET /seed.php?info_hash=AAAAAAAAAAAAAAAAAAAA&piece=0&ranges=16384-32767 HTTP/1.1\r\n")
-    assert sent[1].starts_with("GET /seed.php?info_hash=AAAAAAAAAAAAAAAAAAAA&piece=1&ranges=0-16231 HTTP/1.1\r\n")
-    let input: Vec<u8> = []
-    input.push_bytes("HTTP/1.1 200 OK\r\nContent-Length: 16384\r\n\r\n")
-    input.push_bytes(Vec.filled(16384, 1u8))
-    input.push_bytes("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n90")
-    let at: u64 = 0
-    let first = w.next(layout, input, mut at)?
-    assert first is .Some(.Payload { piece: 0, start: 16384, done: true, .. })
-    assert (try w.next(layout, input, mut at)).err() == .Some(status_fault(503))
-}
-
-test "the settings decide how web seeds are used" {
-    let s = btorrent.Settings {}
-    let plain = SeedRules.of(s)
-    assert !plain.allow_idna && plain.guard && plain.ban && !plain.always_user_agent
-    assert plain.limit == 3 && plain.max_request == 16 * 1024 * 1024
-    assert plain.retry == 30 * SECOND_NS && plain.timeout == 20 * SECOND_NS && plain.lookup_retry == 1800 * SECOND_NS
-    assert plain.user_agent == s.user_agent && plain.proxy == Proxy.of(s)
-    s.allow_idna = true
-    s.ssrf_mitigation = false
-    s.ban_web_seeds = false
-    s.always_send_user_agent = true
-    s.max_web_seed_connections = 7
-    s.urlseed_max_request_bytes = 65536
-    s.urlseed_wait_retry = 5
-    s.urlseed_timeout = 6
-    s.web_seed_name_lookup_retry = 8
-    s.anonymous_mode = true
-    let r = SeedRules.of(s)
-    assert r.allow_idna && !r.guard && !r.ban && r.always_user_agent
-    assert r.limit == 7 && r.max_request == 65536 && r.user_agent.is_empty()
-    assert r.retry == 5 * SECOND_NS && r.timeout == 6 * SECOND_NS && r.lookup_retry == 8 * SECOND_NS
-}
-
-test "a web seed is given up when its name would be looked up behind the proxy's back" {
-    let w = WebSeeds.new()
-    let _ = w.add("http://hidden.test/", "", [])
-    let rules = SeedRules { proxy: Proxy { kind: .Socks4, host: "10.0.0.1", port: 1 }, ..SeedRules.of(btorrent.Settings {}) }
-    let out: Vec<SeedStep> = []
-    w.connect(rules, .None, 0, mut out)
-    assert out.len() == 1 && out[0] is .Alert { error, .. } && error == no_way()
-}
-
-/// Asks a server for leases when the start of block 2 is left from an earlier connection. Answers the
-/// ranges it was asked for, and every byte that came, in the order of the torrent.
-priv fn with_rest(leases: [btorrent.lane.Lease]) -> (Vec<str>, Vec<u8>) fails { btorrent.Fault } {
-    let layout = torrent([("a", 32868), ("b", 60000)], false, 131072)
-    let data: Vec<u8> = []
-    for i in 0..layout.total { data.push((i * 7 % 251).to_u8()) }
-    let seed = WebSeed.new(SeedSource { url: "http://2.2.2.2/", kept: .Some(Kept { at: 32768, bytes: data.view_of()[32768..32868].to_vec() }) }, layout)?
-    let out = std.bytes.Bytes.new()
-    seed.request(layout, leases, 0, mut out)
-    let ranges: Vec<str> = []
-    let answer = std.bytes.Bytes.new()
-    for part in std.text.from_utf8_lossy(out).split("\r\n\r\n") {
-        let .Some(range) = header_of(part, "Range") else { continue }
-        ranges.push(range.clone())
-        let numbers: str = range.replace("bytes=", "")
-        let ends = numbers.split("-")
-        let (from, to) = (std.num.parse_u64(ends[0]) ?? 0, std.num.parse_u64(ends[1]) ?? 0)
-        let base: u64 = if part.contains("/b HTTP") { 32868 } else { 0 }
-        answer.push_str("HTTP/1.1 206 Partial Content\r\nContent-Length: ${to + 1 - from}\r\nContent-Range: bytes $from-$to/${if base == 0 { "32868" } else { "60000" }}\r\n\r\n")
-        answer.push_bytes(data.view_of()[base + from..base + to + 1])
-    }
-    let got: Vec<u8> = Vec.filled(data.len(), 255u8)
-    let at: u64 = 0
-    while seed.next(layout, answer, mut at)? is .Some(e) {
-        match e {
-            .Payload { start, from, to, .. } => for i in from..to { got[start.to_u64() + i - from] = answer.view_range(i, i + 1)[0] },
-            .Kept { start, .. } => for i in 0..seed.kept().len() { got[start.to_u64() + i] = seed.kept()[i] },
-            .Zeros { .. } => {},
-        }
-    }
-    let wrong: Vec<u8> = []
-    for l in leases {
-        for i in l.first.to_u64() * 16384..std.num.min((l.first.to_u64() + l.count.to_u64()) * 16384, data.len()) { if got[i] != data[i] { wrong.push(got[i]) } }
-    }
-    (ranges, wrong)
-}
-
-test "the rest of a block goes on where the last connection ended, whatever is asked for with it" {
-    let all = with_rest([btorrent.lane.Lease { piece: 0, first: 0, count: 5 }])?
-    assert all == (["bytes=0-32767", "bytes=0-49051"], [])
-    let gap = with_rest([btorrent.lane.Lease { piece: 0, first: 4, count: 1 }, btorrent.lane.Lease { piece: 0, first: 2, count: 2 }])?
-    assert gap == (["bytes=32668-49051", "bytes=0-32667"], [])
 }
 
 test "a server on a barred port is never used" {

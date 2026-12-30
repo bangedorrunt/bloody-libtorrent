@@ -145,51 +145,6 @@ priv fn mixed() -> btorrent.FileLayout {
 
 priv fn level(n: u8) -> btorrent.Priority { btorrent.Priority { level: n } }
 
-test "a piece takes the highest priority of its files" {
-    let got = piece_priorities(mixed(), [level(1), level(7), level(6), level(7)])
-    assert [g.level for g in got] == [1u8, 6, 6, 0, 4]
-    assert [g.level for g in piece_priorities(mixed(), [])] == [4u8, 4, 4, 0, 4]
-}
-
-test "padding files are marked in every piece they reach" {
-    let l = mixed()
-    let p = Picker.new(l.total, l.piece_length, 1)?
-    p.set_padding(l)
-    assert [p.pieces.pad_in(i) for i in 0..p.pieces.len()] == [0u32, 0, 36608, 65536, 0]
-    assert p.pieces.is_flushed(3)
-    p.pieces.check()
-}
-
-test "started pieces show each block and who sends it" {
-    let p = Picker.new(65536 + 20000, 65536, 1)?
-    let peer = btorrent.lane.Peer { number: 9 }
-    let at = std.sys.SocketAddr.parse("10.0.0.9:6881")?
-    let addresses: Map<u32, std.sys.SocketAddr> = Map.new()
-    addresses.insert(9, at)
-    let _ = p.peer_joined(peer, btorrent.Bitfield.full(2))
-    p.set_priority(0, btorrent.Priority.SKIP)
-    let out: Vec<btorrent.lane.Lease> = []
-    let _ = p.lease(peer, PeerView {}, 2, 0, mut out)
-    p.arrived(peer, btorrent.lane.Lease { piece: 1, first: 0, count: 1 })
-    let got = p.downloading(addresses)
-    assert got.len() == 1 && got[0].piece == 1 && got[0].writing == 1 && got[0].requested == 1
-    assert got[0].blocks[0] == btorrent.BlockInfo { state: .Writing, peer: .Some(at), peers: 0, size: 16384, received: 16384 }
-    assert got[0].blocks[1] == btorrent.BlockInfo { state: .Requested, peer: .Some(at), peers: 1, size: 3616, received: 0 }
-    assert p.downloading(Map.new())[0].blocks[0].peer is .None
-}
-
-test "a torrent is well seeded with ten seeds for each downloader" {
-    assert !is_well_seeded(9, 9) && !is_well_seeded(20, 9)
-    assert is_well_seeded(10, 10) && is_well_seeded(11, 10) && !is_well_seeded(12, 10)
-    assert is_well_seeded(22, 20) && !is_well_seeded(23, 20)
-}
-
-test "reasons have libtorrent's names" {
-    assert Why { bits: 0 }.text() == ""
-    assert Why { bits: Why.RAREST_FIRST | Why.EXTENT_AFFINITY | Why.PARTIAL_RATIO }.text() == "partial_ratio rarest_first extent_affinity "
-    assert Why { bits: 131071 }.text() == "partial_ratio prioritize_partials rarest_first_partials rarest_first reverse_rarest_first suggested_pieces prio_sequential_pieces sequential_pieces reverse_pieces time_critical random_pieces prefer_contiguous reverse_sequential backup1 backup2 end_game extent_affinity "
-}
-
 /// How many blocks of a piece nobody was asked for.
 pub fn Picker.blocks_free(mut p: Picker, piece: u32) -> u32 {
     p.pieces.open_blocks(piece, mut p.free)

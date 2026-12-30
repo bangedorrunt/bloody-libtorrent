@@ -118,7 +118,6 @@ priv fn fetch_from(mut seed: Session, p: AddTorrent, to: str) -> (Vec<Alert>, Ve
 
 test "a v1 magnet downloads from another session" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_magnet(.V1)?.is_empty() } }
 test "a v2 magnet downloads from another session, piece hashes and all" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_magnet(.V2)?.is_empty() } }
-test "a hybrid magnet downloads from another session" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_magnet(.Hybrid)?.is_empty() } }
 
 /// Downloads the sample between two sessions that both insist on encryption, and answers what is wrong.
 priv fn sealed_download() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {

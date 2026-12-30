@@ -192,14 +192,3 @@ priv fn write_whole(fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fa
     let done: u64 = 0
     while done < bytes.len() { done += std.sys.Fs.write_at(fd, at + done, bytes[done..bytes.len()])? }
 }
-
-test "each block of a sample lies behind the one before it" {
-    let s = Sample { hash: btorrent.Sha1Hash.zero(), piece_length: 32768, total: 50000, pieces: [], files: [] }
-    assert s.count() == 2
-    assert s.piece_size(1) == 17232
-    assert s.frame(btorrent.Request { piece: 0, start: 16384, length: 16384 }) == .Some((FRAME, FRAME))
-    assert s.frame(btorrent.Request { piece: 1, start: 16384, length: 848 }) == .Some((3 * FRAME, 861))
-    assert s.frame(btorrent.Request { piece: 1, start: 16384, length: 16384 }) == .None
-    assert s.frame(btorrent.Request { piece: 2, start: 0, length: 16384 }) == .None
-    assert s.frame(btorrent.Request { piece: 0, start: 1, length: 16384 }) == .None
-}

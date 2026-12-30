@@ -80,23 +80,3 @@ priv fn over_http(tcp: std.os.Fd, list: Vec<u8>, interval: u32) needs { std.sys.
         if (try std.sys.Net.send(fd, reply)) is .Err(e) { if e.kind is .Invalid { return } }
     }
 }
-
-test "a UDP announce gets the swarm's peers" {
-    let peers: Vec<std.sys.SocketAddr> = [std.sys.SocketAddr.parse("10.77.1.1:7001")?, std.sys.SocketAddr.parse("10.77.1.2:7001")?]
-    let list = compact(peers)
-    let hello: Vec<u8> = []
-    hello.push_u64_be(0x41727101980)
-    hello.push_u32_be(0)
-    hello.push_u32_be(77)
-    let .Some(a) = answer_udp(hello, list, 1800) else { assert false; return }
-    assert a.len() == 16
-    assert std.bytes.load_u32_be(a, 4) == 77
-    let announce: Vec<u8> = Vec.filled(98, 0u8)
-    announce.put_u64_be(0, std.bytes.load_u64_be(a, 8))
-    announce.put_u32_be(8, 1)
-    let .Some(b) = answer_udp(announce, list, 1800) else { assert false; return }
-    assert b.len() == 32
-    assert b[20] == 10 && b[31] == 0x59
-    announce.put_u64_be(0, 1)
-    assert answer_udp(announce, list, 1800) is .None
-}

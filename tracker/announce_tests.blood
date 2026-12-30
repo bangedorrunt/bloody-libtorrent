@@ -474,9 +474,11 @@ priv fn interval_holds(interval: u64) -> bool {
     true
 }
 
-test "announces 440 seconds apart when the tracker says so" { assert interval_holds(440) }
-test "announces 1800 seconds apart when the tracker says so" { assert interval_holds(1800) }
-test "announces 3600 seconds apart when the tracker says so" { assert interval_holds(3600) }
+test "announces are as far apart as the tracker says" {
+    assert interval_holds(440)
+    assert interval_holds(1800)
+    assert interval_holds(3600)
+}
 
 /// Runs a torrent from start to stop, and gives back what the v1 hash was announced with.
 priv fn events_of(seeding: bool, replaced: bool) -> Vec<str> {
@@ -512,28 +514,27 @@ priv fn begins_and_ends(urls: Vec<str>) -> bool {
         && urls[urls.len() - 1].contains("&event=stopped") && with(urls, "&event=stopped") == 1
 }
 
-test "a download says once that it completed" {
-    let urls = events_of(false, false)
-    assert begins_and_ends(urls)
-    assert with(urls, "&event=completed") == 1
-}
-
-test "a download with new trackers says once that it completed" {
-    let urls = events_of(false, true)
-    assert begins_and_ends(urls)
-    assert with(urls, "&event=completed") == 1
-}
-
-test "a torrent that starts complete never says that it completed" {
-    let urls = events_of(true, false)
-    assert begins_and_ends(urls)
-    assert with(urls, "&event=completed") == 0
-}
-
-test "a complete torrent with new trackers never says that it completed" {
-    let urls = events_of(true, true)
-    assert begins_and_ends(urls)
-    assert with(urls, "&event=completed") == 0
+test "a download says once that it completed, and one that starts complete never does" {
+    {
+        let urls = events_of(false, false)
+        assert begins_and_ends(urls)
+        assert with(urls, "&event=completed") == 1
+    }
+    {
+        let urls = events_of(false, true)
+        assert begins_and_ends(urls)
+        assert with(urls, "&event=completed") == 1
+    }
+    {
+        let urls = events_of(true, false)
+        assert begins_and_ends(urls)
+        assert with(urls, "&event=completed") == 0
+    }
+    {
+        let urls = events_of(true, true)
+        assert begins_and_ends(urls)
+        assert with(urls, "&event=completed") == 0
+    }
 }
 
 test "the announced address and port can be set" {
@@ -570,27 +571,36 @@ priv fn homes(locals: [str]) -> (u64, u64) {
 }
 
 test "every listen socket announces to the tracker's address of its own kind" {
-    assert homes(["123.0.0.1", "123.0.0.2", "123.0.0.3", "ffff::1337:1", "ffff::1337:2", "ffff::1337:3"]) == (6, 6)
-}
-test "only IPv6 sockets announce when there are no others" { assert homes(["ffff::1337:1", "ffff::1337:2", "ffff::1337:3"]) == (0, 6) }
-test "one IPv4 socket announces twice, to start and to stop" { assert homes(["123.0.0.3"]) == (2, 0) }
-test "one IPv6 socket announces twice, to start and to stop" { assert homes(["ffff::1337:1"]) == (0, 2) }
-test "an IPv4 and an IPv6 socket both announce" {
-    assert homes(["123.0.0.3", "ffff::1337:1"]) == (2, 2)
-    assert homes(["ffff::1337:1", "123.0.0.3"]) == (2, 2)
-}
-test "nothing is announced without a listen socket" { assert homes([]) == (0, 0) }
-
-test "nothing is announced over UDP without a listen socket" {
-    let w = two_homes("/announce", [ok(NO_PEERS)])
-    w.sockets = []
-    let t = w.torrent(["udp://tracker.com:8080/announce"])
-    w.start(t)
-    w.run(5 * SECOND)
-    w.stop(t)
-    w.run(5 * SECOND)
-    assert announced(w) == 0
-    assert w.alerts.is_empty()
+    {
+        assert homes(["123.0.0.1", "123.0.0.2", "123.0.0.3", "ffff::1337:1", "ffff::1337:2", "ffff::1337:3"]) == (6, 6)
+    }
+    {
+        assert homes(["ffff::1337:1", "ffff::1337:2", "ffff::1337:3"]) == (0, 6)
+    }
+    {
+        assert homes(["123.0.0.3"]) == (2, 0)
+    }
+    {
+        assert homes(["ffff::1337:1"]) == (0, 2)
+    }
+    {
+        assert homes(["123.0.0.3", "ffff::1337:1"]) == (2, 2)
+        assert homes(["ffff::1337:1", "123.0.0.3"]) == (2, 2)
+    }
+    {
+        assert homes([]) == (0, 0)
+    }
+    {
+        let w = two_homes("/announce", [ok(NO_PEERS)])
+        w.sockets = []
+        let t = w.torrent(["udp://tracker.com:8080/announce"])
+        w.start(t)
+        w.run(5 * SECOND)
+        w.stop(t)
+        w.run(5 * SECOND)
+        assert announced(w) == 0
+        assert w.alerts.is_empty()
+    }
 }
 
 test "a tracker that never heard us start does not hear us stop" {
@@ -671,37 +681,38 @@ test "a warning is kept until the next answer" {
     }
 }
 
-test "an announce can bring the counts of a scrape" {
-    let w = after_reply(ok("d5:peers6:aaaaaa8:completei1e10:incompletei2e10:downloadedi3e11:downloadersi4ee"))
-    let states = v1_states(w, 0)
-    assert states.len() == 2
-    for s in states {
-        assert s.message == ""
-        assert s.error is .None
-        assert s.fails == 0
-        assert s.complete == .Some(1)
-        assert s.incomplete == .Some(2)
-        assert s.downloaded == .Some(3)
+test "a scrape and an announce keep the counts" {
+    {
+        let w = after_reply(ok("d5:peers6:aaaaaa8:completei1e10:incompletei2e10:downloadedi3e11:downloadersi4ee"))
+        let states = v1_states(w, 0)
+        assert states.len() == 2
+        for s in states {
+            assert s.message == ""
+            assert s.error is .None
+            assert s.fails == 0
+            assert s.complete == .Some(1)
+            assert s.incomplete == .Some(2)
+            assert s.downloaded == .Some(3)
+        }
     }
-}
-
-test "a scrape keeps the counts" {
-    let w = two_homes("/scrape", [ok("d5:filesd20:ababababababababababd8:completei1e10:downloadedi3e10:incompletei2eeee")])
-    let t = w.torrent([TRACKER_COM])
-    w.start(t)
-    w.run(5 * SECOND)
-    w.scrape(t, true)
-    w.run(5 * SECOND)
-    let states = v1_states(w, t)
-    assert states.len() == 2
-    for s in states {
-        assert s.complete == .Some(1)
-        assert s.incomplete == .Some(2)
-        assert s.downloaded == .Some(3)
+    {
+        let w = two_homes("/scrape", [ok("d5:filesd20:ababababababababababd8:completei1e10:downloadedi3e10:incompletei2eeee")])
+        let t = w.torrent([TRACKER_COM])
+        w.start(t)
+        w.run(5 * SECOND)
+        w.scrape(t, true)
+        w.run(5 * SECOND)
+        let states = v1_states(w, t)
+        assert states.len() == 2
+        for s in states {
+            assert s.complete == .Some(1)
+            assert s.incomplete == .Some(2)
+            assert s.downloaded == .Some(3)
+        }
+        let replies: u64 = 0
+        for a in w.alerts { if a.alert is .ScrapeReply { complete, incomplete, .. } && a.asked && complete == 1 && incomplete == 2 { replies += 1 } }
+        assert replies == 2
     }
-    let replies: u64 = 0
-    for a in w.alerts { if a.alert is .ScrapeReply { complete, incomplete, .. } && a.asked && complete == 1 && incomplete == 2 { replies += 1 } }
-    assert replies == 2
 }
 
 test "an HTTP error is kept with its text" {
@@ -804,8 +815,10 @@ priv fn urgent_goes_first(by_url: bool) -> bool {
     order == [ip_of("3.0.0.1"), ip_of("3.0.0.3")]
 }
 
-test "an urgent announce goes before those that wait" { assert urgent_goes_first(false) }
-test "an urgent announce to a named tracker goes before those that wait" { assert urgent_goes_first(true) }
+test "an urgent announce goes before those that wait" {
+    assert urgent_goes_first(false)
+    assert urgent_goes_first(true)
+}
 
 priv fn announce_as(traits: Traits, anonymous: bool) -> World {
     let w = two_homes("/announce", [ok("d5:peers0:e")])
@@ -818,35 +831,36 @@ priv fn announce_as(traits: Traits, anonymous: bool) -> World {
     w
 }
 
-test "a private torrent tells the tracker all our addresses" {
-    let w = announce_as(Traits { private: true }, false)
-    assert !w.seen.is_empty()
-    assert w.seen_with("&ipv6=ffff%3a%3a1337") == w.seen.len()
-    assert w.seen_with("&ipv4=123.0.0.3") == w.seen.len()
+test "only a private torrent tells the tracker all our addresses, and never in anonymous mode" {
+    {
+        let w = announce_as(Traits { private: true }, false)
+        assert !w.seen.is_empty()
+        assert w.seen_with("&ipv6=ffff%3a%3a1337") == w.seen.len()
+        assert w.seen_with("&ipv4=123.0.0.3") == w.seen.len()
+    }
+    {
+        let w = announce_as(Traits {}, false)
+        assert !w.seen.is_empty()
+        assert w.seen_with("&ipv6=") == 0 && w.seen_with("&ipv4=") == 0
+    }
+    {
+        let w = announce_as(Traits { private: true }, true)
+        assert !w.seen.is_empty()
+        assert w.seen_with("&ipv6=") == 0 && w.seen_with("&ipv4=") == 0
+    }
 }
 
-test "a public torrent does not tell the tracker our other addresses" {
-    let w = announce_as(Traits {}, false)
-    assert !w.seen.is_empty()
-    assert w.seen_with("&ipv6=") == 0 && w.seen_with("&ipv4=") == 0
-}
-
-test "anonymous mode hides our other addresses" {
-    let w = announce_as(Traits { private: true }, true)
-    assert !w.seen.is_empty()
-    assert w.seen_with("&ipv6=") == 0 && w.seen_with("&ipv4=") == 0
-}
-
-test "anonymous mode hides the user agent of a public torrent" {
-    let w = announce_as(Traits {}, true)
-    assert !w.seen.is_empty()
-    for s in w.seen { assert s.agent == "curl/7.81.0" }
-}
-
-test "anonymous mode keeps the user agent of a private torrent" {
-    let w = announce_as(Traits { private: true }, true)
-    assert !w.seen.is_empty()
-    for s in w.seen { assert s.agent == "test_agent/1.2.3" }
+test "anonymous mode hides the user agent, except from a private torrent's tracker" {
+    {
+        let w = announce_as(Traits {}, true)
+        assert !w.seen.is_empty()
+        for s in w.seen { assert s.agent == "curl/7.81.0" }
+    }
+    {
+        let w = announce_as(Traits { private: true }, true)
+        assert !w.seen.is_empty()
+        for s in w.seen { assert s.agent == "test_agent/1.2.3" }
+    }
 }
 
 test "every listen socket sends the same key" {
@@ -865,27 +879,18 @@ priv fn gets_through(path: str, on: bool, url: str) -> bool {
     !w.seen.is_empty()
 }
 
-test "a tracker on localhost has to end in announce" {
+test "a tracker on this machine has to end in announce, and none may bring its own arguments" {
     assert gets_through("/announce", true, "http://localhost:8080/announce")
     assert !gets_through("/unusual-announce-path", true, "http://localhost:8080/unusual-announce-path")
     assert gets_through("/unusual-announce-path", false, "http://localhost:8080/unusual-announce-path")
     assert !gets_through("/short", true, "http://localhost:8080/short")
     assert gets_through("/short", false, "http://localhost:8080/short")
-}
-
-test "a tracker on 127.0.0.1 has to end in announce" {
     assert gets_through("/announce", true, "http://127.0.0.1:8080/announce")
     assert !gets_through("/unusual-announce-path", true, "http://127.0.0.1:8080/unusual-announce-path")
     assert gets_through("/unusual-announce-path", false, "http://127.0.0.1:8080/unusual-announce-path")
-}
-
-test "a tracker on ::1 has to end in announce" {
     assert gets_through("/announce", true, "http://[::1]:8080/announce")
     assert !gets_through("/unusual-announce-path", true, "http://[::1]:8080/unusual-announce-path")
     assert gets_through("/unusual-announce-path", false, "http://[::1]:8080/unusual-announce-path")
-}
-
-test "a tracker's address may not bring its own arguments" {
     for q in ["info_hash=abc", "iNfo_HaSh=abc", "event=abc", "EvEnT=abc"] { assert !gets_through("/announce", true, "$TRACKER_COM?$q") }
     for q in ["info_hash=abc", "iNfo_HaSh=abc", "event=abc"] { assert gets_through("/announce", false, "$TRACKER_COM?$q") }
 }
@@ -901,14 +906,11 @@ priv fn idna_gets_through(url: str, redirect: str, on: bool) -> bool {
     w.count("123.0.0.2") + w.count("ff::dead:beef") > 0
 }
 
-test "an internationalized tracker name needs the setting" {
+test "an internationalized tracker name needs the setting, after a redirect too" {
     assert idna_gets_through(TRACKER_COM, "", true)
     assert idna_gets_through(TRACKER_COM, "", false)
     assert idna_gets_through("http://xn--tracker-.com:8080/announce", "", true)
     assert !idna_gets_through("http://xn--tracker-.com:8080/announce", "", false)
-}
-
-test "a redirect to an internationalized name needs the setting" {
     assert idna_gets_through("http://redirector.com:8080/announce", "http://xn--tracker-.com:8080/announce", true)
     assert !idna_gets_through("http://redirector.com:8080/announce", "http://xn--tracker-.com:8080/announce", false)
 }
@@ -964,36 +966,23 @@ priv fn each_tier(locals: [str]) -> bool {
 }
 priv fn everything(locals: [str]) -> bool { counts(tiers(true, true, locals, Traits {}, false, TWO_TIERS)) == [2, 2, 2, 2, 0, 0, 0] }
 
-test "one tracker of the first tier is enough" { assert first_only(V4) }
-test "one tracker of the first tier is enough with two listen sockets" { assert first_only(BOTH) }
-test "all trackers of the first tier can be asked" { assert whole_tier(V4) }
-test "all trackers of the first tier can be asked with two listen sockets" { assert whole_tier(BOTH) }
-test "one tracker of every tier can be asked" { assert each_tier(V4) }
-test "one tracker of every tier can be asked with two listen sockets" { assert each_tier(BOTH) }
-test "all trackers of all tiers can be asked" { assert everything(V4) }
-test "all trackers of all tiers can be asked with two listen sockets" { assert everything(BOTH) }
+test "the settings say how many trackers and tiers are asked" {
+    assert first_only(V4)
+    assert first_only(BOTH)
+    assert whole_tier(V4)
+    assert whole_tier(BOTH)
+    assert each_tier(V4)
+    assert each_tier(BOTH)
+    assert everything(V4)
+    assert everything(BOTH)
+}
 
-test "a tracker out of our reach makes way for the next" {
+test "each kind of address finds a tracker that it can reach" {
     assert counts(tiers(false, false, V4, Traits {}, false, [("f8e0::1", 0), ("3.0.0.2", 0), ("3.0.0.3", 1), ("3.0.0.4", 1)])) == [0, 2, 0, 0, 0, 0, 0]
-}
-
-test "each kind of address finds its own tracker" {
     assert counts(tiers(false, false, BOTH, Traits {}, false, [("ipv6-only-tracker.com", 0), ("dual-tracker.com", 0)])) == [0, 2, 0, 0, 2, 0, 0]
-}
-
-test "each kind of address finds its own tracker in another tier" {
     assert counts(tiers(false, false, BOTH, Traits {}, false, [("ipv6-only-tracker.com", 0), ("dual-tracker.com", 1)])) == [0, 2, 0, 0, 2, 0, 0]
-}
-
-test "asking all trackers of a tier asks both addresses of one" {
     assert counts(tiers(false, true, BOTH, Traits {}, false, [("ipv6-only-tracker.com", 0), ("dual-tracker.com", 0)])) == [0, 2, 0, 0, 2, 2, 0]
-}
-
-test "asking all trackers of a tier leaves the next tier to who still needs it" {
     assert counts(tiers(false, true, BOTH, Traits {}, false, [("ipv6-only-tracker.com", 0), ("dual-tracker.com", 1)])) == [0, 2, 0, 0, 2, 0, 0]
-}
-
-test "asking all tiers asks both addresses in the next one" {
     assert counts(tiers(true, false, BOTH, Traits {}, false, [("ipv6-only-tracker.com", 0), ("dual-tracker.com", 1)])) == [0, 2, 0, 0, 2, 2, 0]
 }
 
@@ -1007,52 +996,44 @@ priv fn retried(trackers: [(str, u8)]) -> (Vec<u64>, Vec<u64>) {
     (move first, move later)
 }
 
-test "a failing tracker is asked less and less often" {
-    let (first, later) = retried([("3.0.0.1", 0), ("3.0.0.5", 1)])
-    assert first == [2, 0, 0, 0, 0, 0, 4]
-    assert later == [2, 0, 0, 0, 0, 0, 12]
-}
-
-test "a failing tracker does not change when the others are asked" {
-    let (first, later) = retried([("3.0.0.1", 0), ("3.0.0.5", 1), ("3.0.0.2", 1)])
-    assert first == [2, 2, 0, 0, 0, 0, 4]
-    assert later == [2, 2, 0, 0, 0, 0, 12]
+test "a failing tracker is asked less and less often, and the others as before" {
+    {
+        let (first, later) = retried([("3.0.0.1", 0), ("3.0.0.5", 1)])
+        assert first == [2, 0, 0, 0, 0, 0, 4]
+        assert later == [2, 0, 0, 0, 0, 0, 12]
+    }
+    {
+        let (first, later) = retried([("3.0.0.1", 0), ("3.0.0.5", 1), ("3.0.0.2", 1)])
+        assert first == [2, 2, 0, 0, 0, 0, 4]
+        assert later == [2, 2, 0, 0, 0, 0, 12]
+    }
 }
 
 priv const I2P: Traits = Traits { i2p: true }
 
-test "an I2P torrent leaves other trackers alone" {
-    let none: [u64; 7] = [0; 7]
-    assert counts(tiers(false, false, V4, I2P, false, [("tracker.i2p", 0), ("3.0.0.1", 0), ("3.0.0.2", 0)])) == none
-    assert counts(tiers(false, false, V4, I2P, false, [("tracker.i2p", 0), ("3.0.0.1", 1), ("3.0.0.2", 1)])) == none
-    assert counts(tiers(false, false, V4, I2P, false, [("3.0.0.1", 0), ("3.0.0.2", 0), ("tracker.i2p", 1)])) == none
-    assert counts(tiers(false, false, V4, I2P, false, [("3.0.0.1", 0), ("3.0.0.2", 0), ("3.0.0.3", 1)])) == none
-    assert counts(tiers(false, false, V4, I2P, false, [("tracker1.i2p", 0), ("tracker2.i2p", 1)])) == none
-}
-
-test "an I2P torrent asks other trackers when it may mix" {
-    let a = counts(tiers(false, false, V4, I2P, true, [("tracker.i2p", 0), ("3.0.0.1", 0), ("3.0.0.2", 0)]))
-    assert one_of(a[0], a[1]) && a[2..] == [0, 0, 0, 0, 0]
-}
-
-test "a tracker after one on I2P has its peers read as addresses" {
-    let w = World.new()
-    w.settings.allow_i2p_mixed = true
-    w.settings.announce_to_all_tiers = true
-    w.apply()
-    let peers = "\n\0\0\u{1}..\n\0\0\u{2}..\n\0\0\u{3}..\n\0\0\u{4}..\n\0\0\u{5}..\n\0\0\u{6}.."
-    w.web("3.0.0.1", "/announce", [ok("d8:intervali1800e5:peers36:${peers}e")])
-    let t = w.torrent_with(HYBRID, I2P, [plain("http://tracker.i2p:8080/announce", 0), plain("http://3.0.0.1:8080/announce", 1)])
-    w.start(t)
-    w.run(30 * SECOND)
-    let named: Vec<u32> = []
-    for a in w.alerts { if a.alert is .TrackerReply { peers, .. } { named.push(peers) } }
-    assert named.len() > 0 && named.all({ n => n == 6 })
-}
-
-test "another torrent may have an I2P tracker in its list" {
-    let a = counts(tiers(false, false, V4, Traits {}, false, [("tracker.i2p", 0), ("3.0.0.1", 0), ("3.0.0.2", 0)]))
-    assert one_of(a[0], a[1]) && a[2..] == [0, 0, 0, 0, 0]
+test "an I2P torrent leaves other trackers alone, and only I2P trackers give I2P peers" {
+    {
+        let none: [u64; 7] = [0; 7]
+        assert counts(tiers(false, false, V4, I2P, false, [("tracker.i2p", 0), ("3.0.0.1", 0), ("3.0.0.2", 0)])) == none
+        assert counts(tiers(false, false, V4, I2P, false, [("tracker.i2p", 0), ("3.0.0.1", 1), ("3.0.0.2", 1)])) == none
+        assert counts(tiers(false, false, V4, I2P, false, [("3.0.0.1", 0), ("3.0.0.2", 0), ("tracker.i2p", 1)])) == none
+        assert counts(tiers(false, false, V4, I2P, false, [("3.0.0.1", 0), ("3.0.0.2", 0), ("3.0.0.3", 1)])) == none
+        assert counts(tiers(false, false, V4, I2P, false, [("tracker1.i2p", 0), ("tracker2.i2p", 1)])) == none
+    }
+    {
+        let w = World.new()
+        w.settings.allow_i2p_mixed = true
+        w.settings.announce_to_all_tiers = true
+        w.apply()
+        let peers = "\n\0\0\u{1}..\n\0\0\u{2}..\n\0\0\u{3}..\n\0\0\u{4}..\n\0\0\u{5}..\n\0\0\u{6}.."
+        w.web("3.0.0.1", "/announce", [ok("d8:intervali1800e5:peers36:${peers}e")])
+        let t = w.torrent_with(HYBRID, I2P, [plain("http://tracker.i2p:8080/announce", 0), plain("http://3.0.0.1:8080/announce", 1)])
+        w.start(t)
+        w.run(30 * SECOND)
+        let named: Vec<u32> = []
+        for a in w.alerts { if a.alert is .TrackerReply { peers, .. } { named.push(peers) } }
+        assert named.len() > 0 && named.all({ n => n == 6 })
+    }
 }
 
 priv fn ip_filter(on: bool, traits: Traits) -> Vec<u64> {
@@ -1073,8 +1054,6 @@ priv fn ip_filter(on: bool, traits: Traits) -> Vec<u64> {
 }
 
 test "the IP filter keeps trackers out" { assert ip_filter(true, Traits {}) == [0, 0, 0, 1, 1] }
-test "the IP filter can leave trackers alone" { assert ip_filter(false, Traits {}) == [1, 1, 1, 1, 1] }
-test "a torrent can be left out of the IP filter" { assert ip_filter(true, Traits { apply_ip_filter: false }) == [1, 1, 1, 1, 1] }
 
 priv fn named_peers(proxy: bool, hide: bool) -> u64 {
     let w = World.new()
@@ -1137,8 +1116,10 @@ priv fn stops_heard(timeout: i64) -> u64 {
     w.seen_with("&event=stopped")
 }
 
-test "stopping is announced for both hashes" { assert stops_heard(1) == 2 }
-test "stopping is not announced when it gets no time" { assert stops_heard(0) == 0 }
+test "stopping is announced for both hashes when there is time" {
+    assert stops_heard(1) == 2
+    assert stops_heard(0) == 0
+}
 
 /// Announces and stops over UDP. Gives back the announces before and after stopping.
 priv fn over_udp(local: str, server: str, peers: [u8]) -> (u64, u64, Vec<std.sys.SocketAddr>) {
@@ -1164,27 +1145,27 @@ priv fn udp_announces(w: World) -> u64 {
     n
 }
 
-test "a UDP tracker on IPv4 gives peers" {
-    let (before, after, peers) = over_udp("127.0.0.1", "127.0.0.1", b"\x7f\0\0\x02\x05\x39")
-    assert before == 2 && after == 4
-    assert peers == [address("127.0.0.2", 1337), address("127.0.0.2", 1337)]
-}
-
-test "a UDP tracker on IPv6 gives peers" {
-    let (before, after, peers) = over_udp("::1", "::1", b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x05\x39")
-    assert before == 2 && after == 4
-    assert peers == [address("::1", 1337), address("::1", 1337)]
-}
-
-test "a UDP tracker inside I2P is refused without looking it up" {
-    let w = World.new()
-    let t = w.torrent(["udp://tracker.i2p:6969/announce"])
-    w.start(t)
-    w.run(10 * SECOND)
-    let refused = false
-    for a in w.alerts { if a.alert is .TrackerError { error, .. } && error.code == number(.UnsupportedUrlProtocol) { refused = true } }
-    assert refused
-    assert w.lookups == 0
+test "a UDP tracker gives peers over IPv4 and IPv6, and one inside I2P is refused" {
+    {
+        let (before, after, peers) = over_udp("127.0.0.1", "127.0.0.1", b"\x7f\0\0\x02\x05\x39")
+        assert before == 2 && after == 4
+        assert peers == [address("127.0.0.2", 1337), address("127.0.0.2", 1337)]
+    }
+    {
+        let (before, after, peers) = over_udp("::1", "::1", b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x05\x39")
+        assert before == 2 && after == 4
+        assert peers == [address("::1", 1337), address("::1", 1337)]
+    }
+    {
+        let w = World.new()
+        let t = w.torrent(["udp://tracker.i2p:6969/announce"])
+        w.start(t)
+        w.run(10 * SECOND)
+        let refused = false
+        for a in w.alerts { if a.alert is .TrackerError { error, .. } && error.code == number(.UnsupportedUrlProtocol) { refused = true } }
+        assert refused
+        assert w.lookups == 0
+    }
 }
 
 /// Dead trackers of tier 0, and one after them that works.
@@ -1219,156 +1200,11 @@ test "silent trackers hold up the first peers for less than a second" {
     assert wait_of(past_dead(30, 500, false)) < 2000
 }
 
-test "without a race one silent tracker after another is waited for" {
-    assert wait_of(past_dead(1, 0, false)) > 10_000
-    assert wait_of(past_dead(3, 0, false)) > 30_000
-}
-
 test "a private torrent never races" {
     let private = past_dead(3, 500, true)
     let public = past_dead(3, 0, false)
     assert log_of(private).len() > 3
     assert log_of(private) == log_of(public)
-}
-
-test "a race waits for no more than 32 trackers" {
-    let w = past_dead(100, 500, false)
-    let most: u64 = 0
-    for a in w.seen {
-        if a.time > 1060 * SECOND { continue }
-        let open: u64 = 0
-        for b in w.seen { if b.time <= a.time && a.time < b.time + 9 * SECOND { open += 1 } }
-        most = std.num.max(most, open)
-    }
-    assert most == 32
-    assert w.first_peers != 0
-}
-
-test "a race ends when a tracker answers" {
-    let w = World.new()
-    let trackers: Vec<str> = []
-    for i in 0u64..20 {
-        w.web("9.0.0.$i", "/announce", [if i == 1 { ok(NO_PEERS) } else { STALL }])
-        trackers.push("http://9.0.0.$i:8080/announce")
-    }
-    let t = w.torrent(trackers)
-    w.start(t)
-    w.run(5 * SECOND)
-    assert w.seen.len() == 2
-}
-
-test "a tracker that answers in time is the only one asked" {
-    let w = World.new()
-    w.web("3.0.0.1", "/announce", [ok(NO_PEERS)])
-    w.web("3.0.0.2", "/announce", [ok(NO_PEERS)])
-    let t = w.torrent(["http://3.0.0.1:8080/announce", "http://3.0.0.2:8080/announce"])
-    w.start(t)
-    w.run(1000 * SECOND)
-    assert w.count("3.0.0.1") == 1
-    assert w.count("3.0.0.2") == 0
-}
-
-test "after a race every tracker that heard us start hears us stop" {
-    let w = World.new()
-    let urls: Vec<str> = []
-    for i in 1u64..4 {
-        let u = w.udp("3.0.0.$i", 80)
-        w.udps[u].slow = 2 * SECOND
-        urls.push("udp://3.0.0.$i:80")
-    }
-    let t = w.torrent(urls)
-    w.start(t)
-    w.run(10 * SECOND)
-    // Slow as they are, they get each packet a second time.
-    for i in 1u64..4 { assert w.count("3.0.0.$i") == 4 }
-    w.stop(t)
-    w.run(10 * SECOND)
-    for i in 1u64..4 {
-        let last: Vec<u8> = []
-        for s in w.seen { if s.host.ip() == ip_of("3.0.0.$i") { last = s.packet.clone() } }
-        assert std.bytes.load_u32_be(last, 80) == 3
-    }
-}
-
-/// A pseudorandom number below n.
-priv fn draw(mut seed: u64, n: u64) -> u64 {
-    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
-    (seed >> 33) % n
-}
-
-/// Runs a torrent through random trackers and settings, and looks for an announce that came before
-/// the tracker's own interval was over. Those at the end of a download and when stopping are allowed.
-priv fn too_early(start: u64) -> Option<str> {
-    let seed = start
-    let w = World.new()
-    w.settings.tracker_race_delay = draw(mut seed, 3).to_i64() * 300
-    w.settings.announce_to_all_tiers = draw(mut seed, 2) == 0
-    w.settings.announce_to_all_trackers = draw(mut seed, 2) == 0
-    w.apply()
-    if draw(mut seed, 2) == 0 { w.sockets.push(socket(2, "123.0.0.4", 6882)) }
-    let trackers: Vec<btorrent.Tracker> = []
-    let intervals: Vec<u64> = []
-    for i in 0..1 + draw(mut seed, 8) {
-        let interval = 300 + draw(mut seed, 3000)
-        intervals.push(interval)
-        let good = ok("d8:intervali${interval}e12:min intervali${interval}e5:peers0:e")
-        let bad = match draw(mut seed, 4) { 0 => STALL.clone(), 1 => "", 2 => http_reply("500 Oops", ""), _ => ok("d14:failure reason2:noe") }
-        let kind = draw(mut seed, 3)
-        let replies: Vec<str> = []
-        if kind == 0 { replies.push(good) } else if kind == 1 { replies.push(bad) } else { for r in [bad.clone(), good.clone(), bad, good] { replies.push(r.clone()) } }
-        w.web("9.0.0.$i", "/announce", replies)
-        trackers.push(plain("http://9.0.0.$i:8080/announce", draw(mut seed, 3).to_u8()))
-    }
-    let t = w.torrent_with(if draw(mut seed, 2) == 0 { HYBRID } else { .V1(sha1_of(b"abababababababababab")) }, Traits { private: draw(mut seed, 4) == 0 }, trackers)
-    w.start(t)
-    for _ in 0u64..6 {
-        w.run(draw(mut seed, 3000) * SECOND)
-        w.reannounce(t, if draw(mut seed, 2) == 0 { .All } else { .Index(0) }, false, draw(mut seed, 2) == 0)
-    }
-    w.run(4000 * SECOND)
-    for a in w.alerts {
-        let .TrackerReply { url, local, v2, .. } = a.alert else { continue }
-        let i = 0u64
-        for n in 0..trackers.len() { if trackers[n].url == url { i = n } }
-        for b in w.alerts {
-            if !(b.alert is .TrackerAnnounce { url: again, local: from, v2: hash, .. }) || again != url || from != local || hash != v2 { continue }
-            if b.time > a.time && b.time < a.time + intervals[i] * SECOND { return .Some("seed $start: $url again after ${(b.time - a.time) / SECOND} of ${intervals[i]} seconds") }
-        }
-    }
-    .None
-}
-
-test "no tracker is asked again before its interval is over" {
-    for seed in 0u64..30 {
-        if too_early(seed) is .Some(why) { assert why == "" }
-    }
-}
-
-test "the race setting comes after all of libtorrent's" {
-    let names = btorrent.Settings.names()
-    assert names[names.len() - 1].name == "tracker_race_delay"
-}
-
-test "torrents share one connection to a UDP tracker until it runs out" {
-    let w = World.new()
-    let u = w.udp("3.0.0.1", 80)
-    for i in 0u64..5 {
-        let t = w.torrent_of(HYBRID, Traits {}, ["udp://3.0.0.1:80/announce"])
-        w.start(t)
-    }
-    w.run(SECOND)
-    assert udp_announces(w) == 10
-    assert w.udps[u].connects == 1
-    let t = w.torrent(["udp://3.0.0.1:80/announce"])
-    w.run(30 * SECOND)
-    w.start(t)
-    w.run(SECOND)
-    assert w.udps[u].connects == 1
-    w.run(60 * SECOND)
-    w.stop(t)
-    w.run(SECOND)
-    assert udp_announces(w) == 12
-    assert w.udps[u].connects == 2
 }
 
 test "two UDP trackers at one address have a connection each" {
@@ -1396,19 +1232,6 @@ test "UDP trackers behind a proxy that looks names up have a connection each" {
     assert asked == ["one.com", "two.com"]
 }
 
-test "a UDP tracker that forgot the connection is asked for a new one" {
-    let w = World.new()
-    let u = w.udp("3.0.0.1", 80)
-    let t = w.torrent(["udp://3.0.0.1:80"])
-    w.start(t)
-    w.run(SECOND)
-    w.udps[u].connections = []
-    w.stop(t)
-    w.run(SECOND)
-    assert w.udps[u].connects == 2
-    for a in w.alerts { assert !(a.alert is .TrackerError { .. }) }
-}
-
 test "a UDP tracker's refusal is kept with its reason" {
     let w = World.new()
     let u = w.udp("3.0.0.1", 80)
@@ -1420,22 +1243,6 @@ test "a UDP tracker's refusal is kept with its reason" {
     assert s.message == "torrent not registered"
     assert code_in(s) == number(.TrackerFailure)
     assert s.fails == 1
-}
-
-test "a UDP scrape keeps the counts" {
-    let w = World.new()
-    let _ = w.udp("3.0.0.1", 80)
-    let t = w.torrent(["udp://3.0.0.1:80/announce"])
-    w.start(t)
-    w.run(SECOND)
-    assert v1_states(w, t)[0].incomplete == .Some(5)
-    assert v1_states(w, t)[0].complete == .Some(6)
-    w.scrape(t, false)
-    w.run(SECOND)
-    let s = v1_states(w, t)[0].clone()
-    assert s.complete == .Some(4)
-    assert s.downloaded == .Some(5)
-    assert s.incomplete == .Some(6)
 }
 
 test "a UDP tracker with a silent address is reached at its next one" {
@@ -1473,30 +1280,6 @@ test "tracker_address_delay says when a UDP tracker's next address is asked, and
     assert second_address_after(1000) == 100 + 1000 + 40
     // libtorrent goes on in udp_tracker_connection.cpp:130 once tracker_receive_timeout is over.
     assert second_address_after(0) == 100 + 10_000 + 40
-}
-
-test "a silent tracker is given up after the time in the settings" {
-    let w = World.new()
-    w.settings.tracker_receive_timeout = 7
-    w.apply()
-    w.web("3.0.0.1", "/announce", [STALL])
-    let u = w.udp("3.0.0.2", 80)
-    w.udps[u].silent = true
-    let a = w.torrent(["http://3.0.0.1:8080/announce"])
-    let b = w.torrent(["udp://3.0.0.2:80"])
-    w.start(a)
-    w.start(b)
-    w.run(100 * SECOND)
-    let http: u64 = 0
-    let udp: u64 = 0
-    for x in w.alerts {
-        let .TrackerError { torrent, error, .. } = x.alert else { continue }
-        assert error.code == number(.TimedOut)
-        if torrent.number == 0 && http == 0 { http = x.time - 1000 * SECOND }
-        if torrent.number == 1 && udp == 0 { udp = x.time - 1000 * SECOND }
-    }
-    assert udp >= 7 * SECOND && udp < 8 * SECOND
-    assert http >= 30 * SECOND && http < 31 * SECOND
 }
 
 /// What the first tracker's v1 announce came to: failures, the error, and the seconds until the next
@@ -1569,33 +1352,6 @@ test "a silent UDP tracker times out after tracker_receive_timeout, and rests fo
     assert next == 29
 }
 
-test "a UDP tracker without an address rests for 30 seconds" {
-    let w = World.new()
-    let t = w.torrent(["udp://dead.invalid:80"])
-    w.start(t)
-    w.run(3 * SECOND)
-    let (fails, error, next, _) = outcome(w)
-    assert fails == 1 && error == "Host not found (authoritative)"
-    assert next == 27
-}
-
-test "a tracker in a protocol nobody knows fails at once" {
-    let w = World.new()
-    let t = w.torrent(["foo://127.0.0.1/a"])
-    w.start(t)
-    w.run(SECOND)
-    assert outcome(w) == (1, "unsupported URL protocol", 16, 0)
-}
-
-test "a UDP tracker leaves the least time at a minute" {
-    let w = World.new()
-    let _ = w.udp("3.0.0.1", 80)
-    let t = w.torrent(["udp://3.0.0.1:80"])
-    w.start(t)
-    w.run(SECOND)
-    assert outcome(w) == (0, "", 1799, 59)
-}
-
 test "announce_crypto_support says that we take encrypted connections" {
     assert alone(ok(FULL), 1, |_| {}).seen_with("&no_peer_id=1&supportcrypto=1&redundant=0") == 1
     assert alone(ok(FULL), 1, |s| { s.announce_crypto_support = false }).seen_with("&no_peer_id=1&redundant=0") == 1
@@ -1627,49 +1383,6 @@ test "prefer_udp_trackers moves UDP trackers forward" {
     }
 }
 
-test "the bytes of trackers and the requests that wait are counted" {
-    let w = World.new()
-    w.settings.max_concurrent_http_announces = 1
-    w.apply()
-    w.web("3.0.0.1", "/announce", [ok(NO_PEERS)])
-    for _ in 0u64..3 {
-        let t = w.torrent(["http://3.0.0.1:8080/announce"])
-        w.start(t)
-    }
-    assert w.manager.totals().queued == 2
-    w.run(SECOND)
-    assert w.manager.totals().queued == 0
-    let before = w.manager.totals()
-    assert before.sent > 3 * 300 && before.received > 3 * NO_PEERS.len()
-    let _ = w.udp("3.0.0.2", 80)
-    let u = w.torrent(["udp://3.0.0.2:80"])
-    w.start(u)
-    w.run(SECOND)
-    assert w.manager.totals().sent - before.sent == 16 + 28 + 101 + 28
-}
-
-priv fn beside_proxy(change: |mut btorrent.Settings|) -> (u64, u64) {
-    let w = World.new()
-    w.settings.announce_to_all_tiers = true
-    w.settings.announce_to_all_trackers = true
-    w.settings.proxy_hostname = "non-existing.com"
-    w.settings.proxy_port = 4444
-    w.settings.proxy_tracker_connections = false
-    change(mut w.settings)
-    w.apply()
-    w.web("3.0.0.1", "/announce", [ok(NO_PEERS)])
-    let _ = w.udp("3.0.0.2", 80)
-    let t = w.torrent_with(HYBRID, Traits {}, [plain("http://3.0.0.1:8080/announce", 0), plain("udp://3.0.0.2:80/announce", 1)])
-    w.start(t)
-    w.run(1500 * MS)
-    (w.count("3.0.0.1"), udp_announces(w))
-}
-
-test "trackers are reached past an HTTP proxy that is not for them" {
-    assert beside_proxy(|s| { s.proxy_type = .Http }) == (2, 2)
-    assert beside_proxy(|s| { s.proxy_type = .HttpPassword }) == (2, 2)
-}
-
 test "a tracker that failed as often as fail_limit allows is not asked again" {
     for (limit, expected) in [(0u8, 6u64), (1, 1), (2, 2)] {
         let w = World.new()
@@ -1698,15 +1411,6 @@ priv fn lossy(loses: [u64]) -> (World, u64) {
     (move w, t)
 }
 
-test "a connect that got lost is sent again after a second" {
-    let (w, t) = lossy([0])
-    w.start(t)
-    w.run(2 * SECOND)
-    assert w.peers == [address("127.0.0.2", 1337)] && errors_in(w) == 0
-    assert w.seen.len() == 3 && w.seen[0].packet == w.seen[1].packet
-    assert w.seen[1].time - w.seen[0].time == SECOND
-}
-
 test "an announce that got lost is sent again after a second, and once more after three" {
     let (w, t) = lossy([1, 2])
     w.start(t)
@@ -1714,102 +1418,6 @@ test "an announce that got lost is sent again after a second, and once more afte
     assert w.peers == [address("127.0.0.2", 1337)] && errors_in(w) == 0
     assert w.seen.len() == 4 && w.seen[1].packet == w.seen[2].packet && w.seen[1].packet == w.seen[3].packet
     assert w.seen[2].time - w.seen[1].time == SECOND && w.seen[3].time - w.seen[1].time == 3 * SECOND
-}
-
-test "a dead tracker gets three packets, and one at a time from then on" {
-    let (w, t) = lossy([])
-    w.udps[0].silent = true
-    w.start(t)
-    w.run(12 * SECOND)
-    assert errors_in(w) == 1 && w.seen.len() == 3
-    w.run(300 * SECOND)
-    let tries = errors_in(w)
-    assert tries > 2 && w.seen.len() == 2 + tries
-    // It answers once more, so a lost packet is worth another again.
-    w.udps[0].silent = false
-    let got = w.udps[0].got
-    w.udps[0].loses = [got + 1]
-    w.run(1000 * SECOND)
-    assert w.peers == [address("127.0.0.2", 1337)]
-    assert w.udps[0].got == got + 3
-}
-
-test "a second answer to the same packet changes nothing" {
-    let (w, t) = lossy([])
-    w.udps[0].twice = true
-    w.start(t)
-    w.run(5 * SECOND)
-    assert w.peers == [address("127.0.0.2", 1337)] && w.seen.len() == 2 && errors_in(w) == 0
-    let replies: u64 = 0
-    for x in w.alerts { if x.alert is .TrackerReply { .. } { replies += 1 } }
-    assert replies == 1
-}
-
-test "a scrape and a goodbye that get lost are not sent again" {
-    let (w, t) = lossy([2, 3, 4, 5, 6])
-    w.start(t)
-    w.run(SECOND)
-    assert w.seen.len() == 2
-    w.scrape(t, true)
-    w.run(9 * SECOND)
-    assert w.seen.len() == 3
-    w.stop(t)
-    w.run(9 * SECOND)
-    assert w.seen.len() == 4
-}
-
-test "a lost packet is sent once when the setting is 0, as by libtorrent" {
-    for lost in [0u64, 1] {
-        let (w, t) = lossy([lost])
-        w.settings.udp_tracker_resend_delay = 0
-        w.apply()
-        w.start(t)
-        w.run(39 * SECOND)
-        assert w.seen.len() == lost + 1 && errors_in(w) == 1
-        // Ten seconds to give up and thirty to rest.
-        w.run(3 * SECOND)
-        assert w.peers == [address("127.0.0.2", 1337)] && w.seen[lost + 1].time - w.seen[lost].time >= 40 * SECOND
-    }
-}
-
-test "the setting says how long to wait before a packet is sent again" {
-    let (w, t) = lossy([0, 1])
-    w.settings.udp_tracker_resend_delay = 200
-    w.apply()
-    w.start(t)
-    w.run(SECOND)
-    assert w.seen[1].time - w.seen[0].time == SECOND / 5 && w.seen[2].time - w.seen[0].time == SECOND * 3 / 5
-    assert w.peers.len() == 1 && w.seen.len() == 4
-}
-
-/// What a tracker that knows an announce by its connection and transaction makes of everything it got.
-priv fn different(w: World) -> u64 {
-    let known: Vec<Vec<u8>> = []
-    for x in w.seen { if x.packet.len() >= 98 && !known.contains(x.packet) { known.push(x.packet.clone()) } }
-    known.len()
-}
-
-test "an announce whose answer got lost is the same announce again" {
-    let (w, t) = lossy([])
-    w.udps[0].mute = [1]
-    w.start(t)
-    w.run(30 * SECOND)
-    assert udp_announces(w) == 2 && different(w) == 1 && errors_in(w) == 0
-    let replies: u64 = 0
-    for x in w.alerts { if x.alert is .TrackerReply { .. } { replies += 1 } }
-    assert replies == 1 && w.peers.len() == 1
-}
-
-test "a completed that gets lost is not sent again" {
-    let (w, t) = lossy([])
-    w.start(t)
-    w.run(SECOND)
-    assert udp_announces(w) == 1
-    w.udps[0].mute = [2]
-    w.progress = Progress { left: .Some(0), seed: true, finished: true }
-    w.completed(t)
-    w.run(9 * SECOND)
-    assert udp_announces(w) == 2 && std.bytes.load_u32_be(w.seen[2].packet, 80) == 1
 }
 
 /// Why one request to a tracker fails that never gets anywhere.

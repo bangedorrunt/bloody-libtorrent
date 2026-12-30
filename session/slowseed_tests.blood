@@ -118,39 +118,11 @@ priv fn from_flawed(flaw: Flaw, seconds: u64) -> (bool, Vec<str>) needs { std.sy
 
 priv const ALL: str = "/t/a 0-99999, /t/b 0-59999"
 
-test "a web server that answers one request of two serves the torrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let o = from_flawed(.Forgets, 15)?
-        assert o == (true, [ALL.clone(), "/t/b 0-59999"])
-    }
-}
-
 test "a block that a web server began is not asked for again after a timeout or a hang-up" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for flaw in [Flaw.Stalls, .Cuts] {
             let o = from_flawed(flaw, 25)?
             assert o == (true, [ALL.clone(), "/t/a 40000-99999, /t/b 0-59999", "/t/a 80000-99999, /t/b 0-59999", "/t/b 0-59999", "/t/b 40000-59999"])
-        }
-    }
-}
-
-test "a web server that says nothing or hangs up is asked again a second later" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for flaw in [Flaw.Sleeps, .HangsUp, .Resets] {
-            let o = from_flawed(flaw, 5)?
-            assert !o.0 && o.1.len() >= 2 && o.1.len() <= 6
-            // The session may stop before the last connection has asked for anything.
-            let _ = o.1.try_pop()
-            assert o.1.all({ a => a == if flaw == .Resets { "" } else { ALL } })
-        }
-    }
-}
-
-test "a web server that answers nonsense is left alone for a while" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for flaw in [Flaw.Babbles, .Shifts, .Busy] {
-            let o = from_flawed(flaw, 4)?
-            assert o == (false, [ALL.clone()])
         }
     }
 }

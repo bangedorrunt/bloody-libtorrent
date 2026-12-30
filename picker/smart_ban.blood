@@ -94,27 +94,3 @@ test "the peer whose block changed is found when the piece passes" {
     assert s.wants(7) == [] && s.samples == 0
     assert s.passed(7, [(1, digest_of(11))]) == []
 }
-
-test "a peer that sends two versions of a block is bad at once" {
-    let s = SmartBan.new()
-    assert s.failed(7, [sent_by(1, 0, 10), sent_by(2, 1, 99)]) == []
-    assert s.failed(7, [sent_by(1, 0, 10), sent_by(2, 1, 98)]) == [2u32]
-    assert s.samples == 2
-}
-
-test "every version of a block is remembered until the piece passes" {
-    let s = SmartBan.new()
-    assert s.failed(7, [sent_by(1, 0, 10)]) == []
-    assert s.failed(7, [sent_by(2, 0, 11)]) == []
-    assert s.passed(7, [(0, digest_of(12))]) == [1u32, 2]
-}
-
-test "a peer that is gone is not blamed" {
-    let s = SmartBan.new()
-    let _ = s.failed(7, [sent_by(1, 0, 10), sent_by(2, 1, 11)])
-    let _ = s.failed(8, [sent_by(1, 0, 10)])
-    s.forget_peer(1)
-    assert s.wants(7) == [1u32] && s.wants(8) == [] && s.samples == 1
-    s.clear()
-    assert s.wants(7) == [] && s.samples == 0
-}

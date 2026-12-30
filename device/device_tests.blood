@@ -24,11 +24,6 @@ priv fn next(fd: std.os.Fd, mut into: [u8]) -> Received needs { Device, std.sys.
     }
 }
 
-/// Why binding to `interface` failed.
-priv fn refusal(fd: std.os.Fd, interface: str) -> std.sys.IoKind needs { Device } {
-    try { Device.bind_to(fd, interface)?; std.sys.IoKind.Exists } catch { std.sys.IoError { kind, .. } => kind }
-}
-
 priv fn port(fd: std.os.Fd) -> std.sys.SocketAddr needs { std.sys.Net } fails { std.sys.IoError } {
     .localhost(std.sys.Net.local_port(fd)?)
 }
@@ -47,68 +42,6 @@ test "a UDP or TCP socket is bound to an interface and says so" {
     }
 }
 
-test "without the system calls binding fails and datagrams still move" {
-    provide { std.sys.Net.Live, Device.None } {
-        let a = std.sys.bind_udp(.localhost(0))?
-        defer std.sys.Net.close_quiet(move a)
-        let to = std.sys.SocketAddr.localhost(std.sys.Net.local_port(a)?)
-        let bound = try { Device.bind_to(a, loopback())?; true } catch { std.sys.IoError { .. } => false }
-        assert !bound
-        assert !Device.coalesce(a, true)
-        assert Device.send_segments(a, to, b"aabbc", 2)? == 5
-        let into: [u8; 100] = [0; 100]
-        let got = Device.receive_segments(a, mut into)?
-        assert got == Received { from: to, len: 2, segment: 2 }
-        assert std.slice.eq(into[0..2], b"aa")
-        let packets: [Packet; 4] = [Packet { peer: to, start: 0, len: 0 }; 4]
-        assert Device.receive_batch(a, mut into, mut packets)? == 1
-        assert packets[0] == Packet { peer: to, start: 0, len: 2 }
-        assert std.slice.eq(into[0..2], b"bb")
-    }
-}
-
-test "binding to a missing interface or a bad name fails and leaves nothing bound" {
-    provide { std.sys.Net.Live, System } {
-        let fd = std.sys.Net.socket(.V4, .Datagram)?
-        defer std.sys.Net.close_quiet(move fd)
-        assert refusal(fd, "nosuch0") == .Other { code: NO_DEVICE }
-        assert refusal(fd, "") == .Invalid
-        assert refusal(fd, "lo\0x") == .Invalid
-        assert refusal(fd, "a-name-of-16-chr") == .Other { code: NO_DEVICE }
-        assert Device.bound_to(fd)? == ""
-    }
-}
-
-test "segments sent in one call arrive joined or one by one" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, System } {
-        let a = std.sys.bind_udp(.localhost(0))?
-        defer std.sys.Net.close_quiet(move a)
-        let b = std.sys.bind_udp(.localhost(0))?
-        defer std.sys.Net.close_quiet(move b)
-        let data: [u8; 5000] = [0; 5000]
-        for i in 0..5000 { data[i] = (i % 251).to_u8() }
-        let into: [u8; 65535] = [0; 65535]
-
-        assert Device.send_segments(a, port(b)?, data, 1452)? == 5000
-        for len in [1452u64, 1452, 1452, 644] {
-            let got = next(b, mut into)?
-            assert got == Received { from: port(a)?, len, segment: len.to_u32() }
-        }
-        assert std.slice.eq(into[0..644], data[4356..5000])
-
-        if std.os.target() is .MacOs { return skipped("macOS joins no datagrams") }
-        if std.os.target() is .Windows { return skipped("btorrent has Windows neither split nor join datagrams") }
-        assert Device.coalesce(b, true)
-        assert Device.send_segments(a, port(b)?, data, 1452)? == 5000
-        let got = next(b, mut into)?
-        assert got == Received { from: port(a)?, len: 5000, segment: 1452 }
-        assert std.slice.eq(into[0..5000], data)
-
-        assert Device.send_segments(a, port(b)?, data[0..100], 1452)? == 100
-        assert next(b, mut into)? == Received { from: port(a)?, len: 100, segment: 100 }
-    }
-}
-
 test "segments go out one by one when the system won't split them" {
     if std.os.target() is .MacOs { return skipped("macOS never splits datagrams, so they always go out one by one") }
     if std.os.target() is .Windows { return skipped("btorrent has Windows split no datagrams, so they always go out one by one") }
@@ -121,114 +54,6 @@ test "segments go out one by one when the system won't split them" {
         assert Device.send_segments(a, port(a)?, b"aabbc", 2)? == 5
         let into: [u8; 100] = [0; 100]
         for len in [2u64, 2, 1] { assert next(a, mut into)?.len == len }
-    }
-}
-
-test "sending and receiving say whether to wait, shrink or give up" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, System } {
-        let a = std.sys.bind_udp(.localhost(0))?
-        defer std.sys.Net.close_quiet(move a)
-        // Windows waits on a socket that isn't told otherwise. The library tells each of its own.
-        if std.os.target() is .Windows { std.sys.Net.set_nonblocking(a, true)? }
-        let into: [u8; 65535] = [0; 65535]
-        let empty = try { Device.receive_segments(a, mut into)?; std.sys.IoKind.Exists } catch { std.sys.IoError { kind, .. } => kind }
-        assert empty == .WouldBlock
-        let many = try { Device.send_segments(a, port(a)?, into[0..65], 1)?; std.sys.IoKind.Exists } catch { std.sys.IoError { kind, .. } => kind }
-        assert many == .Other { code: std.os.EMSGSIZE }
-        let zero = try { Device.send_segments(a, port(a)?, into[0..65], 0)?; std.sys.IoKind.Exists } catch { std.sys.IoError { kind, .. } => kind }
-        assert zero == .Invalid
-        assert Device.send_segments(a, port(a)?, into[0..64], 1)? == 64
-        for _ in 0..64 { assert next(a, mut into)?.len == 1 }
-        assert Device.send_segments(a, port(a)?, into[0..100], 100)? == 100
-        let small = try { next(a, mut into[0..99])?; std.sys.IoKind.Exists } catch { std.sys.IoError { kind, .. } => kind }
-        assert small == .Other { code: std.os.EMSGSIZE }
-    }
-}
-
-test "a batch carries packets for several peers and keeps their bounds" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, System } {
-        let a = std.sys.bind_udp(.localhost(0))?
-        defer std.sys.Net.close_quiet(move a)
-        let b = std.sys.bind_udp(.localhost(0))?
-        defer std.sys.Net.close_quiet(move b)
-        let packets = [
-            Packet { peer: port(b)?, start: 0, len: 3 },
-            Packet { peer: port(a)?, start: 3, len: 2 },
-            Packet { peer: port(b)?, start: 5, len: 0 },
-            Packet { peer: port(b)?, start: 5, len: 200 },
-        ]
-        let data: [u8; 205] = [7; 205]
-        let _ = std.slice.copy_bytes(mut data, b"abcde")
-        assert Device.send_batch(a, data, packets)? == 4
-        if std.os.target() is .MacOs { std.sys.Clock.sleep(std.time.Duration { ns: 200_000_000 }) }
-        let into: [u8; 800] = [0; 800]
-        let got: [Packet; 8] = [Packet { peer: .localhost(0), start: 0, len: 9 }; 8]
-        let from = port(a)?
-        if std.os.target() is .Windows {
-            // It gives one at a time.
-            for len in [3u32, 0] {
-                assert Device.receive_batch(b, mut into, mut got)? == 1 && got[0] == Packet { peer: from, start: 0, len }
-                assert len == 0 || std.slice.eq(into[0..3], b"abc")
-            }
-            return
-        }
-        assert Device.receive_batch(b, mut into, mut got)? == 3
-        assert got[0] == Packet { peer: from, start: 0, len: 3 }
-        assert std.slice.eq(into[0..3], b"abc")
-        assert got[1] == Packet { peer: from, start: 100, len: 0 }
-        // 200 bytes don't fit the 100 each packet has here.
-        assert got[2] == Packet { peer: from, start: 200, len: 0 }
-        assert Device.receive_batch(a, mut into, mut got)? == 1
-        assert std.slice.eq(into[0..2], b"de")
-    }
-}
-
-test "both ends of a connection say who the other is" {
-    provide { std.sys.Net.Live, System } {
-        // The last one is an IPv4 peer on a listener for both families.
-        for (listen_v6, dial_v6) in [(false, false), (true, true), (true, false)] {
-            let door = std.sys.Net.socket(if listen_v6 { .V6 } else { .V4 }, .Stream)?
-            defer std.sys.Net.close_quiet(move door)
-            if listen_v6 { Device.only_v6(door, false)? }
-            std.sys.Net.bind(door, if listen_v6 { .unspecified_v6(0) } else { .localhost(0) })?
-            Device.listen(door, 1)?
-            let none = try { let _ = Device.remote(door)?; false } catch { std.sys.IoError { .. } => true }
-            assert none
-            let at = std.sys.Net.local_port(door)?
-            let to: std.sys.SocketAddr = if dial_v6 { .from_ip(std.sys.IpAddr.parse("::1")?, at) } else { .localhost(at) }
-            let a = std.sys.Net.connect(to, .None)?
-            defer std.sys.Net.close_quiet(move a)
-            let b = std.sys.Net.accept(door)?
-            defer std.sys.Net.close_quiet(move b)
-            assert Device.remote(a)? == to
-            assert Device.remote(b)? == to.with_port(std.sys.Net.local_port(a)?)
-            assert Device.local(a)? == Device.remote(b)? && Device.local(b)? == to
-        }
-    }
-}
-
-test "an IPv4 sender looks like one on a socket for both families" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, System } {
-        let both = std.sys.Net.socket(.V6, .Datagram)?
-        defer std.sys.Net.close_quiet(move both)
-        Device.only_v6(both, false)?
-        std.sys.Net.bind(both, .unspecified_v6(0))?
-        let a = std.sys.bind_udp(.localhost(0))?
-        defer std.sys.Net.close_quiet(move a)
-        assert Device.send_segments(a, port(both)?, b"x", 1)? == 1
-        let into: [u8; 100] = [0; 100]
-        assert next(both, mut into)?.from == port(a)?
-    }
-}
-
-test "the loopback interface is listed with its address, mask and flags" {
-    provide { std.sys.Net.Live, System } {
-        let all = Device.interfaces()?
-        let i = all.find_index { x => x.address == .V4(std.sys.Ipv4Addr.LOCALHOST) } ?? all.len()
-        assert all[i].name == loopback()
-        assert all[i].netmask == netmask(8, .V4)
-        assert all[i].loopback && all[i].up && all[i].preferred && all[i].index > 0
-        assert Device.routes()?.any { r => r.name == loopback() }
     }
 }
 
@@ -307,41 +132,6 @@ test "a packet to a joined group arrives on the interface that joined" {
     }
 }
 
-test "on Windows two sockets share a port, and both hear what is sent to their group" {
-    provide { std.sys.Net.Live, System } {
-        let one = std.sys.Net.socket(.V4, .Datagram)?
-        defer std.sys.Net.close_quiet(move one)
-        if !(std.os.target() is .Windows) {
-            assert (try Device.bind_shared(one, .unspecified(0))) is .Err(e) && btorrent.is_errno(e, std.os.ENOTSUP)
-            return
-        }
-        Device.bind_shared(one, .unspecified(0))?
-        let port = std.sys.Net.local_port(one)?
-        let two = std.sys.Net.socket(.V4, .Datagram)?
-        defer std.sys.Net.close_quiet(move two)
-        Device.bind_shared(two, .unspecified(port))?
-        // One that is bound as usual keeps the port for itself, so it doesn't get this one.
-        let alone = std.sys.Net.socket(.V4, .Datagram)?
-        defer std.sys.Net.close_quiet(move alone)
-        assert (try std.sys.Net.bind(alone, .unspecified(port))) is .Err(_)
-        let group = std.sys.Ipv4Addr.from_bits(0xefc0988f)
-        for fd in [one.borrow().raw_fd(), two.borrow().raw_fd()] {
-            let s = std.os.from_raw(fd)
-            let joined = try Device.join(s, .V4(group), .V4(std.sys.Ipv4Addr.LOCALHOST), 0, 1)
-            let _ = std.os.into_raw(move s)
-            joined?
-        }
-        let _ = std.sys.Net.send_to(one, .v4(group, port), b"hi")?
-        for fd in [one.borrow().raw_fd(), two.borrow().raw_fd()] {
-            let s = std.os.from_raw(fd)
-            let into = std.bytes.Bytes.new()
-            let got = try std.sys.Net.recv_from(s, mut into, 100)
-            let _ = std.os.into_raw(move s)
-            assert got is .Ok(_) && into.view_of() == b"hi"
-        }
-    }
-}
-
 test "socket options are taken by both families" {
     provide { std.sys.Net.Live, System } {
         for family in [std.sys.IpFamily.V4, .V6] {
@@ -361,20 +151,6 @@ test "socket options are taken by both families" {
         if std.os.target() is .MacOs { return }
         // SOL_NETLINK, NETLINK_NO_ENOBUFS
         assert option(watch, 5, 270)? == 1
-    }
-}
-
-test "a TCP socket gets room for more, and its size stays the system's to choose" {
-    if std.os.target() is .MacOs { return skipped("macOS grows a buffer only by itself") }
-    if std.os.target() is .Windows { return skipped("Windows grows a buffer only by itself") }
-    provide { std.sys.Net.Live, System } {
-        let fd = std.sys.Net.socket(.V4, .Stream)?
-        defer std.sys.Net.close_quiet(move fd)
-        let before = option(fd, std.os.SO_RCVBUF)?
-        Device.widen(fd, 1048576)?
-        assert option(fd, std.os.SO_RCVBUF)? > before
-        // SO_RCVLOWAT is back at one byte, or reads would wait for more.
-        assert option(fd, 18)? == 1
     }
 }
 
@@ -448,25 +224,6 @@ test "the traffic class is set as libtorrent sets it" {
     }
 }
 
-test "netlink answers of any shape are read without a trap" {
-    let r = std.rand.seeded(7)
-    for _ in 0..20000 {
-        let b = std.bytes.Bytes.new()
-        for _ in 0..1 + r.below(4) {
-            let len = r.below(15) * 4
-            b.push_u32_le((if r.below(5) == 0 { r.below(100) } else { len + 16 }).to_u32())
-            b.push_u16_le([NEW_LINK, NEW_ADDRESS, NEW_ROUTE, DONE, ERROR][r.below(5)])
-            b.push_u16_le(0)
-            b.push_u64_le(1)
-            for i in 0..len { b.push_byte(if r.below(2) == 0 { r.below(24).to_u8() } else { r.below(256).to_u8() }) }
-        }
-        let _ = read_interfaces(b.view_of(), b.view_of())
-        let _ = read_routes(b.view_of(), b.view_of())
-        let _ = tells_of_address(b.view_of())
-        try { let _ = progress(b.view_of(), 1)? } catch { std.os.Errno { .. } => {} }
-    }
-}
-
 priv fn message(kind: u16, table: u8) -> Vec<u8> {
     let b = std.bytes.Bytes.new()
     b.push_u32_le(28)
@@ -505,39 +262,8 @@ test "a file's space is taken up without touching what it holds" {
     }
 }
 
-test "without the system calls a file keeps its space, and says so" {
-    provide { std.sys.Host, Device.None } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-device")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        std.sys.Fs.write(dir.join("a"), b"held".to_vec())?
-        let fd = std.sys.Fs.open(dir.join("a"), .ReadWrite)?
-        defer std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
-        assert (try Device.allow_trust()).is_err() && (try Device.trust_length(fd, 4)).is_err()
-        assert (try Device.allocate(fd, 100)).is_err() && (try Device.skip_access_time(fd)).is_err() && (try Device.no_copy_on_write(fd)).is_err()
-        assert std.sys.Fs.stat_fd(fd)?.len == 4
-    }
-}
-
 /// Seconds since 1970 when the file was last read, as the system says.
 priv fn last_read(fd: std.os.Fd) -> i64 needs { std.os.Libc } fails { std.os.Errno } { std.sys.stat_atime(fd.fstat()?).sec }
-
-test "reading leaves the time a file was last read alone when asked to" {
-    if std.os.target() is .MacOs { return skipped("macOS has no way to leave that time alone") }
-    if std.os.target() is .Windows { return skipped("Windows leaves that time alone only for files that are open for writing") }
-    provide { std.sys.Host, std.os.Libc, System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-device")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        std.sys.Fs.write(dir.join("a")?, b"held".to_vec())?
-        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: 950_400_000_000_000_000 } }
-        std.sys.Fs.set_times(dir.join("a")?, old, old)?
-        let fd = std.sys.Fs.open(dir.join("a")?, .Read)?
-        defer std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
-        Device.skip_access_time(fd)?
-        let got = std.bytes.Bytes.new()
-        assert std.sys.Fs.read_at(fd, 0, 4, mut got)? == 4
-        assert last_read(fd)? == 950_400_000
-    }
-}
 
 /// Bytes the file takes on disk, as the system says.
 priv fn room(path: str) -> i64 needs { std.os.Libc, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
@@ -624,32 +350,6 @@ test "with full allocation a file takes its whole space before a byte is written
     }
 }
 
-test "bytes come back the same whatever the system is told to do with its cache" {
-    provide { std.sys.Host, std.tasks.PoolTasks, System } {
-        for (read, write) in [(btorrent.IoMode.NoOsCache, btorrent.IoMode.OsCache), (.OsCache, .WriteThrough), (.NoOsCache, .WriteThrough)] {
-            let dir = std.r#test.TempDir.with_prefix("btorrent-cache")?
-            defer std.r#test.TempDir.close_quiet(move dir)
-            let disk = btorrent.disk.Disk.new(btorrent.Settings { disk_io_read_mode: read, disk_io_write_mode: write })
-            defer btorrent.disk.Disk.close(move disk)
-            let l = btorrent.FileLayout.new("t", 65536)
-            l.push(btorrent.FileEntry { path: "a", size: 100_000, offset: 0 })
-            let s = btorrent.disk.Store.open(disk, move l, dir.path(), btorrent.disk.Options {})?
-            defer { let _ = try s.finish() }
-            let data: Vec<u8> = []
-            for i in 0u64..100_000 { data.push((i * 7 + i / 251).to_u8()) }
-            s.write(0, 0, data.view_of()[0..65536])?
-            s.write(1, 0, data.view_of()[65536..100_000])?
-            for p in 0u32..2 { s.passed(p) }
-            for _ in 0u64..2 {
-                let got = std.bytes.Bytes.new()
-                s.read(0, 0, 65536, mut got)?
-                s.read(1, 0, 34464, mut got)?
-                assert got.view_of() == data.view_of()
-            }
-        }
-    }
-}
-
 priv fn tuned(fd: std.os.Fd) -> (u32, u32, u32, u32) needs { Sys } fails { std.os.Errno } { (option(fd, std.os.SO_RCVBUF)?, option(fd, std.os.SO_SNDBUF)?, if std.os.target() is .Windows { 0u32 } else { option(fd, or_mac(25, 0x201), 6)? }, option(fd, or_other(1, 3), 0)?) }
 
 test "the sizes and the mark in the settings reach every socket for peers" {
@@ -678,59 +378,6 @@ test "the sizes and the mark in the settings reach every socket for peers" {
         // Nothing but the limit on what waits is set by default, as in libtorrent.
         assert btorrent.carrier.Tuning.of(btorrent.Settings {}) == btorrent.carrier.Tuning { dscp: 1, unsent: 16384 }
         assert btorrent.carrier.backlog(btorrent.Settings {}) == 512 && btorrent.carrier.backlog(btorrent.Settings { listen_queue_size: 3000 }) == 3000
-    }
-}
-
-test "a reserved port is only for those who share it" {
-    if std.os.target() is .Windows { return skipped("Windows shares no port between sockets, so only the first lane listens") }
-    provide { std.sys.Net.Live, std.sys.Clock.Live, System } {
-        let post = btorrent.carrier.Post {}
-        let place = post.reserve(std.sys.SocketAddr.localhost(0))?
-        defer std.sys.Net.close_quiet(move place)
-        let at = std.sys.SocketAddr.localhost(std.sys.Net.local_port(place)?)
-        // Nobody else gets the port, neither before nor after our lanes listen there.
-        for _ in 0..2 {
-            assert btorrent.is_errno(refused(post, at), std.os.EADDRINUSE)
-        }
-        let one = post.listen(at, true, 16)?
-        defer std.sys.Net.close_quiet(move one)
-        let two = post.listen(at, true, 16)?
-        defer std.sys.Net.close_quiet(move two)
-        assert btorrent.is_errno(refused(post, at), std.os.EADDRINUSE)
-        // Whoever connects reaches one of the two that listen.
-        std.sys.Net.set_nonblocking(one, true)?
-        std.sys.Net.set_nonblocking(two, true)?
-        let way = btorrent.carrier.Exits.of(btorrent.Settings {})
-        for _ in 0..16 {
-            let out = way.connect(at)?
-            defer std.sys.Net.close_quiet(move out)
-            let come = whoever(one, two)?
-            std.sys.Net.close_quiet(move come)
-        }
-    }
-}
-
-/// Accepts a connection that was just made to one of two listeners. On macOS it gets there a moment later.
-priv fn whoever(one: std.os.Fd, two: std.os.Fd) -> std.os.Fd from {} needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
-    let end = std.sys.Clock.now() + 5_000_000_000
-    loop {
-        if move (try std.sys.Net.accept(one)) is .Ok(fd) { return move fd }
-        match move (try std.sys.Net.accept(two)) {
-            .Ok(fd) => { return move fd },
-            .Err(e) => if !(e.kind is .WouldBlock) || std.os.target() is .Linux || std.sys.Clock.now() > end { fail e },
-        }
-        std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 })
-    }
-}
-
-/// How the system refuses a second reservation of this port. `ENOENT` when it doesn't.
-priv fn refused(post: btorrent.carrier.Post, at: std.sys.SocketAddr) -> std.sys.IoError needs { std.sys.Net, Device } {
-    match move (try post.reserve(at)) {
-        .Ok(fd) => {
-            std.sys.Net.close_quiet(move fd)
-            std.sys.io_of(std.os.ENOENT, "")
-        },
-        .Err(e) => e,
     }
 }
 

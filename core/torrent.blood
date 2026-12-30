@@ -60,8 +60,11 @@ pub fn PeerSource.bits(s: PeerSource) -> u8 {
     out
 }
 
-test "peer sources have libtorrent's bits" {
+test "peer sources and unsaved changes have libtorrent's bits" {
     assert PeerSource { lsd: true }.bits() == 8 && PeerSource { tracker: true, incoming: true }.bits() == 33
+    assert Unsaved { counters: true, metadata: true }.bits() == 136 && Unsaved { progress: true, state: true }.bits() == 80
+    assert Unsaved { config: true }.bits() == 32
+    assert Unsaved { config: true }.any() && !Unsaved {}.any()
 }
 
 /// What a connection runs over. `Http` and `Socks5` are connections through a proxy of that kind.
@@ -288,12 +291,6 @@ pub fn Unsaved.bits(u: Unsaved) -> u8 {
     if u.state { out |= 64 }
     if u.metadata { out |= 128 }
     out
-}
-
-test "unsaved changes have libtorrent's bits" {
-    assert Unsaved { counters: true, metadata: true }.bits() == 136 && Unsaved { progress: true, state: true }.bits() == 80
-    assert Unsaved { config: true }.bits() == 32
-    assert Unsaved { config: true }.any() && !Unsaved {}.any()
 }
 
 /// Where the error that stopped a torrent happened.

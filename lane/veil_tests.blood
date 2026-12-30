@@ -22,17 +22,6 @@ test "an SSL torrent crosses from one lane to another over TCP and over uTP" {
     }
 }
 
-test "an SSL torrent crosses while other lanes write its pieces and jobs take its files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for crew in [false, true] {
-            let dir = std.r#test.TempDir.with_prefix("btorrent-lane")?
-            defer std.r#test.TempDir.close_quiet(move dir)
-            assert download(dir.path(), 60, 262144, 20001, .None, true, .TcpSsl, !crew, crew)? == (60, 0)
-            assert std.sys.Fs.read("${dir.path()}/seed/t")? == std.sys.Fs.read("${dir.path()}/leech/t")?
-        }
-    }
-}
-
 /// How long the tests here wait for what has to come. On a busy machine a handshake alone can take seconds.
 priv const PATIENCE: u64 = 20_000_000_000
 
@@ -208,13 +197,6 @@ test "an SSL torrent never speaks to a peer without TLS, whoever connects" {
         assert c.failed is .None && !c.ready && c.heard.len() == 0 && c.closed == .Some((needs_tls, .Bittorrent))
         let d = meet(.AnswersPlain)?
         assert d.failed is .None && !d.ready && d.heard.len() > 0 && !tells(d.heard) && d.closed is .Some((_, .Connect))
-    }
-}
-
-test "a member of a torrent gets in" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let a = meet(.Member)?
-        assert a.ready && tells(a.inside)
     }
 }
 

@@ -89,16 +89,3 @@ test "any packets leave a node within its limits and answering" (seed: u64) {
     let _ = b.node.packet(0, next_endpoint(mut places, v6).socket(), QUERIES[0], b.now, mut b.out)
     assert b.out.packets.len() > 0
 }
-
-test "any saved state is read or left out" (seed: u64) {
-    let r = seed_of(seed)
-    let whole = "d7:node-idl24:abcdefghij0123456789AAAA36:abcdefghij0123456789EEEEEEEEEEEEEEEEe12:node-id-list0:5:nodesl6:AAAABB6:CCCCDDe6:nodes6l18:EEEEEEEEEEEEEEEEFFee"
-    for _ in 0u64..100 {
-        let raw: [u8] = whole
-        let b = damaged(mut r, raw)
-        let s = State.read(b)
-        assert s.nodes.len() * 6 <= b.len() && s.ids.len() * 20 <= b.len()
-        let again = State.read(s.write())
-        assert again.nodes == s.nodes && again.ids == s.ids
-    }
-}

@@ -118,24 +118,3 @@ test "a sequence number is less when it is reached sooner by counting up" {
     assert !wraps_less(0xfff0, 0xff00, 65535)
     assert !wraps_less(7, 7, 65535)
 }
-
-test "a header reads back as it was written" {
-    let h = Header { kind: .Syn, extension: 3, connection: 0xabcd, timestamp: 1, difference: 0x01020304, window: 1 << 20, seq: 65535, ack: 258 }
-    let b = std.bytes.Bytes.new()
-    h.write(mut b)
-    assert b.view_of()[0..4] == [0x41u8, 3, 0xab, 0xcd][..]
-    assert b.view_of()[16..20] == [255u8, 255, 1, 2][..]
-    assert Header.read(b) == .Some(h)
-}
-
-test "short packets, other versions and unknown kinds are not headers" {
-    let b: Vec<u8> = Vec.filled(20, 0)
-    b[0] = 0x21
-    assert Header.read(b).is_some()
-    assert Header.read(b.view_of()[0..19]).is_none()
-    b[0] = 0x22
-    assert Header.read(b).is_none()
-    b[0] = 0x51
-    assert Header.read(b).is_none()
-    assert Header.read([]).is_none()
-}

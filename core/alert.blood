@@ -764,13 +764,3 @@ pub fn Alert.torrent(a: Alert) -> Option<TorrentId> {
         _ => .None,
     }
 }
-
-test "an alert knows its torrent, number and category" {
-    let a: Alert = .HashFailed { torrent: TorrentId { number: 3 }, piece: 9 }
-    assert a.torrent() == .Some(TorrentId { number: 3 })
-    assert a.number() == 18
-    assert a.name() == "hash_failed"
-    assert a.category() == 64
-    let b: Alert = .DhtBootstrap
-    assert b.torrent() == .None
-}

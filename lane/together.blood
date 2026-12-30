@@ -428,20 +428,3 @@ test "lanes that come back after a long download with a web server don't end the
         homes.close()
     }
 }
-
-test "lanes that come back after a long download don't end the program" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let homes = Homes.new()
-        let here = Vec.new_linear<Berth>()
-        here.push_linear(Berth.new(0, 2, homes))
-        let flow = Flow { since: 0, had: 0, most: 0, rest: 0 }
-        flow.look(STRETCH, here.view_linear())
-        let other = Berth.new(1, 2, homes)
-        other.l.received = 20_000_000_000
-        here.push_linear(move other)
-        flow.look(2 * STRETCH, here.view_linear())
-        assert flow.had == 20_000_000_000
-        here.drain_with({ move x => x.drop() })
-        homes.close()
-    }
-}

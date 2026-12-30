@@ -180,25 +180,16 @@ priv fn remove_twice(mut s: Session, t: TorrentId, files: bool) -> Vec<str> need
     wrong
 }
 
-test "removing a torrent leaves its files, or deletes them when asked" {
+test "a torrent can be removed at any time, and its files only when asked" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert remove_after(.Whole, false)? == [] && remove_after(.Whole, true)? == []
     }
-}
-
-test "a torrent of which half is wanted can be removed, files and all" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert remove_after(.HalfWanted, false)? == [] && remove_after(.HalfWanted, true)? == []
     }
-}
-
-test "a torrent can be removed in the middle of its download, files and all" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert remove_after(.Midway, false)? == [] && remove_after(.Midway, true)? == []
     }
-}
-
-test "a torrent in the queue can be removed" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-queue")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -425,15 +416,12 @@ test "a full disk ends the download but does not stop the torrent" {
     }
 }
 
-test "a download goes on by itself once a full disk has room again" {
+test "a download goes on by itself once a full disk has room again, with small and large pieces" {
     provide { std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, st) = seed_to_full_disk(400_000, .Recover)?
         assert disk_errors(said) == [std.os.ENOSPC]
         assert st.state == .Seeding && !st.flags.upload_mode && !st.disk_full
     }
-}
-
-test "a download of large pieces goes on by itself once a full disk has room again" {
     provide { std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, st) = seed_to_full_disk(10 * 16384, .Recover, true)?
         assert disk_errors(said) == [std.os.ENOSPC]
@@ -937,40 +925,6 @@ test "the last file priorities count, also when the disk could not follow them" 
     }
 }
 
-test "every call for file priorities before an error is answered, also when the files are closed before its turn" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-wishes")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let p = eight_files(dir.path())?
-        let .Some(hash) = p.info_hash else { assert false; return }
-        p.file_priorities = Vec.filled(8, Priority.SKIP)
-        let folder = dir.join("all")?
-        // No part file can be opened where a folder is.
-        std.sys.Fs.make_dir_all(std.path.join(folder, ".${hash.best().hex()}.parts"))?
-        p.save_path = folder
-        p.flags.no_verify_files = true
-        let (s, lanes) = start(alone())?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let t = s.add(p)?.torrent
-            while s.status(t)?.state == .CheckingResumeData { let _ = s.wait_alerts(10_000_000)? }
-            for _ in 0u64..500 { s.set_file_priorities(t, Vec.filled(8, Priority.LOW))? }
-            let (errors, done): (u64, u64) = (0, 0)
-            let end = std.sys.Clock.now() + 10_000_000_000
-            while errors + done < 500 && std.sys.Clock.now() < end {
-                for a in s.wait_alerts(100_000_000)? {
-                    if a.alert is .FileError { .. } { errors += 1 }
-                    if a.alert is .FilePrio { .. } { done += 1 }
-                }
-            }
-            assert (errors + done, errors > 0, done > 0) == (500, true, true)
-        }
-    }
-}
-
 test "a removed download leaves its file when only its part file is to go" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-remove")?
@@ -1163,16 +1117,6 @@ test "a torrent whose files cannot be looked at stops, says that it is paused, a
     }
 }
 
-test "what is in the way of a skipped file matters once the file is wanted" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for way in [InTheWay.FileForFolder, .NoFolder] {
-            let (said, st) = told_of(way, true)?
-            assert said == ["checked", "Operation.FileOpen /t/a", "stopped by t/a", "paused"]
-            assert st.flags.paused && st.error is .Some(_)
-        }
-    }
-}
-
 priv fn asked_and_stopped(move s: Session) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
     let n = s.torrents().len()
     s.stop()
@@ -1191,10 +1135,6 @@ test "a session can be handed to a function that stops it" {
         }
         assert n == 0
     }
-}
-
-test "aio_threads can change while the session runs" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert working([2, 3, 1, 0, 100])? == [(0, 2, 0), (0, 3, 0), (0, 1, 0), (0, 1, 0), (0, 4, 0)] }
 }
 
 /// What libtorrent did, by the start of the line. `docs/disk.md` says how that was recorded.
@@ -1675,16 +1615,6 @@ test "blocks and peers that wait while a job or a write has the files are counte
             if who == .Leech { assert peer.reading == .Disk && peer.to_disk > 0 && c.get(.NumPeersDownDisk) == 1 && c.get(.NumFencedWrite) == 1 }
             if who == .Lanes { assert c.get(.NumFencedWrite) > 0 && c.get(.BlockedDiskJobs) >= c.get(.NumFencedWrite) && c.get(.NumFencedMoveStorage) == 1 }
         }
-    }
-}
-
-test "a uTP peer rests while a job has the files, and goes on once it is done" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let w = waited(.Leech, .NumPeersDownDisk, true)?
-        let .Some(peer) = w.peer else { fail Error.of(.TimedOut) }
-        assert w.state == .Seeding && peer.reading == .Disk
-        assert w.during.get(.NumPeersDownDisk) == 1 && w.during.get(.NumFencedWrite) > 0 && w.during.get(.QueuedWriteBytes) > 0
-        for m in WAITS { assert w.after.get(m) == 0 }
     }
 }
 

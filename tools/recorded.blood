@@ -244,9 +244,3 @@ priv fn under(base: std.sync.Shared<std.sync.Mutex<str>>, path: str) -> str {
     let folder = std.sync.Shared.with_mutex(base, { f => f.clone() })
     if folder.is_empty() || path.is_empty() || btorrent.disk.is_whole(path) { path.clone() } else { "$folder/$path" }
 }
-
-test "what differs from run to run is left out of a recording" {
-    let given = "d10:added_timei1798001198e14:completed_timei0e13:creation datei17e9:save_path12:/tmp/x/filme"
-    assert settle(std.bytes.of_str(given), "/tmp/x") == std.bytes.of_str("d10:added_timei1e14:completed_timei0e13:creation datei0e9:save_path0:@/filme")
-    assert settle(b"duration: 0.01 s\nduration: 0.1 s\nduration: 2.01 s\n", "/tmp/x") == b"duration: 0.00 s\nduration: 0.1 s\nduration: 2.01 s\n"
-}

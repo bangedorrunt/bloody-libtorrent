@@ -34,9 +34,133 @@ test "a program keeps data of its own for each torrent" {
     assert parts.lookup(b) == .Some(42.0) && parts.lookup(a).is_none() && whole.lookup(b).is_none()
 }
 
-test "the bytes of a number turn around" {
-    let (a, b): (u32, u32) = (0x12345678, 0xfeefaffa)
-    assert a.swap_bytes() == 0x78563412 && b.swap_bytes() == 0xfaafeffe
+test "the containers and helpers of libtorrent's own tests have a counterpart that does the same" {
+    {
+        let (a, b): (u32, u32) = (0x12345678, 0xfeefaffa)
+        assert a.swap_bytes() == 0x78563412 && b.swap_bytes() == 0xfaafeffe
+    }
+    {
+        let cases: Vec<(Vec<u8>, u64)> = [
+            ([0, 0, 0, 0], 0), ([255, 255, 255, 255], 32), ([0xff, 0, 0xff, 0], 0), ([0xff, 0x0f, 0xff, 0], 0), ([0xf0, 0xff, 0, 0xff], 8), ([0xf0, 0xff, 0x0f, 0xff], 12)
+            ([0xf0, 0xff, 0x0f, 0xff, 255, 255, 255, 255], 44)
+        ]
+        for c in cases {
+            let b = Bitfield.load(c.0, c.0.len() * 8)
+            assert b.len() - (if b.last_clear() is .Some(i) { i + 1 } else { 0 }) == c.1
+        }
+    }
+    {
+        let f: [u8; 32] = [0; 32]
+        let keys: Vec<[u8; 20]> = []
+        for t in ["test1", "test2", "test3", "test4"] { keys.push(std.crypto.sha1(std.bytes.of_str(t))) }
+        assert held_by(f, keys) == [false, false, false, false]
+        btorrent.dht.bloom_set(mut f, keys[0])
+        assert held_by(f, keys) == [true, false, false, false]
+        btorrent.dht.bloom_set(mut f, keys[3])
+        assert held_by(f, keys) == [true, false, false, true]
+        let small: [u8; 4] = [0; 4]
+        for i in 0u8..32 { assert !btorrent.dht.bloom_has(small, digest_from([i, 0, i, 0])) }
+        let i: u8 = 0
+        while i < 32 {
+            let d = digest_from([i, 0, i, 0])
+            assert !btorrent.dht.bloom_has(small, d)
+            btorrent.dht.bloom_set(mut small, d)
+            assert btorrent.dht.bloom_has(small, d)
+            i += 2
+        }
+        assert small == [0x55u8, 0x55, 0x55, 0x55]
+        let other: [u8; 4] = [0, 0xff, 0x55, 0xaa]
+        btorrent.dht.bloom_set(mut other, digest_from([4, 0, 4, 0]))
+        assert other == [0x10u8, 0xff, 0x55, 0xaa]
+        let last = digest_from([1, 0, 2, 0])
+        assert !btorrent.dht.bloom_has(other, last)
+        btorrent.dht.bloom_set(mut other, last)
+        assert btorrent.dht.bloom_has(other, last) && other == [0x16u8, 0xff, 0x55, 0xaa]
+    }
+    {
+        let a = queue_of("abcdef")
+        let b = queue_of("12345")
+        while b.pop_back() is .Some(x) { a.push_front(x) }
+        assert letters(a) == "12345abcdef" && b.is_empty()
+        a = queue_of("abcdef")
+        b = queue_of("12345")
+        while b.pop_front() is .Some(x) { a.push_back(x) }
+        assert letters(a) == "abcdef12345" && b.is_empty()
+        a = queue_of("abcdef")
+        b = queue_of("12345")
+        std.mem.swap(mut a, mut b)
+        assert letters(a) == "12345" && letters(b) == "abcdef"
+        let _ = b.pop_front()
+        assert letters(b) == "bcdef"
+        b.push_front('1')
+        assert letters(b) == "1bcdef" && b.len() == 6
+        let all = std.mem.replace(mut b, std.VecDeque.new())
+        assert b.is_empty() && b.len() == 0 && letters(all) == "1bcdef"
+    }
+    {
+        let v: Vec<i32> = [1, 2, 3, 4, 5, 6]
+        assert v.binary_search(4)? == 3 && (try v.binary_search(8)).is_err()
+        for (x, want) in [(4i32, [1i32, 2, 3, 4, 4, 5, 6].to_vec()), (0, [0i32, 1, 2, 3, 4, 4, 5, 6].to_vec()), (10, [0i32, 1, 2, 3, 4, 4, 5, 6, 10].to_vec())] {
+            v.insert(std.slice.partition_point(v.view_of(), { y => y < x }), x)?
+            assert v == want
+        }
+    }
+    {
+        for n in [0u64, 13, 65536] {
+            let all: Vec<i32> = Vec.filled(n, 1337)
+            assert all.len() == n && all.all({ x => x == 1337 })
+        }
+        // What has to be given back can't be forgotten: the compiler asks for it.
+        let one = std.sync.Shared.new(7u32)
+        defer std.sync.Shared.release(move one)
+        for n in [0u64, 3] {
+            let held: Vec<std.sync.Shared<u32>> = Vec.new_linear()
+            for _ in 0..n { held.push_linear(one.share()) }
+            assert one.strong_count() == n + 1
+            for h in move held { (move h).release() }
+            assert one.strong_count() == 1
+        }
+    }
+    {
+        let (a, b) = (btorrent.session.AlertQueue.new(-1, 20000), btorrent.session.AlertQueue.new(-1, 20000))
+        for i in 0u32..3 { a.post(.PieceFinished { torrent: SOME, piece: i }) }
+        for i in 0u8..3 { a.post(.ReadPiece { torrent: SOME, piece: 7, data: Vec.filled(100, i), error: .None }) }
+        b.post(.TorrentPaused { torrent: SOME })
+        b.post(.PeerLog { torrent: SOME, peer: std.sys.SocketAddr.localhost(1), peer_id: PeerId { bytes: [0; 20] }, kind: .Info, event: "a", message: "text of its own" })
+        std.mem.swap(mut a, mut b)
+        let (first, second) = (a.take(), b.take())
+        assert first.len() == 2 && first[0].alert.name() == "torrent_paused" && first[1].message().contains("text of its own") && second.len() == 6
+        for i in 0u64..3 {
+            assert match second[i].alert { .PieceFinished { piece, .. } => piece.to_u64() == i, _ => false }
+            assert match second[3 + i].alert { .ReadPiece { data, .. } => data == Vec.filled(100, i.to_u8()), _ => false }
+        }
+        // It has to grow many times on the way.
+        for i in 0u32..10000 { a.post(.FileRenamed { torrent: SOME, file: i, old: "testing to allocate", new: "non-trivial objects" }) }
+        let many = a.take()
+        assert many.len() == 10000 && a.is_empty()
+        for i in 0u64..10000 { assert match many[i].alert { .FileRenamed { file, new, .. } => file.to_u64() == i && new == "non-trivial objects", _ => false } }
+    }
+    {
+        // In libtorrent a plugin posts the next one while it is told of the last.
+        let q = btorrent.session.AlertQueue.new(-1, 100)
+        q.post(.PieceFinished { torrent: SOME, piece: 0 })
+        let heard: u32 = 0
+        while !q.is_empty() {
+            for _ in q.take() {
+                heard += 1
+                if heard <= 10 { q.post(.PieceFinished { torrent: SOME, piece: 0 }) }
+            }
+        }
+        assert heard == 11
+    }
+    {
+        assert std.time.millis(100).ns / 1_000_000 == 100 && std.time.millis(1).ns / 1_000_000 == 1 && std.time.seconds(1).ns / 1_000_000 == 1000
+        assert std.time.seconds(60).ns / 1_000_000_000 == 60 && std.time.seconds(3600).ns / 1_000_000_000 == 3600
+        // Neither is cut to 32 bits.
+        assert std.time.seconds(281474976).ns / 1_000_000_000 == 281474976 && std.time.millis(281474976).ns / 1_000_000 == 281474976
+        // `min_time` and `max_time` are the ends of the number itself.
+        assert std.u64.MIN == 0 && std.u64.MAX / 1_000_000_000 == 18446744073
+    }
 }
 
 priv fn bytes_at(at: str) -> Vec<u8> fails { std.Malformed } {
@@ -58,17 +182,6 @@ test "addresses are printed, read and written as libtorrent does" {
     }
 }
 
-test "the set bits at the end of a bitfield are counted" {
-    let cases: Vec<(Vec<u8>, u64)> = [
-        ([0, 0, 0, 0], 0), ([255, 255, 255, 255], 32), ([0xff, 0, 0xff, 0], 0), ([0xff, 0x0f, 0xff, 0], 0), ([0xf0, 0xff, 0, 0xff], 8), ([0xf0, 0xff, 0x0f, 0xff], 12)
-        ([0xf0, 0xff, 0x0f, 0xff, 255, 255, 255, 255], 44)
-    ]
-    for c in cases {
-        let b = Bitfield.load(c.0, c.0.len() * 8)
-        assert b.len() - (if b.last_clear() is .Some(i) { i + 1 } else { 0 }) == c.1
-    }
-}
-
 priv fn digest_from(b: [u8]) -> [u8; 20] {
     let d: [u8; 20] = [0; 20]
     for i in 0..b.len() { d[i] = b[i] }
@@ -76,35 +189,6 @@ priv fn digest_from(b: [u8]) -> [u8; 20] {
 }
 
 priv fn held_by(f: [u8], keys: Vec<[u8; 20]>) -> Vec<bool> { keys.map({ k => btorrent.dht.bloom_has(f, k) }) }
-
-test "a bloom filter knows what was put in it" {
-    let f: [u8; 32] = [0; 32]
-    let keys: Vec<[u8; 20]> = []
-    for t in ["test1", "test2", "test3", "test4"] { keys.push(std.crypto.sha1(std.bytes.of_str(t))) }
-    assert held_by(f, keys) == [false, false, false, false]
-    btorrent.dht.bloom_set(mut f, keys[0])
-    assert held_by(f, keys) == [true, false, false, false]
-    btorrent.dht.bloom_set(mut f, keys[3])
-    assert held_by(f, keys) == [true, false, false, true]
-    let small: [u8; 4] = [0; 4]
-    for i in 0u8..32 { assert !btorrent.dht.bloom_has(small, digest_from([i, 0, i, 0])) }
-    let i: u8 = 0
-    while i < 32 {
-        let d = digest_from([i, 0, i, 0])
-        assert !btorrent.dht.bloom_has(small, d)
-        btorrent.dht.bloom_set(mut small, d)
-        assert btorrent.dht.bloom_has(small, d)
-        i += 2
-    }
-    assert small == [0x55u8, 0x55, 0x55, 0x55]
-    let other: [u8; 4] = [0, 0xff, 0x55, 0xaa]
-    btorrent.dht.bloom_set(mut other, digest_from([4, 0, 4, 0]))
-    assert other == [0x10u8, 0xff, 0x55, 0xaa]
-    let last = digest_from([1, 0, 2, 0])
-    assert !btorrent.dht.bloom_has(other, last)
-    btorrent.dht.bloom_set(mut other, last)
-    assert btorrent.dht.bloom_has(other, last) && other == [0x16u8, 0xff, 0x55, 0xaa]
-}
 
 /// The letters of a queue from its front.
 priv fn letters(d: std.VecDeque<u8>) -> str {
@@ -119,97 +203,7 @@ priv fn queue_of(text: str) -> std.VecDeque<u8> {
     d
 }
 
-test "a queue grows and shrinks at both ends" {
-    let a = queue_of("abcdef")
-    let b = queue_of("12345")
-    while b.pop_back() is .Some(x) { a.push_front(x) }
-    assert letters(a) == "12345abcdef" && b.is_empty()
-    a = queue_of("abcdef")
-    b = queue_of("12345")
-    while b.pop_front() is .Some(x) { a.push_back(x) }
-    assert letters(a) == "abcdef12345" && b.is_empty()
-    a = queue_of("abcdef")
-    b = queue_of("12345")
-    std.mem.swap(mut a, mut b)
-    assert letters(a) == "12345" && letters(b) == "abcdef"
-    let _ = b.pop_front()
-    assert letters(b) == "bcdef"
-    b.push_front('1')
-    assert letters(b) == "1bcdef" && b.len() == 6
-    let all = std.mem.replace(mut b, std.VecDeque.new())
-    assert b.is_empty() && b.len() == 0 && letters(all) == "1bcdef"
-}
-
-test "a sorted list finds and takes numbers in their place" {
-    let v: Vec<i32> = [1, 2, 3, 4, 5, 6]
-    assert v.binary_search(4)? == 3 && (try v.binary_search(8)).is_err()
-    for (x, want) in [(4i32, [1i32, 2, 3, 4, 4, 5, 6].to_vec()), (0, [0i32, 1, 2, 3, 4, 4, 5, 6].to_vec()), (10, [0i32, 1, 2, 3, 4, 4, 5, 6, 10].to_vec())] {
-        v.insert(std.slice.partition_point(v.view_of(), { y => y < x }), x)?
-        assert v == want
-    }
-}
-
-test "a list has as many things as asked for, and lets go of each one" {
-    for n in [0u64, 13, 65536] {
-        let all: Vec<i32> = Vec.filled(n, 1337)
-        assert all.len() == n && all.all({ x => x == 1337 })
-    }
-    // What has to be given back can't be forgotten: the compiler asks for it.
-    let one = std.sync.Shared.new(7u32)
-    defer std.sync.Shared.release(move one)
-    for n in [0u64, 3] {
-        let held: Vec<std.sync.Shared<u32>> = Vec.new_linear()
-        for _ in 0..n { held.push_linear(one.share()) }
-        assert one.strong_count() == n + 1
-        for h in move held { (move h).release() }
-        assert one.strong_count() == 1
-    }
-}
-
 priv const SOME: TorrentId = TorrentId { number: 1 }
-
-test "a queue holds alerts of every size, in order, and all move together" {
-    let (a, b) = (btorrent.session.AlertQueue.new(-1, 20000), btorrent.session.AlertQueue.new(-1, 20000))
-    for i in 0u32..3 { a.post(.PieceFinished { torrent: SOME, piece: i }) }
-    for i in 0u8..3 { a.post(.ReadPiece { torrent: SOME, piece: 7, data: Vec.filled(100, i), error: .None }) }
-    b.post(.TorrentPaused { torrent: SOME })
-    b.post(.PeerLog { torrent: SOME, peer: std.sys.SocketAddr.localhost(1), peer_id: PeerId { bytes: [0; 20] }, kind: .Info, event: "a", message: "text of its own" })
-    std.mem.swap(mut a, mut b)
-    let (first, second) = (a.take(), b.take())
-    assert first.len() == 2 && first[0].alert.name() == "torrent_paused" && first[1].message().contains("text of its own") && second.len() == 6
-    for i in 0u64..3 {
-        assert match second[i].alert { .PieceFinished { piece, .. } => piece.to_u64() == i, _ => false }
-        assert match second[3 + i].alert { .ReadPiece { data, .. } => data == Vec.filled(100, i.to_u8()), _ => false }
-    }
-    // It has to grow many times on the way.
-    for i in 0u32..10000 { a.post(.FileRenamed { torrent: SOME, file: i, old: "testing to allocate", new: "non-trivial objects" }) }
-    let many = a.take()
-    assert many.len() == 10000 && a.is_empty()
-    for i in 0u64..10000 { assert match many[i].alert { .FileRenamed { file, new, .. } => file.to_u64() == i && new == "non-trivial objects", _ => false } }
-}
-
-test "a program that posts alerts while it goes through alerts ends when it stops posting" {
-    // In libtorrent a plugin posts the next one while it is told of the last.
-    let q = btorrent.session.AlertQueue.new(-1, 100)
-    q.post(.PieceFinished { torrent: SOME, piece: 0 })
-    let heard: u32 = 0
-    while !q.is_empty() {
-        for _ in q.take() {
-            heard += 1
-            if heard <= 10 { q.post(.PieceFinished { torrent: SOME, piece: 0 }) }
-        }
-    }
-    assert heard == 11
-}
-
-test "a span of time is the same in every unit" {
-    assert std.time.millis(100).ns / 1_000_000 == 100 && std.time.millis(1).ns / 1_000_000 == 1 && std.time.seconds(1).ns / 1_000_000 == 1000
-    assert std.time.seconds(60).ns / 1_000_000_000 == 60 && std.time.seconds(3600).ns / 1_000_000_000 == 3600
-    // Neither is cut to 32 bits.
-    assert std.time.seconds(281474976).ns / 1_000_000_000 == 281474976 && std.time.millis(281474976).ns / 1_000_000 == 281474976
-    // `min_time` and `max_time` are the ends of the number itself.
-    assert std.u64.MIN == 0 && std.u64.MAX / 1_000_000_000 == 18446744073
-}
 
 test "a time of the session's clock turns into a date and back" {
     provide { std.sys.Host } {

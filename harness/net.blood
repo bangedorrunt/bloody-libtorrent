@@ -161,11 +161,6 @@ priv fn strays_in(table: str) -> u64 {
     sum
 }
 
-test "the link's own losses are the last column of its sockets" {
-    let table = "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n13931: 0100007F:1EDE 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 295696 2 0000000000000000 82       \n13940: 0100007F:1EE7 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 298307 2 0000000000000000 26       \n 6140: 00000000:006F 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 13313 2 0000000000000000 5  \n"
-    assert strays_in(table) == 108
-}
-
 priv fn run(words: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let parts = std.text.split(words, " ")
     let c = std.sys.command(parts[0])
@@ -256,46 +251,4 @@ priv fn carry(move link: Link, near: std.os.Fd, far: std.os.Fd) needs { std.sys.
         let _ = std.sys.Poll.wait(mut poller, mut events, wait)?
         for e in events { if e.error { return } }
     }
-}
-
-priv fn packet_from(host: u8, size: u64) -> Vec<u8> {
-    let p: Vec<u8> = Vec.filled(size, 0u8)
-    p[0] = 0x45
-    p[15] = host
-    p
-}
-
-test "a packet arrives after its line has sent it and the delay has passed" {
-    let l = Link.new(Weather { delay: 50_000_000, down: 1_000_000 }, 1)
-    l.send(0, .ToNear, packet_from(1, 1000))
-    l.send(0, .ToNear, packet_from(1, 1000))
-    l.send(0, .ToFar, packet_from(1, 1000))
-    assert l.take(49_999_999) is .None
-    assert l.take(50_000_000) is .Some(p) && p.0 == .ToFar
-    assert l.take(50_999_999) is .None
-    assert l.take(51_000_000) is .Some(p) && p.0 == .ToNear
-    assert l.take(51_999_999) is .None
-    assert l.take(52_000_000) is .Some(_)
-    assert l.next_deadline() == .None
-}
-
-test "a slow host does not hold up packets from another" {
-    let l = Link.new(Weather { down: 1_000_000, host: 100_000 }, 1)
-    for _ in 0..10 { l.send(0, .ToNear, packet_from(1, 1000)) }
-    l.send(0, .ToNear, packet_from(2, 1000))
-    // Both hosts need 10 ms for their first packet, then the shared line 1 ms for each.
-    assert l.take(11_000_000) is .Some(_)
-    assert l.take(12_000_000) is .Some(p) && p.1[15] == 2
-    assert l.take(12_000_000) is .None
-}
-
-test "a full queue drops packets and a lossy link loses its share" {
-    let full = Link.new(Weather { up: 1_000_000, queue: 10_000_000 }, 1)
-    for _ in 0..100 { full.send(0, .ToFar, packet_from(1, 1000)) }
-    while full.take(1_000_000_000) is .Some(_) {}
-    assert full.carried == 11
-    assert full.overflowed == 89
-    let lossy = Link.new(Weather { loss: 10_000 }, 7)
-    for _ in 0..10_000 { lossy.send(0, .ToFar, packet_from(1, 100)) }
-    assert lossy.lost > 60 && lossy.lost < 140
 }

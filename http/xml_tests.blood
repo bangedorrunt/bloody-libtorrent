@@ -21,75 +21,24 @@ priv fn tokens(doc: str) -> str {
     std.bytes.Bytes.into_str_lossy(move out)
 }
 
-test "tags and the text between them" {
+test "tags, text, attributes and comments are read as libtorrent reads them, whole and broken" {
     assert tokens("<a>foo<b/>bar</a>") == "BaSfooEbSbarFa"
-}
-
-test "a declaration, attributes and a comment" {
     assert tokens("<?xml version = \"1.0\"?><c x=\"1\" \t y=\"3\"/><d foo='bar'></d boo='foo'><!--comment-->") == "DxmlAversionV1.0EcAxV1AyV3BdAfooVbarFdAbooVfooCcomment"
-}
-
-test "an empty tag" {
     assert tokens("<foo/>") == "Efoo"
-}
-
-test "an empty tag with spaces" {
     assert tokens("<foo  />") == "Efoo"
-}
-
-test "a declaration without attributes" {
     assert tokens("<?xml?>") == "Dxml"
-}
-
-test "a declaration with spaces and no attributes" {
     assert tokens("<?xml  ?>") == "Dxml"
-}
-
-test "an attribute without a quote is broken and reading goes on" {
     assert tokens("<a f=1>foo</a f='b>") == "BaPunquoted attribute valueSfooFaPmissing end quote on attribute"
-}
-
-test "words in a tag that are not attributes" {
     assert tokens("<a  f>foo</a  v  >") == "BaTfSfooFaTv  "
-}
-
-test "CDATA that never ends" {
     assert tokens("<![CDATA[foo") == "Punexpected end of file"
-}
-
-test "CDATA may hold tags" {
     assert tokens("<![CDATA[verbatim tag that can have > and < in it]]>") == "Sverbatim tag that can have > and < in it"
-}
-
-test "a tag that never ends" {
     assert tokens("<foo") == "Punexpected end of file"
-}
-
-test "an attribute value without quotes" {
     assert tokens("<foo a=bar>") == "BfooPunquoted attribute value"
-}
-
-test "an attribute value that never ends" {
     assert tokens("<foo a=\"bar>") == "BfooPmissing end quote on attribute"
-}
-
-test "a tag with an attribute that never ends" {
     assert tokens("<foo a=\"bar") == "Punexpected end of file"
-}
-
-test "a declaration with nothing in it" {
     assert tokens("<?>") == "Pinvalid declaration tag"
-}
-
-test "a comment that is too short" {
     assert tokens("<!-->") == "Pinvalid comment"
-}
-
-test "a comment with one dash too few" {
     assert tokens("<!--->") == "Pinvalid comment"
-}
-
-test "an empty comment" {
     assert tokens("<!---->") == "C"
 }
 

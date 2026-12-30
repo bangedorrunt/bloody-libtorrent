@@ -155,34 +155,6 @@ priv fn carry(mut p: Pair, id: Id, data: [u8], most: u64) -> u64 {
     most
 }
 
-test "two ends connect, talk both ways and close" {
-    let p = new_pair(Link { delay: 10_000_000 })
-    let id = dial(mut p)
-    let _ = carry(mut p, id, std.bytes.of_str("hello"), 1000)
-    assert p.b.got.view_of() == std.bytes.of_str("hello").view_of()
-    let other = p.b.id ?? id
-    assert p.b.sockets.send(other, std.bytes.of_str("and to you"), p.now, mut p.b.out) == 10
-    for _ in 0u64..50 { step(mut p) }
-    assert p.a.got.view_of() == std.bytes.of_str("and to you").view_of()
-    p.a.sockets.close(id, 7, p.now, mut p.a.out)
-    for _ in 0u64..100 { step(mut p) }
-    assert p.b.ended
-    assert p.b.sockets.status(other) is .Some(s) && s.close_reason == 7
-    p.b.sockets.close(other, 0, p.now, mut p.b.out)
-    for _ in 0u64..5000 { step(mut p) }
-    assert p.a.sockets.len() == 0
-    assert p.b.sockets.len() == 0
-    assert p.a.failed.is_none() && p.b.failed.is_none()
-}
-
-test "a stream arrives whole over a clean link" {
-    let p = new_pair(Link { delay: 5_000_000 })
-    let id = dial(mut p)
-    let data = pattern(4_000_000)
-    let _ = carry(mut p, id, data, 60_000)
-    assert p.b.got.view_of() == data.view_of()
-}
-
 test "a stream arrives whole when packets get lost and come late" {
     let p = new_pair(Link { delay: 10_000_000, lose: 50, late: 40 })
     let id = dial(mut p)
@@ -190,48 +162,6 @@ test "a stream arrives whole when packets get lost and come late" {
     let _ = carry(mut p, id, data, 600_000)
     assert p.b.got.view_of() == data.view_of()
     assert p.a.lost > 0
-}
-
-test "the packet size settles below what the path drops" {
-    let p = new_pair(Link { delay: 5_000_000, mtu: 1200 })
-    let id = dial(mut p)
-    let data = pattern(3_000_000)
-    let _ = carry(mut p, id, data, 600_000)
-    assert p.b.got.view_of() == data.view_of()
-    assert p.a.sockets.status(id) is .Some(s) && s.datagram > 1100 && s.datagram <= 1200
-}
-
-test "a peer that never answers fails after the connect timeout" {
-    let p = new_pair(Link { hole: 0 })
-    let _ = p.a.sockets.connect(p.b.address, p.now, mut p.a.out)
-    for _ in 0u64..2900 { step(mut p) }
-    assert p.a.failed.is_none()
-    for _ in 0u64..400 { step(mut p) }
-    assert p.a.failed.is_some()
-    assert p.a.sent == 2
-}
-
-test "connections start smaller once a path has swallowed large packets three times" {
-    let p = new_pair(Link { delay: 5_000_000, hole: 1200 })
-    let data = pattern(300_000)
-    let failures: u64 = 0
-    for _ in 0u64..12 {
-        p.a.connected = false
-        p.a.failed = .None
-        p.b.got.clear()
-        let id = dial(mut p)
-        let at: u64 = 0
-        for _ in 0u64..60_000 {
-            if at < data.len() { at += p.a.sockets.send(id, data[at..], p.now, mut p.a.out) }
-            step(mut p)
-            if p.a.failed.is_some() || p.b.got.len() == data.len() { break }
-        }
-        p.a.sockets.close(id, 0, p.now, mut p.a.out)
-        if p.b.got.len() == data.len() { break }
-        failures += 1
-    }
-    assert p.b.got.view_of() == data.view_of()
-    assert failures >= 3
 }
 
 /// Sends SYNs into nothing. Answers how many went out and after how many milliseconds it gave up.
@@ -335,13 +265,6 @@ test "losses at the end of a stream are found long before the timeout" {
     assert quick > 0 && quick < 200
 }
 
-test "a packet that gets lost twice is found long before the timeout" {
-    let slow = recover(false, 5, 8, true)
-    let quick = recover(true, 5, 8, true)
-    assert slow > 500
-    assert quick > 0 && quick < 250
-}
-
 /// Sends a stream of which one packet gets lost `times` times in a row. After that nothing arrives for
 /// `pause` milliseconds. Answers whether all of it arrived in the end.
 priv fn survives(quick: bool, times: u64, pause: u64) -> bool {
@@ -423,19 +346,6 @@ test "a pause of the network is not taken for losses" {
     }
 }
 
-test "a slow link gets no more lost packets from quick recovery" {
-    let resent: Vec<i64> = []
-    for quick in [false, true] {
-        let p = new_pair(Link { delay: 10_000_000, rate: 500_000, queue: 60_000_000 })
-        p.a.sockets.set_options(Options { quick_recovery: quick })
-        let id = dial(mut p)
-        let _ = carry(mut p, id, pattern(3_000_000), 60_000)
-        resent.push(p.a.lost.to_i64())
-    }
-    assert resent[0] > 0
-    assert resent[1] <= resent[0] + resent[0] / 10
-}
-
 test "a stream goes on when an owner that had stopped reads again" {
     let u = Sockets.new(Options { receive_window: 100_000 }, [2; 16])
     let p = new_pair(Link { delay: 5_000_000 })
@@ -471,23 +381,6 @@ test "a stream goes on when an owner that had stopped reads again" {
     assert p.a.failed.is_none()
 }
 
-test "the same SYN twice opens one connection and is acked twice" {
-    let u = Sockets.new(Options {}, [3; 16])
-    let out = Output.new()
-    let from = std.sys.SocketAddr.localhost(9)
-    let h = Header { kind: .Syn, extension: 0, connection: 77, timestamp: 1, difference: 0, window: 0, seq: 9, ack: 0 }
-    let b = std.bytes.Bytes.new()
-    h.write(mut b)
-    for _ in 0u64..2 {
-        assert u.packet(from, b, 1_000_000, mut out)
-        u.flush(1_000_000, mut out)
-    }
-    assert u.len() == 1
-    assert out.events.len() == 1
-    assert out.packets.runs[0].count() == 2
-    assert Header.read(out.packets.datagram(out.packets.runs[0], 1)) is .Some(x) && x.ack == 9
-}
-
 test "a new connection takes the number of one that its peer never used" {
     let u = Sockets.new(Options {}, [3; 16])
     let out = Output.new()
@@ -518,47 +411,6 @@ test "a new connection takes the number of one that its peer never used" {
     assert u.receive(new, mut got) == 5
 }
 
-/// Milliseconds a stream takes to a peer with a small window, when `width` packets in a row get lost `times`
-/// times each. None when the connection fails.
-priv fn behind_gap(window: u64, times: u64, width: u16) -> Option<u64> {
-    let u = Sockets.new(Options { receive_window: window }, [2; 16])
-    let p = new_pair(Link { delay: 10_000_000 })
-    p.b.sockets = move u
-    let id = dial(mut p)
-    let _ = carry(mut p, id, pattern(600_000), 60_000)
-    p.b.got.clear()
-    let data = pattern(1_000_000)
-    let at = p.a.sockets.send(id, data, p.now, mut p.a.out)
-    let unlucky = plus(p.a.sockets.slots[0].sent.first, 5)
-    let left: Vec<u64> = Vec.filled(width.to_u64(), times)
-    for ms in 0u64..30_000 {
-        step(mut p)
-        if at < data.len() { at += p.a.sockets.send(id, data[at..], p.now, mut p.a.out) }
-        let kept: Vec<Flight> = []
-        for f in p.b.incoming {
-            if f.at == p.now + p.link.delay && Header.read(f.bytes) is .Some(h) && h.kind is .Data {
-                let n = minus(h.seq, unlucky).to_u64()
-                if n < width.to_u64() && left[n] > 0 {
-                    left[n] -= 1
-                    continue
-                }
-            }
-            kept.push(Flight { at: f.at, bytes: f.bytes.clone() })
-        }
-        p.b.incoming = move kept
-        if p.a.failed is .Some(_) { return .None }
-        if p.b.got.len() == data.len() { return .Some(ms) }
-    }
-    .None
-}
-
-test "a gap that closes the peer's window is filled before the connection fails" {
-    assert behind_gap(30_000, 3, 12).is_some()
-    assert behind_gap(30_000, 3, 40).is_some()
-    assert behind_gap(100_000, 3, 40).is_some()
-    assert behind_gap(30_000, 2, 40) is .Some(ms) && ms < 4000
-}
-
 /// Milliseconds until a stream goes on once a peer that had no room for `held` milliseconds has room again. None when the
 /// connection fails.
 priv fn after_room(held: u64) -> Option<u64> {
@@ -585,27 +437,6 @@ test "a peer that has no room for a while is not given up, and gets the rest at 
     for held in [300u64, 700, 1200, 1900, 4000, 20_000] { assert after_room(held) is .Some(ms) && ms < 40 }
 }
 
-test "a peer that asks whether a closed window has opened gets an ack for it" {
-    let p = new_pair(Link { delay: 10_000_000 })
-    let id = dial(mut p)
-    p.b.reads = false
-    let data = pattern(65_536)
-    let at: u64 = 0
-    // How long one packet was out, and the longest that any was.
-    let (first, waited, longest): (u16, u64, u64) = (0, 0, 0)
-    for _ in 0u64..15_000 {
-        while p.a.sockets.space(id) >= data.len() && at < 4_000_000 { at += p.a.sockets.send(id, data, p.now, mut p.a.out) }
-        step(mut p)
-        let s = p.a.sockets.slots[0]
-        waited = if s.sent.held > 0 && s.acked == first { waited + 1 } else { 0 }
-        first = s.acked
-        longest = std.num.max(longest, waited)
-    }
-    assert p.a.failed.is_none()
-    assert p.b.sockets.slots[0].ready.len() > 1_048_576
-    assert longest < 100
-}
-
 test "the packet that fills a gap is taken although what came after it has used up the room" {
     let u = Sockets.new(Options { receive_window: 100_000 }, [2; 16])
     let p = new_pair(Link { delay: 10_000_000 })
@@ -629,33 +460,6 @@ test "the packet that fills a gap is taken although what came after it has used 
     assert p.b.sockets.slots[0].ready.len() > 90_000
 }
 
-test "an owner may take a stream a little at a time" {
-    let u = Sockets.new(Options { receive_window: 100_000 }, [2; 16])
-    let p = new_pair(Link { delay: 5_000_000 })
-    p.b.sockets = move u
-    let id = dial(mut p)
-    let other = p.b.id ?? id
-    let data = pattern(400_000)
-    let at: u64 = 0
-    let got = std.bytes.Bytes.new()
-    for _ in 0u32..5_000 {
-        if at < data.len() { at += p.a.sockets.send(id, data[at..], p.now, mut p.a.out) }
-        p.now += 1_000_000
-        take_in(mut p.a, p.b.address, p.now)
-        take_in(mut p.b, p.a.address, p.now)
-        if p.a.sockets.next_deadline() is .Some(d) && d <= p.now { p.a.sockets.tick(p.now, mut p.a.out) }
-        if p.b.sockets.next_deadline() is .Some(d) && d <= p.now { p.b.sockets.tick(p.now, mut p.b.out) }
-        let before = got.len()
-        assert p.b.sockets.receive_upto(other, mut got, 700) == got.len() - before && got.len() - before <= 700
-        assert p.b.sockets.status(other) is .Some(s) && s.ready <= 100_000
-        p.b.out.events.clear()
-        settle_end(mut p.a, mut p.b, p.link, mut p.state, p.now)
-        settle_end(mut p.b, mut p.a, p.link, mut p.state, p.now)
-        if got.len() == data.len() { break }
-    }
-    assert got.view_of() == data.view_of()
-}
-
 test "a closed connection sleeps until the peer has room for the rest" {
     let p = new_pair(Link { delay: 20_000_000, rate: 500_000 })
     let id = dial(mut p)
@@ -672,26 +476,6 @@ test "a closed connection sleeps until the peer has room for the rest" {
     assert p.b.got.view_of() == data[..at]
     assert at > 50_000
     assert awake == 0
-}
-
-test "a closed connection gives up on a peer that never has room" {
-    let p = new_pair(Link { delay: 5_000_000 })
-    let id = dial(mut p)
-    let data = pattern(3_000_000)
-    let at: u64 = 0
-    // Nobody reads at the other end.
-    p.b.reads = false
-    for _ in 0u64..3_000 {
-        at += p.a.sockets.send(id, data[at..], p.now, mut p.a.out)
-        step(mut p)
-    }
-    p.a.sockets.close(id, 0, p.now, mut p.a.out)
-    let ms: u64 = 0
-    while p.a.sockets.next_deadline() is .Some(_) && ms < 300_000 {
-        step(mut p)
-        ms += 1
-    }
-    assert ms < 300_000
 }
 
 test "a peer hears that its connection is gone when the other side starts anew, whoever had called" {

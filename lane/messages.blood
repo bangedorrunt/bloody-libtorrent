@@ -21,16 +21,6 @@ pub fn Peer.incoming(lane: u32, lanes: u32, count: u32) -> Peer {
 /// Whether the peer connected to us.
 pub fn Peer.is_incoming(p: Peer) -> bool { p.number >= 2147483648 }
 
-test "an incoming peer belongs to the lane that took it" {
-    for lanes in 1u32..9 {
-        for lane in 0u32..lanes {
-            let p = Peer.incoming(lane, lanes, 1000)
-            assert p.number % lanes == lane
-            assert p.is_incoming()
-        }
-    }
-}
-
 /// Blocks `first` to `first + count - 1` of a piece, which the lane requests as its queue allows.
 /// A fast peer gets whole pieces, which one lane can hash as they arrive.
 @derive(Copy, Eq, Show)

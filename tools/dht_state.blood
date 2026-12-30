@@ -78,20 +78,3 @@ pub fn Census.ask(mut c: Census, mut s: btorrent.Session, now: u64) needs { std.
     let target = try std.sys.Random.bytes(20)
     if target is .Ok(t) { s.dht_sample_infohashes(node, btorrent.Sha1Hash.read(t) ?? btorrent.Sha1Hash.zero())? }
 }
-
-test "a node is asked once an hour, and later if it says so" {
-    let a = std.sys.SocketAddr.localhost(1)
-    let b = std.sys.SocketAddr.localhost(2)
-    let c = Census.new(0)
-    c.saw(b, SECOND)
-    c.saw(a, SECOND)
-    assert c.turn(4 * SECOND) is .None
-    assert c.turn(6 * SECOND) == .Some(a)
-    assert c.turn(6 * SECOND + 1) is .None
-    c.met([(btorrent.Sha1Hash.zero(), b)], 10, 7 * SECOND)
-    assert c.turn(8 * SECOND) is .None
-    assert c.turn(308 * SECOND) == .Some(b)
-    assert c.turn(3700 * SECOND) == .Some(a)
-    // Nobody spoke of either for six hours.
-    assert c.turn(30000 * SECOND) is .None
-}

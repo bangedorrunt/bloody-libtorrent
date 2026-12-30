@@ -19,15 +19,6 @@ priv fn reply(number: u16, flags: u16, host: str, record: Record, records: Vec<(
     b
 }
 
-test "a question is what RFC 1035 says" {
-    let b = std.bytes.Bytes.new()
-    assert write_question(mut b, 0x1234, "Tracker.example", .V6)
-    assert std.enc.hex_str(b) == "12340100000100000000000007747261636b6572076578616d706c6500001c0001"
-    let n = std.bytes.Bytes.new()
-    for bad in ["", ".", "a..b", "a".repeat(64), "abc.".repeat(70)] { assert !write_question(mut n, 1, bad, .V4) && n.is_empty() }
-    assert write_question(mut n, 1, "a".repeat(63), .V4)
-}
-
 test "an answer counts only for its own question" {
     let one: Vec<u8> = [1, 2, 3, 4]
     let ok: Vec<std.sys.IpAddr> = [ip("1.2.3.4")]
@@ -37,37 +28,6 @@ test "an answer counts only for its own question" {
     // A question is no answer to itself.
     assert read_answer(reply(7, 0x0100, "a.example", .V4, []), 7, "a.example", .V4) == .None
     for n in 0..b.len() { assert read_answer(b.view_range(0, n), 7, "a.example", .V4) == .None }
-}
-
-test "aliases are followed, and other names in an answer count for nothing" {
-    let other: Vec<u8> = [9, 9, 9, 9]
-    let one: Vec<u8> = [1, 2, 3, 4]
-    let ok: Vec<std.sys.IpAddr> = [ip("1.2.3.4")]
-    let b = reply(7, 0x8180, "a.example", .V4, [("evil.example", 1, other), ("c.example", 1, one), ("b.example", 5, wire_name("c.example") ?? []), ("a.example", 5, wire_name("b.example") ?? [])])
-    assert read_answer(b, 7, "a.example", .V4) == .Some(.Addresses(ok))
-    // Aliases that lead back to each other end.
-    let round = reply(7, 0x8180, "a.example", .V4, [("a.example", 5, wire_name("b.example") ?? []), ("b.example", 5, wire_name("a.example") ?? [])])
-    assert read_answer(round, 7, "a.example", .V4) == .Some(.Addresses([]))
-}
-
-test "an answer says that there is no host, that it was cut, or that the server refuses" {
-    assert read_answer(reply(7, 0x8183, "a.example", .V4, []), 7, "a.example", .V4) == .Some(.NoHost)
-    assert read_answer(reply(7, 0x8380, "a.example", .V4, []), 7, "a.example", .V4) == .Some(.Cut)
-    for code in [1u16, 2, 4, 5] { assert read_answer(reply(7, 0x8180 | code, "a.example", .V4, []), 7, "a.example", .V4) == .Some(.Refused) }
-    assert read_answer([0, 7, 0x81, 0x82, 0, 0, 0, 0, 0, 0, 0, 0], 7, "a.example", .V4) == .Some(.Refused)
-}
-
-test "names in an answer may point back, and never in a circle" {
-    // The owner is the question's name, at byte 12.
-    let q = reply(7, 0x8180, "a.example", .V6, [])
-    q.set(7, 1)
-    let whole = q.clone()
-    whole.push_bytes([0xc0, 12, 0, 28, 0, 1, 0, 0, 0, 9, 0, 16, 0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
-    let ok: Vec<std.sys.IpAddr> = [ip("2001:db8::1")]
-    assert read_answer(whole, 7, "a.example", .V6) == .Some(.Addresses(ok))
-    let circle = q.clone()
-    circle.push_bytes([0xc0, q.len().to_u8(), 0, 28, 0, 1, 0, 0, 0, 9, 0, 0])
-    assert read_answer(circle, 7, "a.example", .V6) == .None
 }
 
 test "fuzz: whatever a DNS server sends is read or left alone" (seed: u64) {

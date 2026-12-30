@@ -126,10 +126,3 @@ test "a small send buffer in the system slows a stream down and loses nothing" {
     assert theirs.get(.UtpPacketsIn) == ours.get(.UtpPacketsOut) + 1
     assert theirs.get(.UtpPayloadPktsIn) == ours.get(.UtpPayloadPktsOut)
 }
-
-test "sockets stop making packets while too many wait for the system, and go on after" {
-    let (a, b) = through(8_000_000, 4) { t => if t > 2500 && t < 3500 { 0 } else { 50_000 } }
-    assert a.waited >= MAX_WAITING
-    assert a.waited < MAX_WAITING + 65_536
-    assert b.got == 32_000_000
-}

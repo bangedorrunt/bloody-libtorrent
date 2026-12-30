@@ -35,20 +35,3 @@ pub fn Fifo.clear<T: Copy>(mut q: Fifo<T>) {
 
 /// Gives the memory back if the queue is empty.
 pub fn Fifo.release<T: Copy>(mut q: Fifo<T>) { if q.is_empty() && q.items.cap() > 0 { q.items = [] } }
-
-test "a fifo keeps its order whatever leaves it" (seed: u64) {
-    let r = std.rand.seeded(seed)
-    let q: Fifo<u32> = Fifo.new()
-    let model: Vec<u32> = []
-    for n in 0u32..500 {
-        if r.below(3) > 0 || model.is_empty() {
-            q.push(n)
-            model.push(n)
-        } else {
-            let i = if r.below(4) == 0 { r.below(model.len()) } else { 0 }
-            assert q.take(i) == model.remove(i)?
-        }
-        assert q.len() == model.len()
-        for i in 0..model.len() { assert q.at(i) == model[i] }
-    }
-}

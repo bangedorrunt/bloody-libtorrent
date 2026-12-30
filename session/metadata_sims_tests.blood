@@ -104,21 +104,15 @@ test "metadata comes from a peer in upload mode, once" {
     }
 }
 
-test "a torrent can be removed the moment its metadata is here" {
+test "a torrent can be removed and added again the moment its metadata is here" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let e = by_link(LinkCase { leave: true })?
         assert e.got == 1 && e.failed == 0 && e.torrents == 0
     }
-}
-
-test "a torrent can be removed and added again the moment its metadata is here, and then downloads" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let e = by_link(LinkCase { leave: true, readd: true })?
         assert e.got == 1 && e.failed == 0 && e.whole
     }
-}
-
-test "a torrent removed and added again in upload mode downloads nothing" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let e = by_link(LinkCase { leave: true, readd: true, upload_only: true })?
         assert e.got == 1 && e.failed == 0 && e.torrents == 1 && e.has_metadata && !e.whole && e.error is .None

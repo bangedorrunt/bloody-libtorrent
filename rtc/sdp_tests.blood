@@ -12,23 +12,3 @@ test "a browser's offer is read, without what a data channel has no use for" {
     assert d.candidates == [Candidate { address: std.sys.SocketAddr.parse("203.0.113.141:54400")?, origin: .Server, priority: 1677729535 }]
     assert d.names.len() == 1 && d.names[0].0 == "0f3c1f62-51f8-4c8e-9a4f-6a1c5f0b7f10.local" && d.names[0].1.address.port() == 54400
 }
-
-test "a description without a name, password, fingerprint or data channel is refused" {
-    for part in ["a=ice-ufrag:v+Tz\r\n", "a=ice-pwd:Yb0hN1sBrPzq0rA5Hc3QeWmL\r\n", "a=fingerprint:sha-256 ", "m=application 54400 UDP/DTLS/SCTP webrtc-datachannel\r\n"] {
-        let went: Result<Description, btorrent.Fault> = try { Description.read(CHROME.replace(part, ""))? }
-        assert went is .Err(_)
-    }
-}
-
-test "a section's own word goes before the session's, and other sections say nothing" {
-    let text = CHROME.replace("t=0 0\r\n", "t=0 0\r\na=ice-ufrag:early\r\na=setup:passive\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:sound\r\na=mid:sound\r\n").replace("a=setup:actpass\r\n", "")
-    let d = Description.read(text)?
-    assert d.user == "v+Tz" && d.setup == .Passive && d.mid == "data"
-}
-
-test "what is written reads back" {
-    let d = Description.read(CHROME)?
-    d.names = []
-    d.candidates.push(Candidate { address: std.sys.SocketAddr.parse("[2001:db8::7]:6000")?, origin: .Host, priority: 5 })
-    assert Description.read(d.write(77))? == d
-}

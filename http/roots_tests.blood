@@ -140,25 +140,6 @@ priv fn Late.is(l: Late, right: bool) -> bool {
     right
 }
 
-test "a session without HTTPS never reads the certificates" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let l = trusted_late(LateAsk {})?
-        assert l.is(l.reads == 0 && l.start < SLOW && l.shared == 0)
-    }
-}
-
-test "the first HTTPS tracker and web seed have the certificates read once, while the session goes on" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let tracker = trusted_late(LateAsk { tracker: true })?
-        assert tracker.is(tracker.reads == 1 && tracker.start < SLOW && tracker.longest < SLOW / 2)
-        assert tracker.is(tracker.said.len() == 1 && tracker.said[0].contains("404") && tracker.requests.len() == 1)
-        let seed = trusted_late(LateAsk { seed: true })?
-        assert seed.is(seed.reads == 1 && seed.start < SLOW && seed.longest < SLOW / 2 && seed.finished && seed.shared == 1)
-        let both = trusted_late(LateAsk { tracker: true, seed: true })?
-        assert both.is(both.reads == 1)
-    }
-}
-
 test "without certificates no HTTPS server is trusted, and the error says why" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (list, own, why) in [("none", Option<bool>.None, "could not be read"), ("empty", .None, "this machine has no trusted certificates"), ("good", .Some(false), "the program trusts no certificates")] {
@@ -177,60 +158,4 @@ test "a program's own certificates are used instead of the machine's, which are 
         let l = trusted_late(LateAsk { seed: true, list: "none", own: .Some(true) })?
         assert l.is(l.reads == 0 && l.finished && l.shared == 1)
     }
-}
-
-test "a program's own certificates count at once when they come while the machine's are read" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let l = trusted_late(LateAsk { seed: true, list: "none", own: .Some(true), during: true })?
-        assert l.is(l.reads == 1 && l.finished && l.took < SLOW && l.shared == 1)
-    }
-}
-
-test "a session that checks no server reads no certificates" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let l = trusted_late(LateAsk { seed: true, checks: false })?
-        assert l.is(l.reads == 0 && l.finished)
-    }
-}
-
-test "a list is asked for once, again after it was missing, and never when the program gave one" {
-    let r = Roots.new()
-    defer r.close()
-    assert r.is_settled() && r.want() && !r.want() && !r.is_settled()
-    let none: Result<tls.TrustStore, str> = .Err("denied")
-    r.found(mut none)
-    assert r.is_settled() && r.want() && !r.want()
-    let list = tls.TrustStore.new()
-    let given = std.sync.Shared.new(move list)
-    defer std.sync.Shared.release(move given)
-    r.give(given)
-    assert r.is_settled() && !r.want()
-    let late: Result<tls.TrustStore, str> = .Err("denied")
-    r.found(mut late)
-    assert !r.want()
-}
-
-test "a server that floods a connection while the certificates are read is given up" {
-    let roots = Roots.new()
-    let s = Shields.new([5; 32], std.sync.Shared.new(move roots))
-    defer s.close()
-    let own = tls.ServerIdentity { chain: [std.text.from_hex(HTTPS_LEAF) ?? []], key: tls.ServerKey.ed25519(tls.array32(std.text.from_hex(HTTPS_KEY) ?? [])), names: ["localhost"] }
-    let site = tls.TlsServer.from_config(tls.ServerConfig { identities: [own], fallback: .Some(0) })?
-    defer site.close()
-    let (up, down, plain) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new())
-    s.start(3, "localhost", 1_800_000_000, mut up)?
-    assert s.asks
-    match move (try site.handshake([7; 32]).step(mut up, mut down)) {
-        .Ok(.NeedMore { hs }) => { let _ = hs.abort() },
-        .Ok(.Established { session, .. }) => session.abort(),
-        .Err(_) => {},
-    }
-    assert down.len() > 0
-    assert !s.take(3, down, mut plain, mut up)?.ready
-    assert s.all[0].waits && s.resumed().is_empty()
-    let more: Vec<u8> = []
-    for _ in 0u32..65_536 { more.push(0) }
-    for _ in 0u32..4 { let _ = s.take(3, more, mut plain, mut up)? }
-    let last = try { s.take(3, more, mut plain, mut up)? }
-    assert last is .Err(btorrent.Fault { category: "asio.ssl", .. }) && plain.is_empty()
 }

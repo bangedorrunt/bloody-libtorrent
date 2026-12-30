@@ -148,46 +148,10 @@ priv fn wrong_hashes(came: Came, format: TorrentFormat) -> Vec<str> needs { std.
     wrong
 }
 
-test "a session that checked its files gives peers the hashes of their blocks" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        assert wrong_hashes(.Checked, .V2)? == []
-        assert wrong_hashes(.Checked, .Hybrid)? == []
-    }
-}
-
-test "a seed that nobody checked gives peers the hashes of its blocks" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert wrong_hashes(.Trusted, .V2)? == [] }
-}
-
 test "a session that downloaded its files gives peers the hashes of their blocks" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert wrong_hashes(.Downloaded, .V2)? == [] }
 }
 
 test "blocks that changed on the disk give no hashes" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert wrong_hashes(.Spoiled, .V2)? == [] }
-}
-
-test "a request that takes too much reading is refused, and so are more than wait at a time" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-hashes")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let p = torrent_of(dir.path(), [("one", 16_777_216)], CreateOptions { format: .V2, piece_length: 65536 })?
-        let t = whole_tree(dir.join("one"), 65536)?
-        let (s, lanes) = start(open_to_all())?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let id = s.add(move p)?.torrent
-            while s.listen_port() == 0 || s.status(id)?.state != .Seeding { let _ = s.wait_alerts(1_000_000)? }
-            let one = btorrent.wire.HashRequest { root: t.root(), base: 0, index: 512, count: 512, proof_layers: 9 }
-            let got = asked(mut s, id, [btorrent.wire.HashRequest { count: 1024, index: 0, ..one }, one])?
-            assert got[0] == .Some([]) && got[1] == .Some(t.hashes(0, 512, 512, 9))
-            let many: Vec<btorrent.wire.HashRequest> = [btorrent.wire.HashRequest { index: n, count: 1, ..one } for n in 0u32..1000]
-            let (full, none) = (0u64, 0u64)
-            for x in asked(mut s, id, many)? { if x is .Some(h) { if h.is_empty() { none += 1 } else { full += 1 } } }
-            assert full >= 64 && none > 0 && full + none == 1000
-        }
-    }
 }

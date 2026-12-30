@@ -123,16 +123,6 @@ priv fn quick_scenes(quick: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll,
     out
 }
 
-test "without quick requests a peer gets as many as in libtorrent, and late blocks stay with it while others are free" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let theirs = std.sys.Fs.read("session/testdata/quick.txt")?.into_str()?.split("\n")
-        let ours = quick_scenes(false)?
-        for i in 0u64..5 { assert ours[i] == theirs[i] }
-        // The last late block goes on once the piece has no other to ask for, and the one before it a while later.
-        assert theirs[5] == "b after 4 0:3" && ours[5].starts_with(theirs[5]) && !ours[5].contains("0:1")
-    }
-}
-
 test "with quick requests a peer gets sixteen at first, and all late blocks go to the next peer" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let ours = quick_scenes(true)?

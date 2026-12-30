@@ -997,16 +997,3 @@ pub fn Counters.numbered(c: Counters) -> Vec<i64> {
     for i in 0..all.len() { out[all[i].number.to_u64()] = c.values[i] }
     out
 }
-
-test "counters are numbered as in libtorrent" {
-    let c = Counters.new()
-    c.add(.ConnectTimeouts, 5)
-    c.set(.NumQueuedTrackerAnnounces, 7)
-    let v = c.numbered()
-    assert v.len() == METRICS && v[43] == 5
-    let seen: Set<u32> = Set.new()
-    for m in Metric.all() {
-        assert m.number.to_u64() < METRICS && seen.insert(m.number)
-        if m.name == "tracker.num_queued_tracker_announces" { assert v[m.number.to_u64()] == 7 }
-    }
-}

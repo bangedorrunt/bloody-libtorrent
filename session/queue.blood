@@ -96,82 +96,77 @@ pub fn AlertQueue.take(mut q: AlertQueue) -> Vec<btorrent.Posted> {
 
 priv const ONE: btorrent.TorrentId = btorrent.TorrentId { number: 1 }
 
-test "a full queue drops alerts and says so" {
-    let q = AlertQueue.new(-1, 500)
-    for i in 0u32..600 { q.post(.PieceFinished { torrent: ONE, piece: i }) }
-    assert q.take().len() == 501
-    assert q.is_empty()
-    q.configure(-1, 200)
-    for i in 0u32..600 { q.post(.PieceFinished { torrent: ONE, piece: i }) }
-    assert q.take().len() == 201
-}
-
-test "a queue as large as it can be drops nothing" {
-    let q = AlertQueue.new(-1, 2147483647)
-    for i in 0u32..600 { q.post(.PieceFinished { torrent: ONE, piece: i }) }
-    for _ in 0u32..600 { q.post(.TorrentRemoved { torrent: ONE, info_hash: .V1(btorrent.Sha1Hash.zero()) }) }
-    assert q.take().len() == 1200
-}
-
-test "a critical alert fits in a queue that is full for others" {
-    let q = AlertQueue.new(-1, 100)
-    let fault = btorrent.Fault.of(.NoError)
-    for i in 0u32..200 { q.post(.PieceFinished { torrent: ONE, piece: i }) }
-    for i in 0u32..300 { q.post(.FileRenameFailed { torrent: ONE, file: i, error: fault.clone() }) }
-    assert q.take().len() == 301
-}
-
-test "the mask decides which alerts get through" {
-    let q = AlertQueue.new(-1, 100)
-    let paused: btorrent.Alert = .TorrentPaused { torrent: ONE }
-    assert q.wants(paused.category())
-    q.configure(0, 100)
-    assert !q.wants(paused.category())
-    q.post(move paused)
-    assert q.is_empty()
-    q.answer(.TorrentPaused { torrent: ONE })
-    assert !q.is_empty()
-}
-
-test "every part of a program can hear every alert" {
-    let q = AlertQueue.new(-1, 100)
-    let heard = [0u64; 3]
-    for (more, all) in [(53u32, 53u64), (17, 70)] {
-        for i in 0u32..more { q.post(.PieceFinished { torrent: ONE, piece: i }) }
-        let got = q.take()
-        for part in 0u64..3 { for a in got { if a.alert is .PieceFinished { .. } { heard[part] += 1 } } }
-        assert heard == [all, all, all]
+test "the queue keeps the alerts that fit, says which it dropped, and tells everybody who listens" {
+    {
+        let q = AlertQueue.new(-1, 500)
+        for i in 0u32..600 { q.post(.PieceFinished { torrent: ONE, piece: i }) }
+        assert q.take().len() == 501
+        assert q.is_empty()
+        q.configure(-1, 200)
+        for i in 0u32..600 { q.post(.PieceFinished { torrent: ONE, piece: i }) }
+        assert q.take().len() == 201
     }
-}
-
-test "taking from an empty queue gives nothing" {
-    let q = AlertQueue.new(-1, 100)
-    assert q.take().is_empty()
-}
-
-test "the last alert names the kinds that were dropped" {
-    let q = AlertQueue.new(-1, 1)
-    for _ in 0u32..3 { q.post(.TorrentFinished { torrent: ONE }) }
-    let got = q.take()
-    assert got.len() == 3
-    assert match got[2].alert { .AlertsDropped { dropped } => dropped.len() == 1 && dropped[0] == 26, _ => false }
-    assert q.take().is_empty()
-}
-
-test "an alert keeps the time and the torrent it came from" {
-    let q = AlertQueue.new(-1, 100)
-    let hash: btorrent.InfoHash = .V1(btorrent.Sha1Hash { bytes: [7; 20] })
-    q.post(.TorrentPaused { torrent: ONE })
-    q.clock(50)
-    q.clock(60)
-    q.post(.TorrentResumed { torrent: ONE })
-    q.label(ONE, "gone", hash)
-    q.rest()
-    q.post(.TorrentChecked { torrent: btorrent.TorrentId { number: 2 } })
-    q.clock(70)
-    let got = q.take()
-    assert got.len() == 3
-    assert got[0].at == 50 && got[1].at == 60 && got[2].at == 70
-    assert got[0].name == "gone" && got[1].name == "gone" && got[2].name.is_empty()
-    assert got[1].message() == "070707 resumed"
+    {
+        let q = AlertQueue.new(-1, 2147483647)
+        for i in 0u32..600 { q.post(.PieceFinished { torrent: ONE, piece: i }) }
+        for _ in 0u32..600 { q.post(.TorrentRemoved { torrent: ONE, info_hash: .V1(btorrent.Sha1Hash.zero()) }) }
+        assert q.take().len() == 1200
+    }
+    {
+        let q = AlertQueue.new(-1, 100)
+        let fault = btorrent.Fault.of(.NoError)
+        for i in 0u32..200 { q.post(.PieceFinished { torrent: ONE, piece: i }) }
+        for i in 0u32..300 { q.post(.FileRenameFailed { torrent: ONE, file: i, error: fault.clone() }) }
+        assert q.take().len() == 301
+    }
+    {
+        let q = AlertQueue.new(-1, 100)
+        let paused: btorrent.Alert = .TorrentPaused { torrent: ONE }
+        assert q.wants(paused.category())
+        q.configure(0, 100)
+        assert !q.wants(paused.category())
+        q.post(move paused)
+        assert q.is_empty()
+        q.answer(.TorrentPaused { torrent: ONE })
+        assert !q.is_empty()
+    }
+    {
+        let q = AlertQueue.new(-1, 100)
+        let heard = [0u64; 3]
+        for (more, all) in [(53u32, 53u64), (17, 70)] {
+            for i in 0u32..more { q.post(.PieceFinished { torrent: ONE, piece: i }) }
+            let got = q.take()
+            for part in 0u64..3 { for a in got { if a.alert is .PieceFinished { .. } { heard[part] += 1 } } }
+            assert heard == [all, all, all]
+        }
+    }
+    {
+        let q = AlertQueue.new(-1, 100)
+        assert q.take().is_empty()
+    }
+    {
+        let q = AlertQueue.new(-1, 1)
+        for _ in 0u32..3 { q.post(.TorrentFinished { torrent: ONE }) }
+        let got = q.take()
+        assert got.len() == 3
+        assert match got[2].alert { .AlertsDropped { dropped } => dropped.len() == 1 && dropped[0] == 26, _ => false }
+        assert q.take().is_empty()
+    }
+    {
+        let q = AlertQueue.new(-1, 100)
+        let hash: btorrent.InfoHash = .V1(btorrent.Sha1Hash { bytes: [7; 20] })
+        q.post(.TorrentPaused { torrent: ONE })
+        q.clock(50)
+        q.clock(60)
+        q.post(.TorrentResumed { torrent: ONE })
+        q.label(ONE, "gone", hash)
+        q.rest()
+        q.post(.TorrentChecked { torrent: btorrent.TorrentId { number: 2 } })
+        q.clock(70)
+        let got = q.take()
+        assert got.len() == 3
+        assert got[0].at == 50 && got[1].at == 60 && got[2].at == 70
+        assert got[0].name == "gone" && got[1].name == "gone" && got[2].name.is_empty()
+        assert got[1].message() == "070707 resumed"
+    }
 }

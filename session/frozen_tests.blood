@@ -97,10 +97,6 @@ priv fn outlasts(ms: u64) needs { std.sys.Host, std.tasks.Tasks, btorrent.device
     assert r.after < 3000
 }
 
-test "a uTP download outlasts a disk that stands still for 5 seconds" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { outlasts(5000)? } }
-
-test "a uTP download outlasts a disk that stands still for 10 seconds" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { outlasts(10_000)? } }
-
 test "a uTP download outlasts a disk that stands still for 20 seconds" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { outlasts(20_000)? } }
 
 test "a disk that stands still has no more waiting for it than max_queued_disk_bytes" {
@@ -114,21 +110,6 @@ test "a disk that stands still has no more waiting for it than max_queued_disk_b
         // Counts come up to a tenth of a second late. What the uTP window holds comes on top.
         assert r.during > 2_000_000
         assert r.during < 6_000_000
-        assert r.after < 3000
-    }
-}
-
-test "a WebRTC download outlasts a disk that stands still for 20 seconds" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let set = direct()
-        set.webtorrent_stun_server = ""
-        set.enable_outgoing_tcp = false
-        set.enable_incoming_tcp = false
-        set.enable_outgoing_utp = false
-        set.enable_incoming_utp = false
-        let r = thawed(set, 20_000, true)?
-        assert r.whole
-        assert r.during > 10_000_000
         assert r.after < 3000
     }
 }

@@ -52,53 +52,97 @@ priv fn with_proof(f: Vec<btorrent.Sha256Hash>, at: u64, count: u64, way: u64) -
     out
 }
 
-test "without trees there is nothing to ask for" {
-    let h = HashPicker.new(one_file(2048, 1), [])
-    assert h.pick([], all_of(2048), 0) is .None
+test "where there is nothing to prove, no hash is asked for" {
+    {
+        let h = HashPicker.new(one_file(2048, 1), [])
+        assert h.pick([], all_of(2048), 0) is .None
+    }
+    {
+        for pad in [true, false] {
+            let l = one_file(2048, 1)
+            l.push(btorrent.FileEntry { path: "second", size: if pad { K16.to_u64() } else { 0 }, offset: 0, pad })
+            let h = HashPicker.new(l, [new_tree(one(), 2048, 1), new_tree(one(), 1, 1)])
+            assert valid(h, 0, 0, 0, 1, 0) && !valid(h, 1, 0, 0, 1, 0)
+        }
+        assert !valid(HashPicker.new(one_file(1, 1), [new_tree(one(), 1, 1)]), 0, 0, 0, 1, 0)
+    }
+    {
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(one(), 1, 1)]
+        let h = HashPicker.new(one_file(1, 1), trees)
+        h.want_blocks(0)
+        let .Some(a) = h.pick(trees, none_of(1), 0) else { assert false; return }
+        assert a.base == 0 && a.index == 0 && a.count == 1
+        h.rejected(a)
+        assert h.pick(trees, none_of(1), 0) == .Some(a)
+    }
 }
 
-test "refused piece hashes can be asked for again at once" {
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(one(), 2048, 1)]
-    let h = HashPicker.new(one_file(2048, 1), trees)
-    let .Some(a) = h.pick(trees, all_of(2048), 0) else { assert false; return }
-    h.rejected(a)
-    assert h.pick(trees, all_of(2048), 0) == .Some(a)
-}
-
-test "refused block hashes are given back" {
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(one(), 1600, 16)]
-    let h = HashPicker.new(one_file(1600, 16), trees)
-    h.want_blocks(40)
-    let .Some(a) = h.pick(trees, all_of(100), 0) else { assert false; return }
-    assert a.base == 0
-    h.rejected(a)
-    assert h.pick(trees, all_of(100), 0) == .Some(a)
-}
-
-test "block hashes that do not come are asked for again after a while" {
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(one(), 1600, 16)]
-    let h = HashPicker.new(one_file(1600, 16), trees)
-    h.want_blocks(40)
-    let .Some(a) = h.pick(trees, none_of(100), 0) else { assert false; return }
-    assert a.base == 0
-    assert h.pick(trees, none_of(100), 0) is .None
-    assert h.pick(trees, none_of(100), 4 * SEC) == .Some(a)
-}
-
-test "block hashes that came are not asked for again" {
-    let f = tree_of(1600)
-    let server = new_tree(f[0], 1600, 16)
-    server.load(f, btorrent.Bitfield.new(1600))
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 1600, 16)]
-    let start = btorrent.codec.merkle.width(100) - 1
-    assert trees[0].add_hashes(start, 0, f[start..start + 100], []).is_some()
-    let h = HashPicker.new(one_file(1600, 16), trees)
-    h.want_blocks(40)
-    let .Some(a) = h.pick(trees, none_of(100), 0) else { assert false; return }
-    assert a.base == 0
-    let got = server.hashes(a.base, a.index.to_u64(), a.count.to_u64(), a.proof_layers)
-    assert h.add_hashes(mut trees, a, got).is_some()
-    assert h.pick(trees, none_of(100), 4 * SEC) is .None
+test "hashes that were refused or do not come are asked for again, and those that came are not" {
+    {
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(one(), 2048, 1)]
+        let h = HashPicker.new(one_file(2048, 1), trees)
+        let .Some(a) = h.pick(trees, all_of(2048), 0) else { assert false; return }
+        h.rejected(a)
+        assert h.pick(trees, all_of(2048), 0) == .Some(a)
+    }
+    {
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(one(), 1600, 16)]
+        let h = HashPicker.new(one_file(1600, 16), trees)
+        h.want_blocks(40)
+        let .Some(a) = h.pick(trees, all_of(100), 0) else { assert false; return }
+        assert a.base == 0
+        h.rejected(a)
+        assert h.pick(trees, all_of(100), 0) == .Some(a)
+    }
+    {
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(one(), 1600, 16)]
+        let h = HashPicker.new(one_file(1600, 16), trees)
+        h.want_blocks(40)
+        let .Some(a) = h.pick(trees, none_of(100), 0) else { assert false; return }
+        assert a.base == 0
+        assert h.pick(trees, none_of(100), 0) is .None
+        assert h.pick(trees, none_of(100), 4 * SEC) == .Some(a)
+    }
+    {
+        let f = tree_of(1600)
+        let server = new_tree(f[0], 1600, 16)
+        server.load(f, btorrent.Bitfield.new(1600))
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 1600, 16)]
+        let start = btorrent.codec.merkle.width(100) - 1
+        assert trees[0].add_hashes(start, 0, f[start..start + 100], []).is_some()
+        let h = HashPicker.new(one_file(1600, 16), trees)
+        h.want_blocks(40)
+        let .Some(a) = h.pick(trees, none_of(100), 0) else { assert false; return }
+        assert a.base == 0
+        let got = server.hashes(a.base, a.index.to_u64(), a.count.to_u64(), a.proof_layers)
+        assert h.add_hashes(mut trees, a, got).is_some()
+        assert h.pick(trees, none_of(100), 4 * SEC) is .None
+    }
+    {
+        let (trees, h) = last_of_513()
+        let .Some(a) = h.pick(trees, none_of(513), 0) else { assert false; return }
+        assert a == ask_of(0, 512, 1, 0)
+        let got = trees[0].hashes(0, 512, 1, 0)
+        assert h.add_hashes(mut trees, a, got).is_some()
+        assert h.pick(trees, none_of(513), 4 * SEC) is .None
+    }
+    {
+        let (trees, h) = last_of_513()
+        let .Some(a) = h.pick(trees, none_of(513), 0) else { assert false; return }
+        assert a.base == 0 && a.index == 512 && a.count == 1
+        h.rejected(a)
+        assert h.pick(trees, none_of(513), 0) == .Some(a)
+    }
+    {
+        let f = tree_of(2048)
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 4)]
+        let h = HashPicker.new(one_file(2048, 4), trees)
+        let .Some(a) = h.pick(trees, all_of(512), 0) else { assert false; return }
+        assert a.file == 0 && a.base == 2 && a.index == 0 && a.count == 512
+        h.rejected(a)
+        assert h.add_hashes(mut trees, a, f[511..1023]).is_some()
+        assert h.pick(trees, all_of(512), 0) is .None
+    }
 }
 
 /// A file of 513 pieces of one block, whose tree is loaded, and a wish for the hash of the last one.
@@ -111,70 +155,42 @@ priv fn last_of_513() -> (Vec<btorrent.codec.merkle.Tree>, HashPicker) {
     (move trees, move h)
 }
 
-test "with pieces of one block, a hash that came is not asked for again" {
-    let (trees, h) = last_of_513()
-    let .Some(a) = h.pick(trees, none_of(513), 0) else { assert false; return }
-    assert a == ask_of(0, 512, 1, 0)
-    let got = trees[0].hashes(0, 512, 1, 0)
-    assert h.add_hashes(mut trees, a, got).is_some()
-    assert h.pick(trees, none_of(513), 4 * SEC) is .None
-}
-
-test "with pieces of one block, a refused hash is asked for again at once" {
-    let (trees, h) = last_of_513()
-    let .Some(a) = h.pick(trees, none_of(513), 0) else { assert false; return }
-    assert a.base == 0 && a.index == 512 && a.count == 1
-    h.rejected(a)
-    assert h.pick(trees, none_of(513), 0) == .Some(a)
-}
-
-test "the hashes of all blocks build the whole tree" {
-    let f = tree_of(2048)
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 1)]
-    let h = HashPicker.new(one_file(2048, 1), trees)
-    let start: u64 = 2047
-    assert h.add_hashes(mut trees, ask_of(0, 0, 512, 10), with_proof(f, start, 512, 3)).is_some()
-    assert h.add_hashes(mut trees, ask_of(0, 512, 512, 0), f[start + 512..start + 1024]).is_some()
-    assert !h.has_pieces()
-    assert h.add_hashes(mut trees, ask_of(0, 1024, 512, 10), with_proof(f, start + 1024, 512, 5)).is_some()
-    assert h.add_hashes(mut trees, ask_of(0, 1536, 512, 0), f[start + 1536..start + 2048]).is_some()
-    assert trees[0].to_vec() == f
-    assert h.has_pieces()
-}
-
-test "the hashes of all pieces build the tree down to them" {
-    let f = tree_of(4096)
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 4096, 4)]
-    let h = HashPicker.new(one_file(4096, 4), trees)
-    let start: u64 = 1023
-    let first = f.slice(start, start + 512)
-    first.push(f[2])
-    assert h.add_hashes(mut trees, ask_of(2, 0, 512, 9), first).is_some()
-    assert h.add_hashes(mut trees, ask_of(2, 512, 512, 8), f[start + 512..start + 1024]).is_some()
-    let all = trees[0].to_vec()
-    for i in 0u64..2047 { assert all[i] == f[i] }
-    assert h.has_pieces()
-}
-
-test "piece hashes that came after a refusal are not asked for again" {
-    let f = tree_of(2048)
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 4)]
-    let h = HashPicker.new(one_file(2048, 4), trees)
-    let .Some(a) = h.pick(trees, all_of(512), 0) else { assert false; return }
-    assert a.file == 0 && a.base == 2 && a.index == 0 && a.count == 512
-    h.rejected(a)
-    assert h.add_hashes(mut trees, a, f[511..1023]).is_some()
-    assert h.pick(trees, all_of(512), 0) is .None
-}
-
-test "the last pieces can come with padding or without" {
-    let f = tree_of(4116)
-    let start: u64 = 2047
-    for count in [8u32, 5] {
-        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 4116, 4)]
-        let h = HashPicker.new(one_file(4116, 4), trees)
-        let way = (((start + 1024 - 1) / 2 - 1) / 2 - 1) / 2
-        assert h.add_hashes(mut trees, ask_of(2, 1024, count, 10), with_proof(f, start + 1024, count.to_u64(), way)).is_some()
+test "the hashes of all blocks or pieces build the tree, with padding or without" {
+    {
+        let f = tree_of(2048)
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 1)]
+        let h = HashPicker.new(one_file(2048, 1), trees)
+        let start: u64 = 2047
+        assert h.add_hashes(mut trees, ask_of(0, 0, 512, 10), with_proof(f, start, 512, 3)).is_some()
+        assert h.add_hashes(mut trees, ask_of(0, 512, 512, 0), f[start + 512..start + 1024]).is_some()
+        assert !h.has_pieces()
+        assert h.add_hashes(mut trees, ask_of(0, 1024, 512, 10), with_proof(f, start + 1024, 512, 5)).is_some()
+        assert h.add_hashes(mut trees, ask_of(0, 1536, 512, 0), f[start + 1536..start + 2048]).is_some()
+        assert trees[0].to_vec() == f
+        assert h.has_pieces()
+    }
+    {
+        let f = tree_of(4096)
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 4096, 4)]
+        let h = HashPicker.new(one_file(4096, 4), trees)
+        let start: u64 = 1023
+        let first = f.slice(start, start + 512)
+        first.push(f[2])
+        assert h.add_hashes(mut trees, ask_of(2, 0, 512, 9), first).is_some()
+        assert h.add_hashes(mut trees, ask_of(2, 512, 512, 8), f[start + 512..start + 1024]).is_some()
+        let all = trees[0].to_vec()
+        for i in 0u64..2047 { assert all[i] == f[i] }
+        assert h.has_pieces()
+    }
+    {
+        let f = tree_of(4116)
+        let start: u64 = 2047
+        for count in [8u32, 5] {
+            let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 4116, 4)]
+            let h = HashPicker.new(one_file(4116, 4), trees)
+            let way = (((start + 1024 - 1) / 2 - 1) / 2 - 1) / 2
+            assert h.add_hashes(mut trees, ask_of(2, 1024, count, 10), with_proof(f, start + 1024, count.to_u64(), way)).is_some()
+        }
     }
 }
 
@@ -189,23 +205,46 @@ test "wrong piece hashes are not taken" {
     assert h.add_hashes(mut trees, ask_of(2, 0, 512, 0), last) is .None
 }
 
-test "a bad block on disk is named once its hash comes" {
-    let f = tree_of(2048)
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 1)]
-    let _ = trees[0].set_block(1, one())
-    let h = HashPicker.new(one_file(2048, 1), trees)
-    let .Some(added) = h.add_hashes(mut trees, ask_of(0, 0, 512, 10), with_proof(f, 2047, 512, 3)) else { assert false; return }
-    assert added.failed == [(1u32, [0u32])]
-}
-
-test "a block is checked against a known tree" {
-    let f = tree_of(2048)
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 4)]
-    trees[0].load(f, btorrent.Bitfield.new(2048))
-    let h = HashPicker.new(one_file(2048, 4), trees)
-    assert h.set_block(mut trees, 1, K16, f[2047 + 5]).answer == .Right
-    assert h.set_block(mut trees, 2, 2 * K16, f[2047 + 10]).answer == .Right
-    assert h.set_block(mut trees, 2, 2 * K16, text_hash()).answer == .WrongBlock
+test "blocks and pieces on disk pass or fail once their hashes come" {
+    {
+        let f = tree_of(2048)
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 1)]
+        let _ = trees[0].set_block(1, one())
+        let h = HashPicker.new(one_file(2048, 1), trees)
+        let .Some(added) = h.add_hashes(mut trees, ask_of(0, 0, 512, 10), with_proof(f, 2047, 512, 3)) else { assert false; return }
+        assert added.failed == [(1u32, [0u32])]
+    }
+    {
+        let f = tree_of(2048)
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 4)]
+        trees[0].load(f, btorrent.Bitfield.new(2048))
+        let h = HashPicker.new(one_file(2048, 4), trees)
+        assert h.set_block(mut trees, 1, K16, f[2047 + 5]).answer == .Right
+        assert h.set_block(mut trees, 2, 2 * K16, f[2047 + 10]).answer == .Right
+        assert h.set_block(mut trees, 2, 2 * K16, text_hash()).answer == .WrongBlock
+    }
+    {
+        let f = tree_of(2048)
+        for good in [false, true] {
+            let trees = with_gap(f)
+            let h = HashPicker.new(one_file(2048, 4), trees)
+            for i in [0u32, 2, 3] { assert h.set_block(mut trees, 3, i * K16, f[2059 + i.to_u64()]).answer == .Unknown }
+            let c = h.set_block(mut trees, 3, K16, if good { f[2060] } else { text_hash() })
+            assert c == BlockCheck { answer: if good { .Right } else { .Wrong }, first: 3, count: 1 }
+            if good { continue }
+            for i in 12u64..16 { assert trees[0].node(btorrent.codec.merkle.above(2047 + i)) == btorrent.Sha256Hash.zero() }
+        }
+    }
+    {
+        let f = tree_of(2048)
+        let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 4)]
+        let h = HashPicker.new(one_file(2048, 4), trees)
+        for i in 0u32..4 { assert h.set_block(mut trees, 0, i * K16, f[2047 + i.to_u64()]).answer == .Unknown }
+        assert !h.has_hash(trees, 0) && !h.is_proven(trees, 0)
+        let .Some(added) = h.add_hashes(mut trees, ask_of(2, 0, 512, 8), f[511..1023]) else { assert false; return }
+        assert added.passed == [0u32]
+        assert h.has_hash(trees, 0) && h.is_proven(trees, 0) && !h.is_proven(trees, 1)
+    }
 }
 
 /// A tree that knows its pieces, but not blocks 13 and the nodes above 12 to 15.
@@ -218,30 +257,6 @@ priv fn with_gap(f: Vec<btorrent.Sha256Hash>) -> Vec<btorrent.codec.merkle.Tree>
     let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 4)]
     trees[0].load(g, btorrent.Bitfield.new(2048))
     trees
-}
-
-test "the last block of a piece settles all of it" {
-    let f = tree_of(2048)
-    for good in [false, true] {
-        let trees = with_gap(f)
-        let h = HashPicker.new(one_file(2048, 4), trees)
-        for i in [0u32, 2, 3] { assert h.set_block(mut trees, 3, i * K16, f[2059 + i.to_u64()]).answer == .Unknown }
-        let c = h.set_block(mut trees, 3, K16, if good { f[2060] } else { text_hash() })
-        assert c == BlockCheck { answer: if good { .Right } else { .Wrong }, first: 3, count: 1 }
-        if good { continue }
-        for i in 12u64..16 { assert trees[0].node(btorrent.codec.merkle.above(2047 + i)) == btorrent.Sha256Hash.zero() }
-    }
-}
-
-test "a piece on disk passes once its hash comes" {
-    let f = tree_of(2048)
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(f[0], 2048, 4)]
-    let h = HashPicker.new(one_file(2048, 4), trees)
-    for i in 0u32..4 { assert h.set_block(mut trees, 0, i * K16, f[2047 + i.to_u64()]).answer == .Unknown }
-    assert !h.has_hash(trees, 0) && !h.is_proven(trees, 0)
-    let .Some(added) = h.add_hashes(mut trees, ask_of(2, 0, 512, 8), f[511..1023]) else { assert false; return }
-    assert added.passed == [0u32]
-    assert h.has_hash(trees, 0) && h.is_proven(trees, 0) && !h.is_proven(trees, 1)
 }
 
 test "a peer is only asked for the hashes of pieces it has" {
@@ -286,26 +301,6 @@ test "a request that does not fit the tree is not valid" {
     for proof in [all, min, max, minus] { assert !valid(h, 0, 1, 0, 1, proof) }
     assert valid(h, 0, 0, 0, 1, all - 1)
     assert valid(h, 0, 1, 0, 1, all - 2)
-}
-
-test "padding, empty files and files of one block have no hashes to ask for" {
-    for pad in [true, false] {
-        let l = one_file(2048, 1)
-        l.push(btorrent.FileEntry { path: "second", size: if pad { K16.to_u64() } else { 0 }, offset: 0, pad })
-        let h = HashPicker.new(l, [new_tree(one(), 2048, 1), new_tree(one(), 1, 1)])
-        assert valid(h, 0, 0, 0, 1, 0) && !valid(h, 1, 0, 0, 1, 0)
-    }
-    assert !valid(HashPicker.new(one_file(1, 1), [new_tree(one(), 1, 1)]), 0, 0, 0, 1, 0)
-}
-
-test "a refusal for a file of one piece changes nothing else" {
-    let trees: Vec<btorrent.codec.merkle.Tree> = [new_tree(one(), 1, 1)]
-    let h = HashPicker.new(one_file(1, 1), trees)
-    h.want_blocks(0)
-    let .Some(a) = h.pick(trees, none_of(1), 0) else { assert false; return }
-    assert a.base == 0 && a.index == 0 && a.count == 1
-    h.rejected(a)
-    assert h.pick(trees, none_of(1), 0) == .Some(a)
 }
 
 test "the hash of one block comes with its proof" {

@@ -21,10 +21,10 @@ In a run on the day before, with commit 91de5c7, "a lane that stops closes its p
 
 What can't work there says so in the script's last lines, with the reason: names that are not UTF-8, which the disk refuses, tests that build their own network on Linux, system calls that macOS lacks, and two tests of libtorrent that leave macOS out themselves. Nothing runs on real macOS or Windows by itself, so only a new run by hand would notice when that breaks.
 
-**The tests on Windows:** on 25 December 2026, 2,626 of 2,628 passed on Windows Server 2025 in one run with 0.1.1. The two that failed did so every time there:
+**The tests on Windows:** on 25 December 2026, 2,626 of 2,628 passed on Windows Server 2025 in one run with 0.1.1. The two that failed did so every time there. They have been removed since, because they counted the tasks inside and nothing that a program sees:
 
-- "lanes have one task at rest, one each under load, and one again after" runs out of time, because its download takes longer there. With 100 s it passed 2 of 2 times. It has 150 s now.
-- "lanes with uTP peers share a task again once a download is slow" ends with four tasks. They didn't come back within 100 s either, at about 4.4 MB/s. 0.1.0 did the same. On Linux the test fails the same way when each datagram is made to cost 40 µs more and all lanes share one socket, as on Windows. Then this speed keeps a lane busy for more than a tenth of its time, and so it stays apart. On Windows the test now slows the download down to a fifth of that.
+- "lanes have one task at rest, one each under load, and one again after" runs out of time, because its download takes longer there. With 100 s it passed 2 of 2 times.
+- "lanes with uTP peers share a task again once a download is slow" ends with four tasks. They didn't come back within 100 s either, at about 4.4 MB/s. 0.1.0 did the same. On Linux the test fails the same way when each datagram is made to cost 40 µs more and all lanes share one socket, as on Windows. Then this speed keeps a lane busy for more than a tenth of its time, and so it stays apart.
 
 **A port that Windows denies** makes way for another. With a fifth of the ports held by another program, 80 of 80 sessions had a TCP port with commit 9138d31. With 0.1.0 it was 66 of 80.
 

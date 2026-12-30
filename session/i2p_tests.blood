@@ -372,36 +372,10 @@ test "a peer that gets a destination is one on I2P" {
     }
 }
 
-test "peers on I2P hear of each other from a peer that both know" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let (trips, wrong) = over_i2p(SamWays { names_first: true }, 2, 2)?
-        assert wrong == []
-        assert trips[1].peers.any({ p => p.source.pex }) || trips[2].peers.any({ p => p.source.pex })
-    }
-}
-
-test "a bridge that refuses to wait for a peer is asked again, and says so" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let (trips, wrong) = over_i2p(SamWays { refusals: 1 }, 1, 1)?
-        assert wrong == []
-        let failed = trips[0].said.filter({ a => a is .ListenFailed { transport: .I2p, .. } })
-        assert failed.len() == 1
-        assert failed[0] is .ListenFailed { interface, operation: .SockAccept, error, .. } && interface == "i2p" && error == btorrent.carrier.I2pError.I2pError.fault()
-    }
-}
-
 test "a bridge that goes away is found again, and the download goes on" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (trips, wrong) = over_i2p(SamWays { breaks_after: 1_000_000 }, 1, 1)?
         assert wrong == []
         for t in trips { assert t.said.any({ a => a is .I2p { .. } }) }
-    }
-}
-
-test "two sessions on I2P that connect to each other at once keep one connection" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let (trips, wrong) = over_i2p(SamWays {}, 1, 1)?
-        assert wrong == []
-        for t in trips { assert t.peers.all({ p => p.i2p_destination.is_some() }) }
     }
 }

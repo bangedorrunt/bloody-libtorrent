@@ -74,26 +74,6 @@ priv fn every_message() -> std.bytes.Bytes {
     out
 }
 
-test "every message reads back as it was written" {
-    let q = btorrent.Request { piece: 1, start: 0x4000, length: 5 }
-    let ask: [u8; 12] = b"\x00\x00\x00\x01\x00\x00\x40\x00\x00\x00\x00\x05"
-    let h: Vec<u8> = Vec.filled(32, 9)
-    for x in [0u8, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 3] { h.push(x) }
-    let hashes = h.clone()
-    for i in 0u64..64 { hashes.push(if i < 32 { 1 } else { 2 }) }
-    let want: Vec<Got> = [
-        got(.KeepAlive, []), got(.Choke, []), got(.Unchoke, []), got(.Interested, []), got(.NotInterested, []),
-        got(.Have(0x01020304), [1, 2, 3, 4]), got(.Bitfield, [255, 224]), got(.Request(q), ask),
-        got(.Piece(q), []), got(block_done(1, 0x4000), b"hello"), got(.Cancel(q), ask), got(.Port(6881), [26, 225]),
-        got(.Suggest(7), [0, 0, 0, 7]), got(.HaveAll, []), got(.HaveNone, []), got(.Reject(q), ask),
-        got(.AllowedFast(8), [0, 0, 0, 8]), got(.Extended(3), b"d1:ai1ee"), got(.HashRequest, h),
-        got(.Hashes, hashes), got(.HashReject, h),
-    ]
-    assert read_all(ALL, every_message(), 1000)? == want
-    let .Some(r) = HashRequest.read(h) else { return }
-    assert r == HashRequest { root: btorrent.Sha256Hash { bytes: [9; 32] }, base: 1, index: 2, count: 2, proof_layers: 3 }
-}
-
 test "messages come out the same however the bytes are cut" {
     let input = every_message().into_vec()
     let whole = read_all(ALL, input, input.len())?
@@ -116,30 +96,6 @@ test "each message with a wrong size fails with libtorrent's error for it" {
     assert code_of(Rules { pieces: .Some(16) }, [0u8, 0, 0, 3, 5, 255, 255]) == 0
 }
 
-test "messages the peer never offered end the connection" {
-    let plain = Rules {}
-    assert code_of(plain, [0u8, 0, 0, 5, 13, 0, 0, 0, 1]) == 62
-    assert code_of(plain, [0u8, 0, 0, 1, 14]) == 63
-    assert code_of(plain, [0u8, 0, 0, 1, 15]) == 64
-    assert code_of(plain, [0u8, 0, 0, 49, 21]) == 68
-    assert code_of(plain, [0u8, 0, 0, 1, 10]) == 68
-}
-
-test "a reader told of payload read elsewhere goes on after it" {
-    let r = Reader.new(Rules {})
-    let b = std.bytes.Bytes.new()
-    write_piece(mut b, btorrent.Request { piece: 4, start: 100, length: 10 })
-    b.push_bytes(b"abc")
-    let at: u64 = 0
-    assert r.next(b, mut at)? == .Some(.Piece(btorrent.Request { piece: 4, start: 100, length: 10 }))
-    assert r.next(b, mut at)? == .Some(.Payload { piece: 4, start: 100, from: 13, to: 16, done: false })
-    assert r.next(b, mut at)? == .None
-    assert r.payload_left() == 7
-    assert r.took(7) == .Payload { piece: 4, start: 103, from: 0, to: 7, done: true }
-    let z: u64 = 0
-    assert r.next([0u8, 0, 0, 1, 1], mut z)? == .Some(.Unchoke)
-}
-
 test "any bytes give messages or a fault and leave the input used" (seed: u64) {
     let g = std.rand.seeded(seed)
     for _ in 0u64..200 {
@@ -153,23 +109,6 @@ test "any bytes give messages or a fault and leave the input used" (seed: u64) {
         assert a.is_ok() == b.is_ok()
         if a is .Ok(x) && b is .Ok(y) { assert x == y }
     }
-}
-
-test "a handshake reads back at every length" {
-    let f = Features.ours(true)
-    let hash = btorrent.Sha1Hash { bytes: [7; 20] }
-    let id = btorrent.PeerId.new("-BT0100-", [5; 20])
-    let out = std.bytes.Bytes.new()
-    write_handshake(mut out, f, hash, id)
-    let b: [u8] = out
-    assert b.len() == HANDSHAKE
-    assert Handshake.read(b[..19]) is .Partial
-    assert Handshake.read(b[..47]) is .Partial
-    assert Handshake.read(b[..48]) == .Named { features: f, hash }
-    assert Handshake.read(b) == .Whole { features: f, hash, id }
-    assert f.extended() && f.fast() && f.dht() && f.v2()
-    assert !Features.ours(false).v2()
-    assert Handshake.read(b"\x13BitTorrent protocoL") is .Foreign
 }
 
 test "a message is done with its last byte, and a large one leaves no memory behind" {

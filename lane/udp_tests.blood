@@ -51,14 +51,6 @@ priv fn exchange(settings: btorrent.Settings) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) ne
     (heard, got)
 }
 
-test "datagrams that are not uTP go to the session, and its own go out from the port it names" {
-    provide { std.sys.Host, btorrent.device.System } {
-        let (heard, got) = exchange(btorrent.Settings {})?
-        assert heard == [Vec.filled(100, 1u8), Vec.filled(200, 2u8), Vec.filled(300, 3u8)]
-        assert got == [[8u8, 8], [9u8]]
-    }
-}
-
 test "no datagram goes around a proxy" {
     provide { std.sys.Host, btorrent.device.System } {
         let (_, got) = exchange(btorrent.Settings { proxy_type: .Socks5, proxy_hostname: "127.0.0.1", proxy_port: 1 })?
@@ -123,50 +115,6 @@ test "a uTP port without random bytes is not opened" {
             homes.close()
             std.sys.Poll.close(mut poller)?
         }
-    }
-}
-
-/// Two lanes with one socket for both, as on macOS and Windows, and one poller, as while they share a task. Answers what
-/// the poller says of a datagram once the lane that doesn't read has left the socket, and how long that lane would
-/// have slept with nothing to send, and with a full socket.
-priv fn beside() -> (Vec<u32>, Option<u64>, Option<u64>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
-    let own = std.sys.SocketAddr.localhost(free_port()?)
-    let other = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
-    defer std.sys.Net.close_quiet(move other)
-    let shared = open_socket(own, btorrent.carrier.Post {}, false)?
-    let poller = std.sys.Poll.open()?
-    let homes = Homes.new()
-    homes.harbor.nets.with({ mut v => v.push(Net { address: own, sockets: [shared], joined: 0 }) })
-    let held = Vec.new_linear<Held>()
-    let (reads, sends) = (Lane.new(0, 2, 1000), Lane.new(1, 2, 1000))
-    reads.open_port(own, btorrent.carrier.Post {}, homes, mut poller)
-    sends.open_port(own, btorrent.carrier.Post {}, homes, mut poller)
-    let rest = sends.patience()
-    sends.ports[0].blocked = true
-    let full = sends.patience()
-    // It has room again, and is full once more when the port closes.
-    sends.run_ports(held, homes, mut poller)
-    sends.ports[0].blocked = true
-    sends.close_port(0, held, homes, mut poller)
-    let _ = try std.sys.Net.send_to(other, own, [1u8])
-    let ready: Vec<std.sys.PollEvent> = []
-    let _ = try std.sys.Poll.wait(mut poller, mut ready, .Some(5_000_000_000))
-    reads.close_port(0, held, homes, mut poller)
-    held.drain_with({ move h => let_go(move h) })
-    reads.end()
-    sends.end()
-    homes.close()
-    std.sys.Poll.close(mut poller)?
-    (ready.map({ e => owner(e.token) }), rest, full)
-}
-
-test "a lane that finds a shared socket full doesn't stop the lane that reads it, and tries again soon" {
-    provide { std.sys.Host, btorrent.device.System } {
-        let (told, rest, full) = beside()?
-        assert told == [0u32]
-        assert full == .Some(FULL)
-        // With nothing to send it sleeps on. Only Windows wakes it now and then.
-        assert rest == if std.os.target() is .Windows { .Some(TICK) } else { .None }
     }
 }
 

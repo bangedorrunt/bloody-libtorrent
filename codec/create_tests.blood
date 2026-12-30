@@ -59,168 +59,182 @@ priv fn length_of(piece_length: u32, format: TorrentFormat) -> u32 {
     }
 }
 
-test "the piece length follows the size of the torrent" {
-    let samples: Vec<(u64, u64)> = [
-        (100, 16 * KIB), (3 * MIB, 32 * KIB), (11 * MIB, 64 * KIB), (43 * MIB, 128 * KIB), (172 * MIB, 256 * KIB), (688 * MIB, 512 * KIB)
-        (3 * GIB, MIB), (11 * GIB, 2 * MIB), (44 * GIB, 4 * MIB), (176 * GIB, 8 * MIB), (704 * GIB, 16 * MIB)
-    ]
-    for x in samples {
-        assert NewTorrent.new([entry("a", x.0)], CreateOptions {})?.layout.piece_length.to_u64() == x.1
+test "the pieces of a new torrent have a size that fits it and its format" {
+    {
+        let samples: Vec<(u64, u64)> = [
+            (100, 16 * KIB), (3 * MIB, 32 * KIB), (11 * MIB, 64 * KIB), (43 * MIB, 128 * KIB), (172 * MIB, 256 * KIB), (688 * MIB, 512 * KIB)
+            (3 * GIB, MIB), (11 * GIB, 2 * MIB), (44 * GIB, 4 * MIB), (176 * GIB, 8 * MIB), (704 * GIB, 16 * MIB)
+        ]
+        for x in samples {
+            assert NewTorrent.new([entry("a", x.0)], CreateOptions {})?.layout.piece_length.to_u64() == x.1
+        }
+    }
+    {
+        assert length_of(15000, .Hybrid) == 16384
+        assert length_of(500, .Hybrid) == 16384
+        assert length_of(15000, .V1) == 0
+        assert length_of(8000, .V1) == 0
+        assert length_of(8192, .V1) == 8192
+    }
+    {
+        assert length_of(32768, .Hybrid) == 32768
+        assert length_of(32768, .V1) == 32768
+        assert length_of(49152, .Hybrid) == 0
+        assert length_of(49152, .V1) == 49152
+        assert length_of(48128, .V1) == 0
+        assert length_of(48128, .Hybrid) == 0
+        assert NewTorrent.new([entry("a", MIB)], CreateOptions { format: .V1, piece_length: 48128, odd_pieces: true })?.layout.piece_length == 48128
+    }
+    {
+        assert length_of(0x8000000, .Hybrid) == 0x8000000
+        assert length_of(0x8000001, .V1) == 0
+        assert length_of(0x10000000, .Hybrid) == 0
     }
 }
 
-test "a v2 torrent has pieces of at least 16 KiB" {
-    assert length_of(15000, .Hybrid) == 16384
-    assert length_of(500, .Hybrid) == 16384
-    assert length_of(15000, .V1) == 0
-    assert length_of(8000, .V1) == 0
-    assert length_of(8192, .V1) == 8192
-}
-
-test "a v2 torrent has pieces of a power of two" {
-    assert length_of(32768, .Hybrid) == 32768
-    assert length_of(32768, .V1) == 32768
-    assert length_of(49152, .Hybrid) == 0
-    assert length_of(49152, .V1) == 49152
-    assert length_of(48128, .V1) == 0
-    assert length_of(48128, .Hybrid) == 0
-    assert NewTorrent.new([entry("a", MIB)], CreateOptions { format: .V1, piece_length: 48128, odd_pieces: true })?.layout.piece_length == 48128
-}
-
-test "pieces have at most 128 MiB" {
-    assert length_of(0x8000000, .Hybrid) == 0x8000000
-    assert length_of(0x8000001, .V1) == 0
-    assert length_of(0x10000000, .Hybrid) == 0
-}
-
-test "a torrent needs files with safe names below one folder" {
-    let name = Code.TorrentInvalidName.number()
-    assert start_code([], CreateOptions {}) == Code.NoFilesInTorrent.number()
-    assert start_code([entry("t/a", 0)], CreateOptions {}) == Code.TorrentInvalidLength.number()
-    assert start_code([entry("t/a", 0), entry("t/b", 0)], CreateOptions {}) == Code.TorrentInvalidLength.number()
-    assert start_code([entry("t/a", 1), entry("u/a", 1)], CreateOptions {}) == name
-    assert start_code([entry("t", 1), entry("t/a", 1)], CreateOptions {}) == name
-    for bad in ["", "/a", "t/", "t//a", "t/../a", "../a", "."] { assert start_code([entry(bad, 1)], CreateOptions {}) == name }
-    for bad in ["t/../../x", "/etc/passwd", "u/a", ""] {
-        let link = entry("t/l", 0)
-        link.symlink = .Some(bad.clone())
-        assert start_code([entry("t/a", 1), link], CreateOptions { links: true }) == name
+test "a torrent needs files with safe names below one folder, and none with the path of a folder" {
+    {
+        let name = Code.TorrentInvalidName.number()
+        assert start_code([], CreateOptions {}) == Code.NoFilesInTorrent.number()
+        assert start_code([entry("t/a", 0)], CreateOptions {}) == Code.TorrentInvalidLength.number()
+        assert start_code([entry("t/a", 0), entry("t/b", 0)], CreateOptions {}) == Code.TorrentInvalidLength.number()
+        assert start_code([entry("t/a", 1), entry("u/a", 1)], CreateOptions {}) == name
+        assert start_code([entry("t", 1), entry("t/a", 1)], CreateOptions {}) == name
+        for bad in ["", "/a", "t/", "t//a", "t/../a", "../a", "."] { assert start_code([entry(bad, 1)], CreateOptions {}) == name }
+        for bad in ["t/../../x", "/etc/passwd", "u/a", ""] {
+            let link = entry("t/l", 0)
+            link.symlink = .Some(bad.clone())
+            assert start_code([entry("t/a", 1), link], CreateOptions { links: true }) == name
+        }
     }
-}
-
-test "a file with the path of a folder is refused" {
-    let lists: Vec<Vec<(str, u64)>> = [
-        [("test/A/tmp", 0x4000), ("test/a", 0x4000), ("test/A", 0x4000), ("test/filler", 0x4000)]
-        [("test/long/path/name/that/collides", 0x4000), ("test/long/path", 0x4000), ("test/filler-1", 0x4000), ("test/filler-2", 0x4000)]
-        [("test/a", 0x4000), ("test/a", 0x4000)]
-        [("test/a/b", 0x4000), ("test/a-b", 0x4000), ("test/a", 0x4000)]
-    ]
-    for list in lists {
-        let t = NewTorrent.new(entries(list), CreateOptions { piece_length: 0x4000 })?
-        fill(mut t, false, true)?
-        let r = try t.write()
-        match r { .Ok(_) => { assert false }, .Err(e) => { assert e.code == Code.TorrentInconsistentFiles.number() } }
-    }
-}
-
-test "a torrent takes only the hashes of its format" {
-    let wrong = Code.InvalidHashEntry.number()
-    let two = NewTorrent.new([entry("test/A", 0x8002)], CreateOptions { piece_length: 0x4000, format: .V2 })?
-    let a = try two.set_v1(0, sha1_max())
-    match a { .Ok(_) => { assert false }, .Err(e) => { assert e.code == wrong } }
-    let one = NewTorrent.new([entry("test/A", 0x8002)], CreateOptions { piece_length: 0x4000, format: .V1 })?
-    let b = try one.set_v2(0, 0, sha256_max())
-    match b { .Ok(_) => { assert false }, .Err(e) => { assert e.code == wrong } }
-    let c = try one.set_v1(3, sha1_max())
-    match c { .Ok(_) => { assert false }, .Err(e) => { assert e.code == Code.InvalidPieceIndex.number() } }
-    let d = try one.write()
-    match d { .Ok(_) => { assert false }, .Err(e) => { assert e.code == wrong } }
-    one.set_v1(0, sha1_max())?
-    let f = try one.write()
-    match f { .Ok(_) => { assert false }, .Err(e) => { assert e.code == wrong } }
-}
-
-test "a torrent with only one kind of hash is of that kind" {
-    for format in [TorrentFormat.Hybrid, .V2] {
-        for v2 in [true, false] {
-            if format == .V2 && !v2 { continue }
-            let t = NewTorrent.new(entries([("test/A", 0x8002), ("test/B", 0x4002)]), CreateOptions { piece_length: 0x4000, format })?
-            fill(mut t, !v2, v2)?
-            let m = Metainfo.parse(t.write()?)?
-            assert m.info_hash.v2().is_some() == v2 && m.info_hash.v1().is_some() == !v2
-            assert m.layout.name == "test" && m.layout.files.len() == 4
-            assert m.layout.files[0].path == "test/A" && m.layout.files[1].pad && m.layout.files[2].path == "test/B" && m.layout.files[3].pad
+    {
+        let lists: Vec<Vec<(str, u64)>> = [
+            [("test/A/tmp", 0x4000), ("test/a", 0x4000), ("test/A", 0x4000), ("test/filler", 0x4000)]
+            [("test/long/path/name/that/collides", 0x4000), ("test/long/path", 0x4000), ("test/filler-1", 0x4000), ("test/filler-2", 0x4000)]
+            [("test/a", 0x4000), ("test/a", 0x4000)]
+            [("test/a/b", 0x4000), ("test/a-b", 0x4000), ("test/a", 0x4000)]
+        ]
+        for list in lists {
+            let t = NewTorrent.new(entries(list), CreateOptions { piece_length: 0x4000 })?
+            fill(mut t, false, true)?
+            let r = try t.write()
+            match r { .Ok(_) => { assert false }, .Err(e) => { assert e.code == Code.TorrentInconsistentFiles.number() } }
         }
     }
 }
 
-test "a new torrent says what it was told" {
-    let t = NewTorrent.new([entry("A", 0x4000)], CreateOptions { piece_length: 0x4000 })?
-    fill(mut t, true, false)?
-    let bare = AddTorrent.from_torrent(t.write()?, ".")?
-    let was = found(bare)?
-    assert was.created == 0 && was.comment == "" && was.created_by == "" && !was.private && was.ssl_cert == ""
-    t.created = 1337
-    t.comment = "foobar"
-    t.created_by = "foobaz"
-    t.dht_nodes.push(("foobar", 1337))
-    t.ssl_cert = "cert"
-    t.private = true
-    t.similar.push(sha1_max())
-    t.similar.push(Sha1Hash.zero())
-    t.collections.push("some")
-    t.collections.push("more")
-    t.web_seeds.push("http://a.com/")
-    t.web_seeds.push("http://b.com/")
-    t.trackers.push(Tracker { url: "http://three/", tier: 9 })
-    t.trackers.push(Tracker { url: "http://one/", tier: 2 })
-    t.trackers.push(Tracker { url: "http://two/", tier: 2 })
-    t.trackers.push(Tracker { url: "http://one/", tier: 0 })
-    t.trackers.push(Tracker { url: "" })
-    let m = Metainfo.parse(t.write()?)?
-    assert m.created == 1337 && m.comment == "foobar" && m.created_by == "foobaz" && m.private && m.ssl_cert == "cert"
-    assert m.dht_nodes == [("foobar", 1337u16)] && m.similar == [InfoHash.V1(sha1_max()), .V1(Sha1Hash.zero())] && m.collections == ["some", "more"]
-    assert m.web_seeds == ["http://a.com/", "http://b.com/"]
-    assert m.trackers.len() == 3
-    assert m.trackers[0].url == "http://one/" && m.trackers[1].url == "http://two/" && m.trackers[2].url == "http://three/"
-    assert m.trackers[0].tier == 0 && m.trackers[1].tier == 0 && m.trackers[2].tier == 1
+test "a torrent takes and gives only the hashes of its format" {
+    {
+        let wrong = Code.InvalidHashEntry.number()
+        let two = NewTorrent.new([entry("test/A", 0x8002)], CreateOptions { piece_length: 0x4000, format: .V2 })?
+        let a = try two.set_v1(0, sha1_max())
+        match a { .Ok(_) => { assert false }, .Err(e) => { assert e.code == wrong } }
+        let one = NewTorrent.new([entry("test/A", 0x8002)], CreateOptions { piece_length: 0x4000, format: .V1 })?
+        let b = try one.set_v2(0, 0, sha256_max())
+        match b { .Ok(_) => { assert false }, .Err(e) => { assert e.code == wrong } }
+        let c = try one.set_v1(3, sha1_max())
+        match c { .Ok(_) => { assert false }, .Err(e) => { assert e.code == Code.InvalidPieceIndex.number() } }
+        let d = try one.write()
+        match d { .Ok(_) => { assert false }, .Err(e) => { assert e.code == wrong } }
+        one.set_v1(0, sha1_max())?
+        let f = try one.write()
+        match f { .Ok(_) => { assert false }, .Err(e) => { assert e.code == wrong } }
+    }
+    {
+        for format in [TorrentFormat.Hybrid, .V2] {
+            for v2 in [true, false] {
+                if format == .V2 && !v2 { continue }
+                let t = NewTorrent.new(entries([("test/A", 0x8002), ("test/B", 0x4002)]), CreateOptions { piece_length: 0x4000, format })?
+                fill(mut t, !v2, v2)?
+                let m = Metainfo.parse(t.write()?)?
+                assert m.info_hash.v2().is_some() == v2 && m.info_hash.v1().is_some() == !v2
+                assert m.layout.name == "test" && m.layout.files.len() == 4
+                assert m.layout.files[0].path == "test/A" && m.layout.files[1].pad && m.layout.files[2].path == "test/B" && m.layout.files[3].pad
+            }
+        }
+    }
+    {
+        let t = NewTorrent.new(entries([("test/large", 0x8000), ("test/small-1", 0x4000), ("test/small-2", 0x3fff)]), CreateOptions { piece_length: 0x4000 })?
+        fill(mut t, false, true)?
+        let p = AddTorrent.from_torrent(t.write()?, ".")?
+        let m = found(p)?
+        assert m.layout.files.len() == 4 && m.piece_layers.len() == 4
+        assert m.piece_layers[0].len() == 2 && m.piece_layers[1].len() == 0 && m.piece_layers[2].len() == 0 && m.piece_layers[3].len() == 0
+    }
+    {
+        let t = NewTorrent.new(entries([("test/1-empty", 0), ("test/2-small", 0x3fff), ("test/3-empty", 0)]), CreateOptions { piece_length: 0x4000 })?
+        t.set_v2(1, 0, sha256_max())?
+        let m = Metainfo.parse(t.write()?)?
+        assert m.layout.files[0].root.is_none() && m.layout.files[1].root == .Some(sha256_max())
+    }
+}
+
+test "a new torrent says what it was told, and leaves out what it was told to" {
+    {
+        let t = NewTorrent.new([entry("A", 0x4000)], CreateOptions { piece_length: 0x4000 })?
+        fill(mut t, true, false)?
+        let bare = AddTorrent.from_torrent(t.write()?, ".")?
+        let was = found(bare)?
+        assert was.created == 0 && was.comment == "" && was.created_by == "" && !was.private && was.ssl_cert == ""
+        t.created = 1337
+        t.comment = "foobar"
+        t.created_by = "foobaz"
+        t.dht_nodes.push(("foobar", 1337))
+        t.ssl_cert = "cert"
+        t.private = true
+        t.similar.push(sha1_max())
+        t.similar.push(Sha1Hash.zero())
+        t.collections.push("some")
+        t.collections.push("more")
+        t.web_seeds.push("http://a.com/")
+        t.web_seeds.push("http://b.com/")
+        t.trackers.push(Tracker { url: "http://three/", tier: 9 })
+        t.trackers.push(Tracker { url: "http://one/", tier: 2 })
+        t.trackers.push(Tracker { url: "http://two/", tier: 2 })
+        t.trackers.push(Tracker { url: "http://one/", tier: 0 })
+        t.trackers.push(Tracker { url: "" })
+        let m = Metainfo.parse(t.write()?)?
+        assert m.created == 1337 && m.comment == "foobar" && m.created_by == "foobaz" && m.private && m.ssl_cert == "cert"
+        assert m.dht_nodes == [("foobar", 1337u16)] && m.similar == [InfoHash.V1(sha1_max()), .V1(Sha1Hash.zero())] && m.collections == ["some", "more"]
+        assert m.web_seeds == ["http://a.com/", "http://b.com/"]
+        assert m.trackers.len() == 3
+        assert m.trackers[0].url == "http://one/" && m.trackers[1].url == "http://two/" && m.trackers[2].url == "http://three/"
+        assert m.trackers[0].tier == 0 && m.trackers[1].tier == 0 && m.trackers[2].tier == 1
+    }
+    {
+        let start = "d13:creation datei1798020344e"
+        let info = "4:infod6:lengthi3e4:name1:a12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaae"
+        let p = AddTorrent.from_torrent("$start${info}e", "/tmp")?
+        p.web_seeds = ["http://a.com/"]
+        assert written(p, true)? == "$start${info}8:url-listl13:http://a.com/ee"
+        p.http_seeds = ["http://b.com/x.php", "http://c.com/"]
+        assert written(p, true)? == "${start}9:httpseedsl18:http://b.com/x.php13:http://c.com/e${info}8:url-listl13:http://a.com/ee"
+        assert AddTorrent.from_torrent(written(p, true)?, "/tmp")?.http_seeds == p.http_seeds
+        assert written(p, false)? == "$start${info}e"
+        let t = NewTorrent.new([FileEntry { path: "a", size: 3, offset: 0 }], CreateOptions { format: .V1, piece_length: 16384 })?
+        t.set_v1(0, Sha1Hash { bytes: [97; 20] })?
+        t.http_seeds.push("http://b.com/x.php")
+        assert std.text.from_utf8_lossy(t.write()?).contains("9:httpseedsl18:http://b.com/x.phpe4:infod")
+    }
+    {
+        let sum = Sha1Hash.read("abcdefghijklmnopqrst") ?? Sha1Hash.zero()
+        let options = CreateOptions { piece_length: 16384, format: .V1 }
+        let t = NewTorrent.new([FileEntry { path: "t/a", size: 5, offset: 0 }, FileEntry { path: "t/b", size: 6, offset: 0 }], options)?
+        t.set_v1(0, sum)?
+        t.set_file_hash(1, sum)?
+        assert (try t.set_file_hash(2, sum)).is_err()
+        let b = t.write()?
+        assert contains(b, "5:filesld6:lengthi5e4:pathl1:aeed6:lengthi6e4:pathl1:be4:sha120:abcdefghijklmnopqrstee")
+        assert Metainfo.parse(b)?.layout.files.len() == 2
+        let one = NewTorrent.new([FileEntry { path: "a", size: 5, offset: 0 }], options)?
+        one.set_v1(0, sum)?
+        one.set_file_hash(0, sum)?
+        one.private = true
+        assert contains(one.write()?, "7:privatei1e4:sha120:abcdefghijklmnopqrstee")
+    }
 }
 
 priv fn written(p: AddTorrent, servers: bool) -> str fails { Fault } { std.text.from_utf8_lossy(p.to_torrent(WriteOptions { web_seeds: servers })?) }
-
-/// The first two were written by libtorrent 2.1.2's `write_torrent_file_buf`, without and with `no_http_seeds`. It keeps
-/// no `http_seeds` unless it is built with calls that are deprecated, and then they are written under this name.
-test "a torrent file has the web servers unless it is written without them" {
-    let start = "d13:creation datei1798020344e"
-    let info = "4:infod6:lengthi3e4:name1:a12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaae"
-    let p = AddTorrent.from_torrent("$start${info}e", "/tmp")?
-    p.web_seeds = ["http://a.com/"]
-    assert written(p, true)? == "$start${info}8:url-listl13:http://a.com/ee"
-    p.http_seeds = ["http://b.com/x.php", "http://c.com/"]
-    assert written(p, true)? == "${start}9:httpseedsl18:http://b.com/x.php13:http://c.com/e${info}8:url-listl13:http://a.com/ee"
-    assert AddTorrent.from_torrent(written(p, true)?, "/tmp")?.http_seeds == p.http_seeds
-    assert written(p, false)? == "$start${info}e"
-    let t = NewTorrent.new([FileEntry { path: "a", size: 3, offset: 0 }], CreateOptions { format: .V1, piece_length: 16384 })?
-    t.set_v1(0, Sha1Hash { bytes: [97; 20] })?
-    t.http_seeds.push("http://b.com/x.php")
-    assert std.text.from_utf8_lossy(t.write()?).contains("9:httpseedsl18:http://b.com/x.phpe4:infod")
-}
-
-test "only a file with several pieces has a piece layer" {
-    let t = NewTorrent.new(entries([("test/large", 0x8000), ("test/small-1", 0x4000), ("test/small-2", 0x3fff)]), CreateOptions { piece_length: 0x4000 })?
-    fill(mut t, false, true)?
-    let p = AddTorrent.from_torrent(t.write()?, ".")?
-    let m = found(p)?
-    assert m.layout.files.len() == 4 && m.piece_layers.len() == 4
-    assert m.piece_layers[0].len() == 2 && m.piece_layers[1].len() == 0 && m.piece_layers[2].len() == 0 && m.piece_layers[3].len() == 0
-}
-
-test "an empty file has no root" {
-    let t = NewTorrent.new(entries([("test/1-empty", 0), ("test/2-small", 0x3fff), ("test/3-empty", 0)]), CreateOptions { piece_length: 0x4000 })?
-    t.set_v2(1, 0, sha256_max())?
-    let m = Metainfo.parse(t.write()?)?
-    assert m.layout.files[0].root.is_none() && m.layout.files[1].root == .Some(sha256_max())
-}
 
 test "links stay links when asked to" {
     let files = entries([("t/a/f", 5), ("t/l", 0)])
@@ -261,16 +275,67 @@ priv fn arranged(list: Vec<(str, u64)>, piece_length: u32, last: bool) -> (Vec<s
     (out, l.total)
 }
 
-test "files are sorted and filled up to whole pieces" {
-    assert arranged([("test/1-small", 0x4000), ("test/2-small", 0x4000)], 0x4000, true) == (["test/1-small", "test/2-small"], 0x8000u64)
-    assert arranged([("test/2-small", 0x4000), ("test/1-small", 0x4000)], 0x4000, true) == (["test/1-small", "test/2-small"], 0x8000u64)
-    assert arranged([("test/1-small", 0x4000), ("test/2-small", 0x4000)], 0x8000, true) == (["test/1-small", "test/.pad/16384", "test/2-small", "test/.pad/16384"], 0x10000u64)
-    assert arranged([("test/1-small", 0x4000), ("test/2-empty", 0), ("test/3-small", 0x4000)], 0x8000, true) == (["test/1-small", "test/.pad/16384", "test/2-empty", "test/3-small", "test/.pad/16384"], 0x10000u64)
-    assert arranged([("test/1-small", 0x4000)], 0x8000, true) == (["test/1-small"], 0x4000u64)
-    assert arranged([("test/1-small", 0x4000), ("test/2-small", 0x4000)], 0x8000, false) == (["test/1-small", "test/.pad/16384", "test/2-small"], 0xc000u64)
-    let tree: Vec<(str, u64)> = [("test/2/2-small", 0x3fff), ("test/2/1-small", 0x3fff), ("test/1/2-small", 0x3fff), ("test/1/1-small", 0x3fff)]
-    assert arranged(tree, 0x4000, true) == (["test/1/1-small", "test/.pad/1", "test/1/2-small", "test/.pad/1", "test/2/1-small", "test/.pad/1", "test/2/2-small", "test/.pad/1"], 0x10000u64)
-    assert arranged(tree, 0x4000, false) == (["test/1/1-small", "test/.pad/1", "test/1/2-small", "test/.pad/1", "test/2/1-small", "test/.pad/1", "test/2/2-small"], 0xffffu64)
+test "files are in the order of their paths and filled up to whole pieces" {
+    {
+        assert arranged([("test/1-small", 0x4000), ("test/2-small", 0x4000)], 0x4000, true) == (["test/1-small", "test/2-small"], 0x8000u64)
+        assert arranged([("test/2-small", 0x4000), ("test/1-small", 0x4000)], 0x4000, true) == (["test/1-small", "test/2-small"], 0x8000u64)
+        assert arranged([("test/1-small", 0x4000), ("test/2-small", 0x4000)], 0x8000, true) == (["test/1-small", "test/.pad/16384", "test/2-small", "test/.pad/16384"], 0x10000u64)
+        assert arranged([("test/1-small", 0x4000), ("test/2-empty", 0), ("test/3-small", 0x4000)], 0x8000, true) == (["test/1-small", "test/.pad/16384", "test/2-empty", "test/3-small", "test/.pad/16384"], 0x10000u64)
+        assert arranged([("test/1-small", 0x4000)], 0x8000, true) == (["test/1-small"], 0x4000u64)
+        assert arranged([("test/1-small", 0x4000), ("test/2-small", 0x4000)], 0x8000, false) == (["test/1-small", "test/.pad/16384", "test/2-small"], 0xc000u64)
+        let tree: Vec<(str, u64)> = [("test/2/2-small", 0x3fff), ("test/2/1-small", 0x3fff), ("test/1/2-small", 0x3fff), ("test/1/1-small", 0x3fff)]
+        assert arranged(tree, 0x4000, true) == (["test/1/1-small", "test/.pad/1", "test/1/2-small", "test/.pad/1", "test/2/1-small", "test/.pad/1", "test/2/2-small", "test/.pad/1"], 0x10000u64)
+        assert arranged(tree, 0x4000, false) == (["test/1/1-small", "test/.pad/1", "test/1/2-small", "test/.pad/1", "test/2/1-small", "test/.pad/1", "test/2/2-small"], 0xffffu64)
+    }
+    {
+        let l = planned([("s/2", 0x7000), ("s/1", 1), ("s/3", 0x7001)], 0x4000)?
+        let expect: Vec<(str, u64, bool)> = [("s/1", 1, false), ("", 0x3fff, true), ("s/2", 0x7000, false), ("", 0x1000, true), ("s/3", 0x7001, false), ("", 0x0fff, true)]
+        assert l.files.len() == expect.len()
+        let own: u64 = 0
+        for i in 0..expect.len() {
+            assert l.files[i].size == expect[i].1 && l.files[i].pad == expect[i].2
+            if !l.files[i].pad {
+                assert l.files[i].path == expect[i].0
+                own += l.files[i].size
+            }
+        }
+        assert own == 0x7000 + 1 + 0x7001
+    }
+    {
+        let l = planned([("b/2/a", 0x4000), ("b/1/a", 0x4000), ("b/3/a", 0x4000), ("b/11", 0x4000)], 0x4000)?
+        let got: Vec<str> = []
+        for f in l.files { got.push(f.path.clone()) }
+        assert got == ["b/1/a", "b/11", "b/2/a", "b/3/a"]
+    }
+    {
+        let l = planned([("test/0", 0x5000), ("test/1", 0x2000), ("test/2", 0x8000), ("test/3", 0x8001), ("test/4", 1), ("test/5", 0)], 0x8000)?
+        let blocks: Vec<u64> = []
+        let pieces: Vec<u64> = []
+        for f in l.files {
+            if f.pad { continue }
+            blocks.push(parts(f.size, BLOCK.to_u64()))
+            pieces.push(parts(f.size, 0x8000))
+        }
+        assert blocks == [2u64, 1, 2, 3, 1, 0] && pieces == [1u64, 1, 1, 2, 1, 0]
+        let pads: Vec<bool> = []
+        for f in l.files { pads.push(f.pad) }
+        assert pads == [false, true, false, true, false, false, true, false, true, false]
+    }
+    {
+        assert padding([(0x3ff0, false), (0x10, true)], 0x4000)? == [(0u32, 0x10u32)]
+        assert padding([(0x3ff0, false), (0x20, true)], 0x4000)? == [(1u32, 0x10u32), (0, 0x10)]
+        assert padding([(0x4000, false), (0x4000, true)], 0x4000)? == [(1u32, 0x4000u32)]
+        assert padding([(0x3fff, false), (1, true)], 0x4000)? == [(0u32, 1u32)]
+        assert padding([(0x8001, false), (0x7fff, true)], 0x4000)? == [(3u32, 0x4000u32), (2, 0x3fff)]
+        assert padding([(0x8000, false), (0x8000, true)], 0x4000)? == [(3u32, 0x4000u32), (2, 0x4000)]
+        assert padding([(0x2001, false), (0x1fff, true)], 0x1000)? == [(3u32, 0x1000u32), (2, 0xfff)]
+        assert padding([(0xfff, false), (1, true)], 0x1000)? == [(0u32, 1u32)]
+        // Only padding that ends a piece counts.
+        assert padding([(0x3ff0, false), (8, true), (8, true)], 0x4000)? == [(0u32, 8u32)]
+        let large = padding([(0x4001, false), (0x100003fff, true)], 0x4000)?
+        assert large.len() == 262145 && large[262144] == (1, 0x3fff)
+        for i in 0u64..262144 { assert large[i].1 == 0x4000 }
+    }
 }
 
 /// The layout of a torrent of `list` after a trip through its file.
@@ -279,43 +344,6 @@ priv fn planned(list: Vec<(str, u64)>, piece_length: u32) -> FileLayout fails { 
     fill(mut t, true, false)?
     let m = Metainfo.parse(t.write()?)?
     m.layout.clone()
-}
-
-test "filler takes the rest of a small file's piece" {
-    let l = planned([("s/2", 0x7000), ("s/1", 1), ("s/3", 0x7001)], 0x4000)?
-    let expect: Vec<(str, u64, bool)> = [("s/1", 1, false), ("", 0x3fff, true), ("s/2", 0x7000, false), ("", 0x1000, true), ("s/3", 0x7001, false), ("", 0x0fff, true)]
-    assert l.files.len() == expect.len()
-    let own: u64 = 0
-    for i in 0..expect.len() {
-        assert l.files[i].size == expect[i].1 && l.files[i].pad == expect[i].2
-        if !l.files[i].pad {
-            assert l.files[i].path == expect[i].0
-            own += l.files[i].size
-        }
-    }
-    assert own == 0x7000 + 1 + 0x7001
-}
-
-test "files are in the order of their paths" {
-    let l = planned([("b/2/a", 0x4000), ("b/1/a", 0x4000), ("b/3/a", 0x4000), ("b/11", 0x4000)], 0x4000)?
-    let got: Vec<str> = []
-    for f in l.files { got.push(f.path.clone()) }
-    assert got == ["b/1/a", "b/11", "b/2/a", "b/3/a"]
-}
-
-test "files count their blocks and pieces" {
-    let l = planned([("test/0", 0x5000), ("test/1", 0x2000), ("test/2", 0x8000), ("test/3", 0x8001), ("test/4", 1), ("test/5", 0)], 0x8000)?
-    let blocks: Vec<u64> = []
-    let pieces: Vec<u64> = []
-    for f in l.files {
-        if f.pad { continue }
-        blocks.push(parts(f.size, BLOCK.to_u64()))
-        pieces.push(parts(f.size, 0x8000))
-    }
-    assert blocks == [2u64, 1, 2, 3, 1, 0] && pieces == [1u64, 1, 1, 2, 1, 0]
-    let pads: Vec<bool> = []
-    for f in l.files { pads.push(f.pad) }
-    assert pads == [false, true, false, true, false, false, true, false, true, false]
 }
 
 /// A torrent file with every hash all ones, put together from its parts.
@@ -459,41 +487,42 @@ priv fn covered(l: FileLayout, piece: u64, offset: u64, length: u64) -> str {
     out
 }
 
-test "a transfer is split where files meet" {
-    assert covered(sized([1000], 512), 0, 0, 1000) == "0:0:1000 "
-    assert covered(sized([300, 700], 1024), 0, 0, 1000) == "0:0:300 1:0:700 "
-    assert covered(sized([3, 9, 81, 6561], 4096), 0, 0, 6654) == "0:0:3 1:0:9 2:0:81 3:0:6561 "
-    assert covered(sized([300, 300], 512), 0, 100, 200) == "0:100:200 "
-    assert covered(sized([600, 600], 512), 1, 0, 100) == "0:512:88 1:0:12 "
-    assert covered(sized([100, 0, 200], 512), 0, 0, 300) == "0:0:100 2:0:200 "
-}
-
-test "a transfer in several parts covers the same bytes as in one" {
-    let cases: Vec<(Vec<u64>, u32, Vec<u64>)> = [
-        ([200, 200], 256, [50, 50, 50, 50]),
-        ([100, 100], 256, [100, 100]),
-        ([150, 150], 512, [100, 200]),
-        ([60, 60], 256, [12, 12, 12, 12, 12, 12, 12, 12, 12, 12]),
-        ([16384, 16384], 16384, [16384, 16384]),
-        ([16384, 16384], 16384, [8192, 16384, 8192]),
-        ([50, 50, 50, 50], 512, [200]),
-        ([30, 70, 50], 256, [40, 60, 50]),
-    ]
-    for (sizes, length, parts) in cases {
-        let l = sized(sizes, length)
-        let at: u64 = 0
-        let got: Vec<FileSlice> = []
-        for n in parts {
-            for s in l.slices(at, n) {
-                let last = got.len()
-                if last > 0 && got[last - 1].file == s.file {
-                    assert got[last - 1].offset + got[last - 1].size == s.offset
-                    got[last - 1].size += s.size
-                } else { got.push(s) }
+test "a transfer is split where files meet, and its parts cover the same bytes" {
+    {
+        assert covered(sized([1000], 512), 0, 0, 1000) == "0:0:1000 "
+        assert covered(sized([300, 700], 1024), 0, 0, 1000) == "0:0:300 1:0:700 "
+        assert covered(sized([3, 9, 81, 6561], 4096), 0, 0, 6654) == "0:0:3 1:0:9 2:0:81 3:0:6561 "
+        assert covered(sized([300, 300], 512), 0, 100, 200) == "0:100:200 "
+        assert covered(sized([600, 600], 512), 1, 0, 100) == "0:512:88 1:0:12 "
+        assert covered(sized([100, 0, 200], 512), 0, 0, 300) == "0:0:100 2:0:200 "
+    }
+    {
+        let cases: Vec<(Vec<u64>, u32, Vec<u64>)> = [
+            ([200, 200], 256, [50, 50, 50, 50]),
+            ([100, 100], 256, [100, 100]),
+            ([150, 150], 512, [100, 200]),
+            ([60, 60], 256, [12, 12, 12, 12, 12, 12, 12, 12, 12, 12]),
+            ([16384, 16384], 16384, [16384, 16384]),
+            ([16384, 16384], 16384, [8192, 16384, 8192]),
+            ([50, 50, 50, 50], 512, [200]),
+            ([30, 70, 50], 256, [40, 60, 50]),
+        ]
+        for (sizes, length, parts) in cases {
+            let l = sized(sizes, length)
+            let at: u64 = 0
+            let got: Vec<FileSlice> = []
+            for n in parts {
+                for s in l.slices(at, n) {
+                    let last = got.len()
+                    if last > 0 && got[last - 1].file == s.file {
+                        assert got[last - 1].offset + got[last - 1].size == s.offset
+                        got[last - 1].size += s.size
+                    } else { got.push(s) }
+                }
+                at += n
             }
-            at += n
+            assert got == l.slices(0, at)
         }
-        assert got == l.slices(0, at)
     }
 }
 
@@ -511,22 +540,6 @@ priv fn padding(files: [(u64, bool)], piece_length: u32) -> Vec<(u32, u32)> fail
     out
 }
 
-test "padding over several pieces is known in each" {
-    assert padding([(0x3ff0, false), (0x10, true)], 0x4000)? == [(0u32, 0x10u32)]
-    assert padding([(0x3ff0, false), (0x20, true)], 0x4000)? == [(1u32, 0x10u32), (0, 0x10)]
-    assert padding([(0x4000, false), (0x4000, true)], 0x4000)? == [(1u32, 0x4000u32)]
-    assert padding([(0x3fff, false), (1, true)], 0x4000)? == [(0u32, 1u32)]
-    assert padding([(0x8001, false), (0x7fff, true)], 0x4000)? == [(3u32, 0x4000u32), (2, 0x3fff)]
-    assert padding([(0x8000, false), (0x8000, true)], 0x4000)? == [(3u32, 0x4000u32), (2, 0x4000)]
-    assert padding([(0x2001, false), (0x1fff, true)], 0x1000)? == [(3u32, 0x1000u32), (2, 0xfff)]
-    assert padding([(0xfff, false), (1, true)], 0x1000)? == [(0u32, 1u32)]
-    // Only padding that ends a piece counts.
-    assert padding([(0x3ff0, false), (8, true), (8, true)], 0x4000)? == [(0u32, 8u32)]
-    let large = padding([(0x4001, false), (0x100003fff, true)], 0x4000)?
-    assert large.len() == 262145 && large[262144] == (1, 0x3fff)
-    for i in 0u64..262144 { assert large[i].1 == 0x4000 }
-}
-
 priv fn folder_of(path: str) -> str {
     let at: u64 = 0
     for i in 0..path.len() { if path.byte(i) == '/' { at = i } }
@@ -542,67 +555,52 @@ test "files share the folders they are in" {
     assert folders.len() == 3 && folders.contains("test") && folders.contains("test/.pad") && folders.contains("test/c")
 }
 
-test "a torrent made again from a file has the same info dictionary" {
-    let info = "4:infod6:lengthi12345e4:name6:foobar12:piece lengthi65536e6:pieces20:ababababababababababe"
-    // Keys out of order stay as they are, because the info hash is over these bytes.
-    let odd = "4:infod4:name6:foobar6:lengthi12345e12:piece lengthi65536e6:pieces20:ababababababababababe"
-    assert contains(Metainfo.parse("d${odd}e")?.write()?, odd)
-    let first = Metainfo.parse("d8:announce26:udp://testurl.com/announce7:comment22:this is a test comment13:creation datei1337e${info}e")?
-    let b = first.write()?
-    let second = Metainfo.parse(b)?
-    assert contains(b, info) && second.comment == "this is a test comment" && second.created == 1337
-    assert second.trackers.len() == 1 && second.trackers[0].url == "udp://testurl.com/announce"
-    assert second.info_hash == first.info_hash && second.piece_hash(0) == first.piece_hash(0) && first.piece_hash(0).is_some()
-}
-
-test "text that comes in a list may be padded or quoted" {
-    let bad: Vec<str> = []
-    // Without a port none of them can be listened on, so each comes back as it was read.
-    let none = btorrent.nat.parse_listen_interfaces("  a,b, c, d ,e \t,foobar\n\r,[::1]", mut bad)
-    assert none.is_empty() && bad == ["a", "b", "c", "d", "e", "foobar", "[::1]"]
-    let cases: Vec<(str, Vec<str>)> = [("a,b", ["a", "b"]), ("\"a,b\",c", ["a,b", "c"]), ("a\nb,foobar", ["a\nb", "foobar"]), ("\"a,b\"foobar,c", ["\"a,b\"foobar", "c"]), ("a", ["a"]), ("\"a,b", ["\"a,b"]), ("\"", ["\""]), ("", [])]
-    for (text, want) in cases {
+test "a torrent made again from a file says the same, however its lists were written" {
+    {
+        let info = "4:infod6:lengthi12345e4:name6:foobar12:piece lengthi65536e6:pieces20:ababababababababababe"
+        // Keys out of order stay as they are, because the info hash is over these bytes.
+        let odd = "4:infod4:name6:foobar6:lengthi12345e12:piece lengthi65536e6:pieces20:ababababababababababe"
+        assert contains(Metainfo.parse("d${odd}e")?.write()?, odd)
+        let first = Metainfo.parse("d8:announce26:udp://testurl.com/announce7:comment22:this is a test comment13:creation datei1337e${info}e")?
+        let b = first.write()?
+        let second = Metainfo.parse(b)?
+        assert contains(b, info) && second.comment == "this is a test comment" && second.created == 1337
+        assert second.trackers.len() == 1 && second.trackers[0].url == "udp://testurl.com/announce"
+        assert second.info_hash == first.info_hash && second.piece_hash(0) == first.piece_hash(0) && first.piece_hash(0).is_some()
+    }
+    {
         let bad: Vec<str> = []
-        let _ = btorrent.nat.parse_listen_interfaces(text, mut bad)
-        assert bad == want
+        // Without a port none of them can be listened on, so each comes back as it was read.
+        let none = btorrent.nat.parse_listen_interfaces("  a,b, c, d ,e \t,foobar\n\r,[::1]", mut bad)
+        assert none.is_empty() && bad == ["a", "b", "c", "d", "e", "foobar", "[::1]"]
+        let cases: Vec<(str, Vec<str>)> = [("a,b", ["a", "b"]), ("\"a,b\",c", ["a,b", "c"]), ("a\nb,foobar", ["a\nb", "foobar"]), ("\"a,b\"foobar,c", ["\"a,b\"foobar", "c"]), ("a", ["a"]), ("\"a,b", ["\"a,b"]), ("\"", ["\""]), ("", [])]
+        for (text, want) in cases {
+            let bad: Vec<str> = []
+            let _ = btorrent.nat.parse_listen_interfaces(text, mut bad)
+            assert bad == want
+        }
     }
 }
 
-test "a proxy is told a host with its port" {
-    let cases: [(str, u16, str); 19] = [
-        ("example.com", 80, "example.com:80"), ("localhost", 8080, "localhost:8080"), ("test-host", 443, "test-host:443"),
-        ("127.0.0.1", 80, "127.0.0.1:80"), ("255.255.255.255", 65535, "255.255.255.255:65535"),
-        ("2001:db8::1", 80, "[2001:db8::1]:80"), ("::1", 8080, "[::1]:8080"), ("fe80::1%eth0", 443, "[fe80::1%eth0]:443"), ("[fe80::1%eth0]", 443, "[fe80::1%eth0]:443"), ("fe80::1234:5678:90ab:cdef%eth0", 22, "[fe80::1234:5678:90ab:cdef%eth0]:22"),
-        ("2001:0db8:85a3:0000:0000:8a2e:0370:7334", 9999, "[2001:db8:85a3::8a2e:370:7334]:9999"),
-        ("[2001:db8::1]", 80, "[2001:db8::1]:80"), ("[::1]", 8080, "[::1]:8080"), ("::", 80, "[::]:80"), ("example.com", 1, "example.com:1"),
-        ("2001:db8::", 80, "[2001:db8::]:80"), ("::ffff:192.0.2.1", 80, "[::ffff:192.0.2.1]:80"), ("test_host", 80, "test_host:80"), ("123", 80, "123:80"),
-    ]
-    for (host, port, want) in cases {
-        let out = std.bytes.Bytes.new()
-        let _ = btorrent.carrier.Connect.start(btorrent.http.Proxy { kind: .Http, host: "p", port: 1, user: "", password: "" }, btorrent.carrier.Target.named(host, port), mut out)?
-        assert std.text.from_utf8_lossy(out.view_of()).split("\r\n")[0] == "CONNECT $want HTTP/1.0"
+test "a host is named with its port where that is needed" {
+    {
+        let cases: [(str, u16, str); 19] = [
+            ("example.com", 80, "example.com:80"), ("localhost", 8080, "localhost:8080"), ("test-host", 443, "test-host:443"),
+            ("127.0.0.1", 80, "127.0.0.1:80"), ("255.255.255.255", 65535, "255.255.255.255:65535"),
+            ("2001:db8::1", 80, "[2001:db8::1]:80"), ("::1", 8080, "[::1]:8080"), ("fe80::1%eth0", 443, "[fe80::1%eth0]:443"), ("[fe80::1%eth0]", 443, "[fe80::1%eth0]:443"), ("fe80::1234:5678:90ab:cdef%eth0", 22, "[fe80::1234:5678:90ab:cdef%eth0]:22"),
+            ("2001:0db8:85a3:0000:0000:8a2e:0370:7334", 9999, "[2001:db8:85a3::8a2e:370:7334]:9999"),
+            ("[2001:db8::1]", 80, "[2001:db8::1]:80"), ("[::1]", 8080, "[::1]:8080"), ("::", 80, "[::]:80"), ("example.com", 1, "example.com:1"),
+            ("2001:db8::", 80, "[2001:db8::]:80"), ("::ffff:192.0.2.1", 80, "[::ffff:192.0.2.1]:80"), ("test_host", 80, "test_host:80"), ("123", 80, "123:80"),
+        ]
+        for (host, port, want) in cases {
+            let out = std.bytes.Bytes.new()
+            let _ = btorrent.carrier.Connect.start(btorrent.http.Proxy { kind: .Http, host: "p", port: 1, user: "", password: "" }, btorrent.carrier.Target.named(host, port), mut out)?
+            assert std.text.from_utf8_lossy(out.view_of()).split("\r\n")[0] == "CONNECT $want HTTP/1.0"
+        }
     }
-}
-
-test "a host header names the port only when it is unusual" {
-    for (url, want) in [("http://example.com:80/", "example.com"), ("http://example.com:8080/", "example.com:8080"), ("http://example.com/", "example.com"), ("http://127.0.0.1:80/", "127.0.0.1"), ("http://127.0.0.1:8080/", "127.0.0.1:8080"), ("https://[2001:db8::1]:443/", "[2001:db8::1]"), ("https://[2001:db8::1]:8443/", "[2001:db8::1]:8443")] {
-        assert btorrent.http.Url.parse(url)?.host_header() == want
+    {
+        for (url, want) in [("http://example.com:80/", "example.com"), ("http://example.com:8080/", "example.com:8080"), ("http://example.com/", "example.com"), ("http://127.0.0.1:80/", "127.0.0.1"), ("http://127.0.0.1:8080/", "127.0.0.1:8080"), ("https://[2001:db8::1]:443/", "[2001:db8::1]"), ("https://[2001:db8::1]:8443/", "[2001:db8::1]:8443")] {
+            assert btorrent.http.Url.parse(url)?.host_header() == want
+        }
     }
-}
-
-test "a new torrent can name the SHA-1 hash of each whole file" {
-    let sum = Sha1Hash.read("abcdefghijklmnopqrst") ?? Sha1Hash.zero()
-    let options = CreateOptions { piece_length: 16384, format: .V1 }
-    let t = NewTorrent.new([FileEntry { path: "t/a", size: 5, offset: 0 }, FileEntry { path: "t/b", size: 6, offset: 0 }], options)?
-    t.set_v1(0, sum)?
-    t.set_file_hash(1, sum)?
-    assert (try t.set_file_hash(2, sum)).is_err()
-    let b = t.write()?
-    assert contains(b, "5:filesld6:lengthi5e4:pathl1:aeed6:lengthi6e4:pathl1:be4:sha120:abcdefghijklmnopqrstee")
-    assert Metainfo.parse(b)?.layout.files.len() == 2
-    let one = NewTorrent.new([FileEntry { path: "a", size: 5, offset: 0 }], options)?
-    one.set_v1(0, sum)?
-    one.set_file_hash(0, sum)?
-    one.private = true
-    assert contains(one.write()?, "7:privatei1e4:sha120:abcdefghijklmnopqrstee")
 }

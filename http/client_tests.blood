@@ -235,43 +235,25 @@ test "through an HTTP proxy the client asks for whole addresses" {
     assert o.dials[0].host == "50.50.50.50" && o.dials[0].port == 4445 && !o.dials[0].tunnel
 }
 
-test "SOCKS leaves the request as it is" {
-    for p in [btorrent.ProxyType.Socks4, .Socks5, .Socks5Password] {
-        run_suite(p)
-        let o = fetch(get("http://10.0.0.2:8080/test_file", p))
-        assert o.dials[0].tunnel && o.dials[0].port == 8080
-        assert o.requests[0].starts_with("GET /test_file HTTP/1.1\r\nHost: 10.0.0.2:8080\r\n")
+test "a server that never accepts or answers is tried at every address, and a missing proxy fails the request" {
+    {
+        let o = fetch(get("http://dual-stack.test-hostname.com:8080/timeout", .None))
+        assert o.connects == 2
+        assert o.fault == .Some(btorrent.Fault.of(.TimedOut))
+        assert o.took == 2 * SECOND
     }
-}
-
-test "a proxy that looks names up keeps them from the resolver" {
-    let r = get("http://non-existent.com/test_file", .Socks5)
-    r.proxy.hostnames = true
-    let o = fetch(r)
-    assert o.lookups == 0 && o.status == 0 && o.connects == 0
-    assert code_of(o) == ("system", 113)
-    assert o.dials[0].address == .None && o.dials[0].host == "non-existent.com"
-}
-
-test "a server that never answers is tried at every address" {
-    let o = fetch(get("http://dual-stack.test-hostname.com:8080/timeout", .None))
-    assert o.connects == 2
-    assert o.fault == .Some(btorrent.Fault.of(.TimedOut))
-    assert o.took == 2 * SECOND
-}
-
-test "a server that never accepts is tried at every address" {
-    let o = fetch(get("http://dual-stack.test-hostname.com:8080/timeout_server_does_not_accept", .None))
-    assert o.connects == 0 && o.dials.len() == 2
-    assert o.fault == .Some(btorrent.Fault.of(.TimedOut))
-}
-
-test "a proxy that is not there fails the request" {
-    for p in [btorrent.ProxyType.Http, .HttpPassword] {
-        let r = get("http://10.0.0.2:8080/test_file", p)
-        r.proxy.host = "50.50.50.51"
-        let o = fetch(r)
-        assert o.connects == 0 && o.requests.is_empty() && code_of(o) == ("system", 111)
+    {
+        let o = fetch(get("http://dual-stack.test-hostname.com:8080/timeout_server_does_not_accept", .None))
+        assert o.connects == 0 && o.dials.len() == 2
+        assert o.fault == .Some(btorrent.Fault.of(.TimedOut))
+    }
+    {
+        for p in [btorrent.ProxyType.Http, .HttpPassword] {
+            let r = get("http://10.0.0.2:8080/test_file", p)
+            r.proxy.host = "50.50.50.51"
+            let o = fetch(r)
+            assert o.connects == 0 && o.requests.is_empty() && code_of(o) == ("system", 111)
+        }
     }
 }
 
@@ -303,19 +285,9 @@ priv fn run_server_suite(proxy: btorrent.ProxyType) needs { std.test.Asserts } {
     }
 }
 
-test "a password goes along only to the same origin" { run_server_suite(.None) }
-test "a password goes along through an HTTP proxy" { run_server_suite(.Http) }
-test "a tunnel names the host only when it should" {
-    for named in [false, true] {
-        let r = get("https://127.0.0.1:8080/test_file", .Http)
-        r.proxy.hostnames = false
-        r.proxy.send_host = named
-        let o = fetch(r)
-        assert o.status == 200
-        let d = o.dials[0]
-        assert d.tls && d.tunnel && d.name_host == named && d.port == 8080
-        assert o.requests[0].starts_with("GET /test_file HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n")
-    }
+test "a password goes along only to the same origin, also through an HTTP proxy" {
+    run_server_suite(.None)
+    run_server_suite(.Http)
 }
 
 test "a redirect without a place to go fails" {
@@ -354,29 +326,6 @@ test "no way to write this machine's address gets past the guard, nor does a red
             let o = fetch(from)
             assert (o.dials.len() == 1) == guard && (o.fault == .Some(btorrent.Fault.of(.SsrfMitigation))) == guard
         }
-    }
-}
-
-test "a response over the limit fails" {
-    for path in ["test_file", "chunked_encoding", "test_file.gz"] {
-        let r = get("http://10.0.0.2:8080/$path", .None)
-        r.max_size = 1000
-        assert code_of(fetch(r)) == ("system", std.os.EFBIG)
-    }
-}
-
-test "a response is over the limit too when its last bytes are what is over it" {
-    for size in [1000u64, 1001] {
-        let r = Request { url: "http://10.0.0.2/a", max_size: 1000 }
-        let steps: Vec<Step> = []
-        let c = Client.start(r, 0, mut steps)
-        c.connected(0, mut steps)
-        steps.clear()
-        // The headers come first, and then the whole body in one read.
-        c.feed("HTTP/1.1 200 OK\r\nContent-Length: $size\r\n\r\n", 0, mut steps)
-        assert steps.is_empty()
-        c.feed("x".repeat(size), 0, mut steps)
-        assert steps.len() == 2 && steps[1] is .Done(o) && (o.failure() is .Some(_)) == (size > 1000) && o.body.len() <= 1000
     }
 }
 

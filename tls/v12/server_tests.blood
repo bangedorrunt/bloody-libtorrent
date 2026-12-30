@@ -434,23 +434,3 @@ priv fn run_to(move scene: Scene, mut last: std.bytes.Bytes) -> Ended {
     }
     match ended { .Ok(e) => e, .Err(error) => Ended.Refused { error } }
 }
-
-/// Why the client refuses `scene`, or `None` when it does not. What it sent last stays in `last`.
-priv fn refusal_after(move scene: Scene, mut last: std.bytes.Bytes) -> Option<Error> {
-    match run_to(move scene, mut last) {
-        .Up { session, server, .. } => {
-            session.abort()
-            keys_wipe(move server)
-            .None
-        }
-        .Refused { error } => .Some(error)
-        .Stuck { .. } => .None
-    }
-}
-
-priv fn refusal(move scene: Scene) -> Option<Error> {
-    let last = std.bytes.Bytes.new()
-    refusal_after(move scene, mut last)
-}
-
-priv fn broke(rule: Rule, at: Phase) -> Option<Error> { .Some(Error.Protocol { rule, at }) }

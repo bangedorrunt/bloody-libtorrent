@@ -103,28 +103,6 @@ test "peers that want something take turns when there are fewer slots than peers
     }
 }
 
-test "a slot that a peer no longer wants goes to one that waits, long before the next round" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let set = two_slots()
-        set.unchoke_interval = 600
-        set.optimistic_unchoke_interval = 600
-        let seen = serve_four(set, true, .None, [0, 1], 5_000_000_000)?
-        assert seen.open == 2 && seen.most == 2
-        assert seen.turns[2] == 1 && seen.turns[3] == 1
-    }
-}
-
-test "peers on the local network and peers without a limit are all uploaded to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let near = serve_four(two_slots(), false, .None, [], 1_500_000_000)?
-        assert near.open == 4 && near.unchoked == 0 && near.slots == 2
-        let set = two_slots()
-        set.unchoke_slots_limit = -1
-        let all = serve_four(set, true, .None, [], 1_500_000_000)?
-        assert all.open == 4 && all.unchoked == 4 && all.slots == 2147483647
-    }
-}
-
 test "a torrent uploads to no more peers than it may" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = two_slots()

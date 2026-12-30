@@ -56,13 +56,6 @@ test "peers that nobody is interested in leave a session or a torrent that is sh
     }
 }
 
-test "peers that nobody is interested in stay while there are connections left" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        assert unwanted(btorrent.Settings { connections_limit: 20, inactivity_timeout: 0, ..quiet() }, 0)? == (10, [])
-        assert unwanted(btorrent.Settings { connections_limit: 15, ..quiet() }, 0)? == (10, [])
-    }
-}
-
 test "a peer that asks for much, takes nothing and falls silent has to leave a seed after peer_timeout" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-unread")?

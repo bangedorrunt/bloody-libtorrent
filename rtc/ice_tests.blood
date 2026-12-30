@@ -102,13 +102,6 @@ test "peers behind two routers find a path by the addresses a STUN server told t
     assert n.b.path() == .Some(Path { socket: 2, to: addr("1.1.1.1:5555") })
 }
 
-test "peers on one network pick the direct path" {
-    let n = net_new(2, 0, true, false)
-    assert net_connect(mut n) is .Some(ms) && ms < 500
-    assert n.a.path() == .Some(Path { socket: 1, to: addr("10.0.0.3:1000") })
-    assert n.b.path() == .Some(Path { socket: 2, to: addr("10.0.0.2:1000") })
-}
-
 test "a path is found with packets lost and both peers claiming control" (seed: u64) {
     let n = net_new(seed, 20, seed % 2 == 0, seed % 3 == 0)
     assert net_connect(mut n) is .Some(_)

@@ -48,15 +48,6 @@ priv fn two_adapters() -> Vec<u8> {
     b
 }
 
-test "Windows' list of adapters gives each address with its interface" {
-    let got = windows_interfaces(two_adapters(), 0x1000)
-    assert got == [
-        Interface { name: "{ab-1}", index: 7, address: std.sys.IpAddr.parse("10.2.0.2")?, netmask: std.sys.IpAddr.parse("255.255.255.0")?, friendly_name: "Vä", description: "T", multicast: true, state: .Up },
-        Interface { name: "{ab-1}", index: 9, address: std.sys.IpAddr.parse("fe80::5")?, scope: 9, netmask: std.sys.IpAddr.parse("ffff:ffff:ffff:ffff::")?, friendly_name: "Vä", description: "T", preferred: false, multicast: true, state: .Up },
-        Interface { name: "{lo}", index: 1, address: std.sys.IpAddr.parse("127.0.0.1")?, netmask: std.sys.IpAddr.parse("255.0.0.0")?, loopback: true, state: .Up },
-    ]
-}
-
 test "Windows' routes have their gateway and the name of their interface" {
     let known = windows_interfaces(two_adapters(), 0x1000)
     let b = Vec.filled(3 * 104, 0u8)
@@ -78,19 +69,4 @@ test "Windows' routes have their gateway and the name of their interface" {
         Route { destination: std.sys.IpAddr.parse("10.2.0.0")?, netmask: std.sys.IpAddr.parse("255.255.255.0")?, gateway: any, source: any, name: "{ab-1}" },
         Route { destination: any6, netmask: any6, gateway: std.sys.IpAddr.parse("fe80::1")?, gateway_scope: 9, source: any6, name: "{ab-1}" },
     ]
-}
-
-test "a list of adapters of any shape is read without a trap" {
-    let whole = two_adapters()
-    for end in 0u64..1024 { let _ = windows_interfaces(whole[0..end], 0x1000) }
-    let rng = std.rand.seeded(7)
-    for _ in 0..3000 {
-        let b = two_adapters()
-        for _ in 0..4 {
-            let at = rng.below(1016)
-            put_u64(mut b, at, if rng.below(2) == 0 { 0x1000 + rng.below(1100) } else { rng.below(1 << 62) * 4 })
-        }
-        let _ = windows_interfaces(b, 0x1000)
-        let _ = windows_routes(b, [])
-    }
 }

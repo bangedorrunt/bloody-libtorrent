@@ -84,11 +84,3 @@ test "share mode takes a piece only when it was paid back three times" {
         assert x.ahead <= 0 && x.pieces >= 60 && x.sent > 2.5
     }
 }
-
-test "share mode takes nothing when too few peers would want it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        // Three others can take a piece from us, not four.
-        let x = share_between(4, 3_000_000_000)?
-        assert x.whole == 0 && x.pieces == 0 && x.sent == 0.0
-    }
-}

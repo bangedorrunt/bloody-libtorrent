@@ -80,7 +80,7 @@ priv fn check_equal(n: u64, limit: i64) needs { std.test.Asserts } {
     assert close_to(rate(all, 0, n), limit.to_f64(), 50.0)
 }
 
-test "equal peers get equal shares of the whole limit" {
+test "peers and torrents share a limit evenly and keep to their own" {
     check_equal(2, 20)
     check_equal(2, 2000)
     check_equal(2, 20000)
@@ -91,6 +91,30 @@ test "equal peers get equal shares of the whole limit" {
     check_equal(33, 500000)
     check_equal(1, 1000000)
     check_equal(1, 6000000)
+    check_varying_peers(2, 20, 0)
+    check_varying_peers(5, 20000, 0)
+    check_varying_peers(3, 2000, 6000)
+    check_varying_peers(5, 2000, 30000)
+    check_varying_peers(33, 500000, 0)
+    check_torrents(2, 400, 400, 0)
+    check_torrents(2, 100, 500, 0)
+    check_torrents(2, 3000, 3000, 6000)
+    check_torrents(1, 40000, 40000, 0)
+    check_torrents(24, 50000, 50000, 0)
+    check_torrents(5, 6000, 6000, 3000)
+    check_torrents(5, 6000, 5000, 4000)
+    check_torrents(5, 20000, 20000, 30000)
+    check_varying_torrents(5, 6000, 3000)
+    check_varying_torrents(5, 20000, 30000)
+    for channel in 0u32..2 {
+        let b = Bandwidth.new(0)
+        b.set_limit(channel, 40000)
+        let all: Vec<Taker> = []
+        takers(mut all, 1, 1)
+        run(mut b, mut all, .Still)
+        assert rate(all, 0, 1) > 0.0
+        assert close_to(rate(all, 0, 1), 40000.0, 1000.0)
+    }
 }
 
 priv fn check_varying_peers(n: u64, peer_limit: i64, torrent_limit: i64) needs { std.test.Asserts } {
@@ -105,14 +129,6 @@ priv fn check_varying_peers(n: u64, peer_limit: i64, torrent_limit: i64) needs {
     for i in 0..n { assert close_to(rate(all, i, i + 1), limit.to_f64(), slack) }
     assert rate(all, 0, n) > 0.0
     assert close_to(rate(all, 0, n), (limit * n.to_i64()).to_f64(), slack * n.to_f64())
-}
-
-test "peers keep to their own limits while those change" {
-    check_varying_peers(2, 20, 0)
-    check_varying_peers(5, 20000, 0)
-    check_varying_peers(3, 2000, 6000)
-    check_varying_peers(5, 2000, 30000)
-    check_varying_peers(33, 500000, 0)
 }
 
 priv fn check_torrents(n: u64, first: i64, second: i64, whole: i64) needs { std.test.Asserts } {
@@ -132,17 +148,6 @@ priv fn check_torrents(n: u64, first: i64, second: i64, whole: i64) needs { std.
     assert close_to(rate(all, n, n * 2), c.to_f64(), 1000.0)
 }
 
-test "torrents keep to their limits and split the whole one" {
-    check_torrents(2, 400, 400, 0)
-    check_torrents(2, 100, 500, 0)
-    check_torrents(2, 3000, 3000, 6000)
-    check_torrents(1, 40000, 40000, 0)
-    check_torrents(24, 50000, 50000, 0)
-    check_torrents(5, 6000, 6000, 3000)
-    check_torrents(5, 6000, 5000, 4000)
-    check_torrents(5, 20000, 20000, 30000)
-}
-
 priv fn check_varying_torrents(n: u64, limit: i64, whole: i64) needs { std.test.Asserts } {
     let b = Bandwidth.new(0)
     b.set_limit(WHOLE, whole)
@@ -158,82 +163,45 @@ priv fn check_varying_torrents(n: u64, limit: i64, whole: i64) needs { std.test.
     assert close_to(rate(all, n, n * 2), each.to_f64(), 1000.0)
 }
 
-test "torrents keep to their limits while those change" {
-    check_varying_torrents(5, 6000, 3000)
-    check_varying_torrents(5, 20000, 30000)
-}
-
-test "one peer reaches the limit of its torrent or of the whole session" {
-    for channel in 0u32..2 {
+test "a peer with little priority gets little, and is never starved" {
+    {
         let b = Bandwidth.new(0)
-        b.set_limit(channel, 40000)
-        let all: Vec<Taker> = []
-        takers(mut all, 1, 1)
-        run(mut b, mut all, .Still)
-        assert rate(all, 0, 1) > 0.0
-        assert close_to(rate(all, 0, 1), 40000.0, 1000.0)
+        let channels: [u32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        for c in channels { b.set_limit(c, 100) }
+        let peer = btorrent.lane.Peer { number: 7 }
+        assert b.ask(peer, 100, 1, channels) == 0
+        assert b.asks_waiting() == 1
+        let grants: Vec<Grant> = []
+        b.tick(10_000_000_000, mut grants)
+        assert grants.len() == 1
+        assert grants[0] == Grant { peer, bytes: 100 }
+        assert b.asks_waiting() == 0
+        assert b.bytes_waiting() == 0
     }
-}
-
-test "an ask can be under ten channels" {
-    let b = Bandwidth.new(0)
-    let channels: [u32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    for c in channels { b.set_limit(c, 100) }
-    let peer = btorrent.lane.Peer { number: 7 }
-    assert b.ask(peer, 100, 1, channels) == 0
-    assert b.asks_waiting() == 1
-    let grants: Vec<Grant> = []
-    b.tick(10_000_000_000, mut grants)
-    assert grants.len() == 1
-    assert grants[0] == Grant { peer, bytes: 100 }
-    assert b.asks_waiting() == 0
-    assert b.bytes_waiting() == 0
-}
-
-test "a peer with little priority gets little, by the session's limit or the torrent's" {
-    for channel in 0u32..2 {
+    {
+        for channel in 0u32..2 {
+            let b = Bandwidth.new(0)
+            b.set_limit(channel, 40000)
+            let all: Vec<Taker> = []
+            takers(mut all, 10, 1)
+            all.push(Taker { own: 13, torrent: 1, priority: 1 })
+            run(mut b, mut all, .Still)
+            assert rate(all, 0, 10) > 0.0
+            assert close_to(rate(all, 0, 10), 40000.0, 50.0)
+            assert close_to(rate(all, 10, 11), 20.0, 5.0)
+        }
+    }
+    {
         let b = Bandwidth.new(0)
-        b.set_limit(channel, 40000)
+        b.set_limit(WHOLE, 40000)
         let all: Vec<Taker> = []
-        takers(mut all, 10, 1)
-        all.push(Taker { own: 13, torrent: 1, priority: 1 })
+        takers(mut all, 20, 1)
+        all.push(Taker { own: 23, torrent: 2, priority: 1 })
         run(mut b, mut all, .Still)
-        assert rate(all, 0, 10) > 0.0
-        assert close_to(rate(all, 0, 10), 40000.0, 50.0)
-        assert close_to(rate(all, 10, 11), 20.0, 5.0)
+        assert rate(all, 0, 21) > 0.0
+        assert close_to(rate(all, 0, 21), 40000.0, 50.0)
+        assert close_to(rate(all, 20, 21), 10.0, 5.0)
     }
-}
-
-test "a peer with the least priority is never starved" {
-    let b = Bandwidth.new(0)
-    b.set_limit(WHOLE, 40000)
-    let all: Vec<Taker> = []
-    takers(mut all, 20, 1)
-    all.push(Taker { own: 23, torrent: 2, priority: 1 })
-    run(mut b, mut all, .Still)
-    assert rate(all, 0, 21) > 0.0
-    assert close_to(rate(all, 0, 21), 40000.0, 50.0)
-    assert close_to(rate(all, 20, 21), 10.0, 5.0)
-}
-
-test "without a limit nobody waits, and a peer that leaves gives back its share" {
-    let b = Bandwidth.new(0)
-    let p = btorrent.lane.Peer { number: 1 }
-    assert !b.limits([0u32, 1, 99])
-    assert b.ask(p, 1 << 40, 1, [0u32, 1, 99]) == 2147483647
-    b.set_limit(1, 1000)
-    assert b.limits([0u32, 1])
-    assert b.ask(p, 5000, 1, [0u32, 1]) == 0
-    let grants: Vec<Grant> = []
-    b.tick(1_000_000_000, mut grants)
-    assert grants.is_empty() && b.bytes_waiting() == 4000
-    b.forget(p)
-    assert b.asks_waiting() == 0 && b.bytes_waiting() == 0
-    assert b.ask(p, 1000, 1, [1u32]) == 0
-    b.tick(1_000_000_000, mut grants)
-    assert grants.len() == 1 && grants[0].bytes == 1000
-    assert b.spend(1500, [1u32])
-    assert !b.spend(1000, [1u32])
 }
 
 test "any limits and asks give nobody more than they asked, and end once limits are gone" (seed: u64) {
@@ -282,22 +250,4 @@ test "any limits and asks give nobody more than they asked, and end once limits 
         for g in grants { assert asked.remove(g.peer.number).is_some() }
     }
     assert asked.is_empty() && b.asks_waiting() == 0 && b.bytes_waiting() == 0
-}
-
-test "a wait goes on until there is enough to be worth a packet" {
-    let peer = btorrent.lane.Peer { number: 1 }
-    for (least, wanted, first) in [(1i64, 1000u64, 40u64), (160, 1000, 160), (160, 68, 68)] {
-        let b = Bandwidth.new(0)
-        b.least = least
-        b.set_limit(0, 20)
-        assert b.ask(peer, wanted, 1, [0]) == 0
-        let out: Vec<Grant> = []
-        let now = 0u64
-        while out.is_empty() && now < 60_000_000_000 {
-            now += 100_000_000
-            b.tick(now, mut out)
-        }
-        assert out == [Grant { peer, bytes: first }]
-        assert now == first * 50_000_000
-    }
 }

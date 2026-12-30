@@ -68,16 +68,13 @@ priv fn meet(mut s: btorrent.Session, t: btorrent.TorrentId, at: Vec<std.sys.Soc
 priv const ALL: Seen = Seen { accepted: 3, connected: 3, disconnected: 0 }
 priv const NOBODY: Seen = Seen { accepted: 0, connected: 0, disconnected: 0 }
 
-test "a paused torrent leaves its peers" {
+test "a paused torrent and those of a paused session leave their peers" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = pausing({ mut _s => () }, { mut s, t, at => meet(mut s, t, at) }, { mut s, t => { let _ = try s.pause(t) } })?
         assert r.middle == ALL
         assert r.last.disconnected == 3
         assert r.marked && !r.paused
     }
-}
-
-test "the torrents of a paused session leave their peers" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = pausing({ mut _s => () }, { mut s, t, at => meet(mut s, t, at) }, { mut s, _t => s.pause_session() })?
         assert r.middle == ALL
@@ -86,15 +83,12 @@ test "the torrents of a paused session leave their peers" {
     }
 }
 
-test "a torrent added to a paused session connects to nobody" {
+test "a paused torrent and one in a paused session connect to nobody" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = pausing({ mut s => s.pause_session() }, { mut s, t, at => meet(mut s, t, at) }, { mut _s, _t => () })?
         assert r.middle == NOBODY && r.last == NOBODY
         assert !r.marked && r.paused
     }
-}
-
-test "a paused torrent connects to nobody" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = pausing({ mut _s => () }, { mut s, t, at => { let _ = try s.pause(t); meet(mut s, t, at) } }, { mut _s, _t => () })?
         assert r.middle == NOBODY && r.last == NOBODY
@@ -102,23 +96,17 @@ test "a paused torrent connects to nobody" {
     }
 }
 
-test "pausing a torrent is told of once" {
+test "pausing and resuming are told of once" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = pausing({ mut _s => () }, { mut _s, _t, _at => () }, { mut s, t => { let _ = try s.pause(t) } })?
         assert (r.resumes, r.pauses) == (0, 1)
         assert r.marked
     }
-}
-
-test "pausing the session is told of once for a torrent" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = pausing({ mut _s => () }, { mut _s, _t, _at => () }, { mut s, _t => s.pause_session() })?
         assert (r.resumes, r.pauses) == (0, 1)
         assert !r.marked
     }
-}
-
-test "pausing and resuming the session are told of once each" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = pausing({ mut _s => () }, { mut s, _t, _at => s.pause_session() }, { mut s, _t => s.resume_session() })?
         assert (r.resumes, r.pauses) == (1, 1)

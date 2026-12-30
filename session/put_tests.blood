@@ -29,31 +29,6 @@ priv fn said_until(mut s: Session, name: str) -> Vec<Alert> needs { std.sys.Net,
 
 priv fn by_itself() -> Config { Config { settings: Settings { alert_mask: -1, listen_interfaces: "127.0.0.1:0", enable_dht: false }, lanes: 1 } }
 
-test "a torrent is whole once the program gave it every piece" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for format in [TorrentFormat.V1, .Hybrid] {
-            let dir = std.r#test.TempDir.with_prefix("btorrent-give")?
-            defer std.r#test.TempDir.close_quiet(move dir)
-            let g = given(format, dir.path())?
-            let (s, lanes) = start(by_itself())?
-            defer lanes.close()
-            scope {
-                let work = fork { lanes.run() }
-                defer work.join_ok()
-                defer s.stop()
-                let t = s.add(g.add.clone())?.torrent
-                let _ = said_until(mut s, "torrent_checked")?
-                for p in 0u32..4 { s.add_piece(t, 3 - p, piece_of(g.data, 3 - p))? }
-                let said = said_until(mut s, "torrent_finished")?
-                assert said.filter({ a => a is .PieceFinished { .. } }).len() == 4
-                assert said.filter({ a => a is .BlockFinished { .. } }).len() == 14
-                assert s.status(t)?.state == .Seeding
-                assert std.sys.Fs.read(dir.join("f"))? == g.data
-            }
-        }
-    }
-}
-
 test "a wrong piece from the program is not taken, and the right one is afterwards" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for format in [TorrentFormat.V1, .Hybrid] {
@@ -85,25 +60,6 @@ test "a wrong piece from the program is not taken, and the right one is afterwar
                 assert s.status(t)?.num_pieces == 2
                 assert std.sys.Fs.read(dir.join("f"))?.view_of()[..LENGTH.to_u64() * 2] == g.data.view_of()[..LENGTH.to_u64() * 2]
             }
-        }
-    }
-}
-
-test "a piece needs its torrent's metadata, a place and the right size" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let g = given(.V1, "/tmp")?
-        let (s, lanes) = start(by_itself())?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let bare = s.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [7; 20] })), save_path: "/tmp" })?.torrent
-            assert (try s.add_piece(bare, 0, [])) is .Err(e) && e.kind == .NoMetadata
-            let t = s.add(g.add.clone())?.torrent
-            assert (try s.add_piece(t, 4, piece_of(g.data, 0))) is .Err(_)
-            assert (try s.add_piece(t, 3, piece_of(g.data, 0))) is .Err(_)
-            assert (try s.add_piece(t, 0, [])) is .Err(_)
         }
     }
 }

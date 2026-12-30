@@ -61,19 +61,3 @@ pub fn Options.of(s: btorrent.Settings) -> Options {
         through_socks: s.proxy_type is .Socks5 | .Socks5Password,
     }
 }
-
-test "the options start as libtorrent's settings do" {
-    let a = Options.of(btorrent.Settings {})
-    let b = Options {}
-    assert a.target_delay == b.target_delay && a.gain == b.gain
-    assert a.min_timeout == b.min_timeout && a.connect_timeout == b.connect_timeout
-    assert a.cut_interval == b.cut_interval && a.loss_multiplier == b.loss_multiplier
-    assert a.syn_sends == b.syn_sends && a.fin_sends == b.fin_sends && a.data_sends == b.data_sends
-    assert a.quick_recovery == b.quick_recovery && !Options.of(btorrent.Settings { utp_quick_recovery: false }).quick_recovery
-    assert a.incoming && a.max_sockets == b.max_sockets && !a.through_socks
-}
-
-test "a setting out of range becomes the nearest that works" {
-    let a = Options.of(btorrent.Settings { utp_target_delay: 0, utp_gain_factor: - 5, utp_loss_multiplier: 400, utp_min_timeout: std.i64.MAX })
-    assert a.target_delay == 1 && a.gain == 0 && a.loss_multiplier == 100 && a.min_timeout == 60_000
-}

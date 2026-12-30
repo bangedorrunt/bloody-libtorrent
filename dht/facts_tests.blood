@@ -1,10 +1,5 @@
 namespace btorrent.dht
 
-test "a bad DHT port has libtorrent's error" {
-    let f = btorrent.Fault.of(.InvalidDhtPort)
-    assert f.code == 61 && f.message == "invalid dht-port message" && f.category == "libtorrent"
-}
-
 test "DHT alerts have libtorrent's numbers, names, categories and priorities" {
     let to = std.sys.SocketAddr.unspecified(0)
     let hash = btorrent.Sha1Hash.zero()

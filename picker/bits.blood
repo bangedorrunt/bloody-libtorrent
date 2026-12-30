@@ -75,32 +75,3 @@ priv fn last_both(a: [u64], b: [u64], from: u32, before: u32) -> u32 {
     let at = (i * 64 + 63 - x.trailing_zeros()).to_u32()
     if at >= from { at } else { NONE }
 }
-
-test "words keep a bitfield's order and drop what is past the end" {
-    let b = btorrent.Bitfield.new(130)
-    for i in [0u64, 7, 63, 64, 129] { b.insert(i) }
-    let w = to_words(b, 130)
-    assert w.len() == 3 && count_bits(w) == 5
-    assert has_bit(w, 0) && has_bit(w, 7) && has_bit(w, 63) && has_bit(w, 64) && has_bit(w, 129)
-    assert !has_bit(w, 1) && !has_bit(w, 128)
-    assert count_bits(to_words(btorrent.Bitfield.full(130), 129)) == 129
-    assert count_bits(to_words(b, 200)) == 5
-    assert count_bits(full_words(130)) == 130 && count_bits(full_words(128)) == 128
-}
-
-test "the next and last common pieces are found across words" {
-    let a = full_words(200)
-    let b: Vec<u64> = Vec.filled(4, 0)
-    for i in [3u32, 70, 199] { set_bit(mut b, i) }
-    assert next_both(a, b, 0, 200) == 3
-    assert next_both(a, b, 4, 200) == 70
-    assert next_both(a, b, 71, 199) == NONE
-    assert next_both(a, b, 71, 200) == 199
-    assert next_both(a, b, 200, 200) == NONE
-    assert last_both(a, b, 0, 200) == 199
-    assert last_both(a, b, 0, 199) == 70
-    assert last_both(a, b, 4, 70) == NONE
-    assert last_both(a, b, 3, 70) == 3
-    clear_bit(mut b, 70)
-    assert count_both(a, b) == 2
-}

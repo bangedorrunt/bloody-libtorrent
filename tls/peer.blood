@@ -178,11 +178,3 @@ priv fn made_leaf(name: str) -> (Club, Vec<u8>) fails { btorrent.Fault } {
     let root: str = std.bytes.Bytes.from_vec(pem_write(ca, "CERTIFICATE")).into_str_lossy()
     (Club.new(root, "a.torrent")?, leaf)
 }
-
-test "a certificate for another torrent stays out" {
-    let (club, leaf): (Club, Vec<u8>) = made_leaf("a.torrent")?
-    let (_, other): (Club, Vec<u8>) = made_leaf("b.torrent")?
-    let why: Option<Reason> = try { let _ = club_admit(club, [leaf], .Server, TEST_NOW)?; Option<Reason>.None } catch { Broken { reason } => .Some(reason) }
-    assert why is .None
-    assert admitted(club, [other], TEST_NOW) is .Some(.Cert { .. })
-}

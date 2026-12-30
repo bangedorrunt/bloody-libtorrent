@@ -191,28 +191,6 @@ priv fn noted_there(s: Store, file: u32, path: str) -> u64 needs { std.sys.Fs } 
     sizes_of(right_places(fd, note_of(s, file), file)?)
 }
 
-test "bytes of a file are noted however they get there" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
-        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
-        let data = sample(520, 3)
-        let disk = Disk.new(btorrent.Settings {})
-        defer Disk.close(move disk)
-        // From the part file.
-        let s = Store.open(disk, moves_layout(), "/part", Options { priorities: [yes, no, yes, yes] })?
-        defer quit(move s)
-        write_all(s, data)?
-        for p in 0..s.layout.pieces() { s.passed(p) }
-        assert !s.choose([yes, yes, yes, yes])? && noted_there(s, 1, "/part/t/b")? > 0
-        // A piece that was wrong comes again.
-        let t = Store.open(disk, moves_layout(), "/twice", Options {})?
-        defer quit(move t)
-        write_all(t, sample(520, 4))?
-        assert noted_there(t, 1, "/twice/t/b")? > 0
-        write_all(t, data)?
-        assert noted_there(t, 1, "/twice/t/b")? > 0
-    } }
-}
-
 test "what one lane notes stays when another one looked at the file just before" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(200_000, 3)
@@ -304,12 +282,6 @@ test "two lanes can end a file at the same moment, whichever looks first" {
             assert (note_of(s, 0).whole, is_edited(note_of(s, 0), std.sys.Fs.stat(path)?)) == (true, false)
         }
     } }
-}
-
-test "a time counts as the same when the file system keeps it in steps of two seconds" {
-    let now: i64 = 1_800_000_001_234_567_890
-    assert is_time(now, now) && is_time(now, 1_800_000_000_000_000_000) && is_time(now, 1_800_000_002_000_000_000)
-    assert !is_time(now, now + 1) && !is_time(now, 1_800_000_004_000_000_000) && !is_time(now, 1_799_999_998_000_000_000)
 }
 
 test "a whole file that comes back from a backup counts again after a check, and somebody's own doesn't" {

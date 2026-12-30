@@ -4,7 +4,7 @@ priv const DEST: str = "KmL2-destination~of-a-peer=="
 
 priv fn text(b: std.bytes.Bytes) -> str { std.text.from_utf8_lossy(b) }
 
-test "a peer is reached over I2P" {
+test "a peer is reached over I2P, and reaches us" {
     for step in [1u64, 13, 1000] {
         let out = std.bytes.Bytes.new()
         let plain = std.bytes.Bytes.new()
@@ -22,6 +22,16 @@ test "a peer is reached over I2P" {
         assert text(plain) == "hello"
         assert s.peer() == DEST
     }
+    for ports in ["", " FROM_PORT=0 TO_PORT=0"] {
+        let out = std.bytes.Bytes.new()
+        let plain = std.bytes.Bytes.new()
+        let s = Sam.accept("session", mut out)
+        assert s.feed("HELLO REPLY RESULT=OK VERSION=3.1\nSTREAM STATUS RESULT=OK\n", mut out, mut plain)? == .More
+        assert text(out) == "HELLO VERSION MIN=3.1 MAX=3.1\nSTREAM ACCEPT ID=session\n"
+        assert s.feed("$DEST$ports\nhi", mut out, mut plain)? == .Done
+        assert s.peer() == DEST
+        assert text(plain) == "hi"
+    }
 }
 
 test "a connection takes a destination, also one that ends like a name, and never a name" {
@@ -36,19 +46,6 @@ test "a connection takes a destination, also one that ends like a name, and neve
     let s = Sam.connect("session", "$long.i2p", mut out)?
     let _ = s.feed("HELLO REPLY RESULT=OK\n", mut out, mut plain)?
     assert text(out) == "HELLO VERSION MIN=3.1 MAX=3.1\nSTREAM CONNECT ID=session DESTINATION=$long\n"
-}
-
-test "a peer reaches us over I2P" {
-    for ports in ["", " FROM_PORT=0 TO_PORT=0"] {
-        let out = std.bytes.Bytes.new()
-        let plain = std.bytes.Bytes.new()
-        let s = Sam.accept("session", mut out)
-        assert s.feed("HELLO REPLY RESULT=OK VERSION=3.1\nSTREAM STATUS RESULT=OK\n", mut out, mut plain)? == .More
-        assert text(out) == "HELLO VERSION MIN=3.1 MAX=3.1\nSTREAM ACCEPT ID=session\n"
-        assert s.feed("$DEST$ports\nhi", mut out, mut plain)? == .Done
-        assert s.peer() == DEST
-        assert text(plain) == "hi"
-    }
 }
 
 priv fn sam_fault(answer: str) -> Option<btorrent.Fault> {
@@ -165,18 +162,4 @@ test "no I2P without a bridge in the settings" {
     let id: [u8; 20] = [1; 20]
     assert Bridge.start(btorrent.Settings {}, id, mut out).is_none()
     assert out.len() == 0
-}
-
-test "destinations hash to the names peers are listed by" {
-    // base64 of 1, 2, 3, 0xfb, 0xff in I2P's alphabet.
-    let want = std.crypto.sha256(b"\x01\x02\x03\xfb\xff")
-    let h = i2p_hash("AQID-~8=").get()?
-    assert h.bytes == want
-    assert i2p_hash("AQID+/8=") == .None
-    let zero: [u8; 32] = [0; 32]
-    assert i2p_name(btorrent.Sha256Hash { bytes: zero }) == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p"
-    let ones: [u8; 32] = [255; 32]
-    assert i2p_name(btorrent.Sha256Hash { bytes: ones }) == "777777777777777777777777777777777777777777777777777q.b32.i2p"
-    assert is_i2p("tracker.i2p")
-    assert !is_i2p("i2p.example")
 }

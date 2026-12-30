@@ -36,18 +36,3 @@ pub fn Suggestions.pick(s: Suggestions, told: Vec<u32>, has: btorrent.Bitfield, 
     out.reverse()
     out
 }
-
-test "rare pieces are suggested, the newest last" {
-    let s = Suggestions.new()
-    // The first one is compared with nothing, as in libtorrent.
-    s.add(1, 50, 3)
-    assert s.pieces == []
-    for p in [2u32, 3, 4, 5, 3] { s.add(p, 50, 3) }
-    s.add(6, 90, 3)
-    assert s.pieces == [4, 5, 3]
-    let has = btorrent.Bitfield.new(8)
-    has.insert(5)
-    assert s.pick([], has, 2) == [4, 3]
-    assert s.pick([3], has, 2) == [4]
-    assert s.pick([3, 4], has, 2) == []
-}

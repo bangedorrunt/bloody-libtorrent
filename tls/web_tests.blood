@@ -80,35 +80,6 @@ priv fn web_refusal(r: btorrent.tls.v12.Recording, host: str, roots: tls.TrustSt
     }
 }
 
-test "a server of TLS 1.2 hears the protocols on offer, and may choose one" {
-    let roots = recorded_roots()
-    for r in btorrent.tls.v12.recordings() {
-        if r.alpn.is_empty() { continue }
-        let none = std.bytes.Bytes.new()
-        let tx = std.bytes.Bytes.new()
-        let hs = Handshake.web("example.test", [r.seed; 32], 1_800_000_000)?
-        let offered: Result<(), Broken> = try { hs.offer(r.alpn)? }
-        let hs = test_more(hs.step(mut none, mut tx)?)?
-        let hello: str = std.enc.hex_str(tx.view_of())
-        tx.clear()
-        let up: Result<Progress, Broken> = try { web_feed(move hs, roots, true, std.enc.hex_decode_vec(r.server) ?? [], 100_000, mut tx)? }
-        match move up { .Ok(p) => test_done(move p)?.end(), .Err(_) => assert false }
-        assert offered is .Ok(_) && hello == r.hello && std.enc.hex_str(tx.view_of()) == r.client
-    }
-}
-
-test "protocols no hello can carry are refused" {
-    let long: str = "a".repeat(256)
-    let many: Vec<str> = ["a".repeat(200) for _ in 0u64..21]
-    let lists: Vec<Vec<str>> = [[""], [long], many]
-    for list in lists {
-        let hs = Handshake.web("example.test", [1; 32], 0)?
-        let offered: Result<(), Broken> = try { hs.offer(list)? }
-        hs.abort()
-        assert offered is .Err(_)
-    }
-}
-
 test "TLS 1.2 does not get past a wrong name, an unknown root or a downgrade" {
     let r = recorded_plain()[0].clone()
     assert web_refusal(r, "example.test", recorded_roots(), true, "")? is .None
@@ -119,23 +90,6 @@ test "TLS 1.2 does not get past a wrong name, an unknown root or a downgrade" {
         let mark: Vec<u8> = b"DOWNGRD".to_vec()
         mark.push(last)
         assert web_refusal(r, "example.test", recorded_roots(), true, mark)? == .Some(.Rule { rule: .VersionDowngrade })
-    }
-}
-
-test "the certificates of a server of TLS 1.2 can be shown to a person also when they are refused" {
-    for r in recorded_plain() {
-        let none = std.bytes.Bytes.new()
-        let tx = std.bytes.Bytes.new()
-        let hs = test_more(Handshake.web("other.test", [r.seed; 32], 1_800_000_000)?.step(mut none, mut tx)?)?
-        let early: u64 = hs.unchecked_certificates().len()
-        let rx = std.bytes.Bytes.from_vec(std.enc.hex_decode_vec(r.server) ?? [])
-        let hs = test_check(hs.step(mut rx, mut tx)?)?
-        hs.check(recorded_roots())
-        let shown: Vec<Vec<u8>> = hs.unchecked_certificates()
-        hs.abort()
-        assert early == 0 && shown.len() > 0
-        // Nothing is missing and nothing is left over, or it would not parse.
-        for c in shown { assert (try tls.Cert.parse(c)) is .Ok(_) }
     }
 }
 

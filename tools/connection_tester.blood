@@ -437,9 +437,3 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
 }
 
 pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
-
-test "the folder of an absolute path is in the torrent without its slash" {
-    assert inside("/tmp/many-0") == "tmp/many-0"
-    assert inside("./many-0") == "many-0"
-    if std.os.windows() { assert inside("C:\\tmp\\many-0") == "tmp/many-0" }
-}

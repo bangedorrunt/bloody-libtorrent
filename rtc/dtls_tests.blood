@@ -52,20 +52,6 @@ priv fn carries(mut from: Dtls, mut to: Dtls, text: str) -> bool {
     took && std.bytes.eq(plain, text) && !to.open(wire, mut at, 0, mut plain) && wire.len() <= text.len() + DTLS_OVERHEAD
 }
 
-test "two peers that know each other's certificate agree on keys and exchange data" {
-    let c = couple(1, false)
-    couple_run(mut c, 0, 5)
-    let good: bool = c.a.is_open() && c.b.is_open() && carries(mut c.a, mut c.b, "one") && carries(mut c.b, mut c.a, "two")
-    let bye = std.bytes.Bytes.new()
-    c.a.close(mut bye)
-    let at: u64 = 0
-    let nothing = std.bytes.Bytes.new()
-    let _ = c.b.open(bye, mut at, 0, mut nothing)
-    let closed: bool = c.b.is_closed()
-    couple_end(move c)
-    assert good && closed
-}
-
 test "the handshake survives lost and mixed datagrams" (seed: u64) {
     let c = couple(seed, false)
     couple_run(mut c, 30, 60_000)

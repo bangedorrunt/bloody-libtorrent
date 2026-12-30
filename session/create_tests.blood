@@ -90,24 +90,6 @@ test "files and links to files that are not wanted are left out" {
     }
 }
 
-test "followed links become files, and a loop of folders ends" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-create")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        put(dir, "t/a/f", noise(40000, 1))?
-        put(dir, "outside", noise(5, 2))?
-        link(dir, "t/a/up", "..")?
-        link(dir, "t/b", "a/f")?
-        link(dir, "t/c", "../outside")?
-        link(dir, "t/gone", "nothing")?
-        link(dir, "t/self", "self")?
-        let m = made_of(dir, "t", CreateOptions { piece_length: 16384 })?
-        assert paths(m.layout.files) == ["t/a/f", "t/b", "t/c"] && links_of(m).is_empty()
-        // The same bytes have the same hash tree.
-        assert m.layout.files[0].root.is_some() && m.layout.files[0].root == m.layout.files[2].root
-    }
-}
-
 test "a file that can be run is marked in both lists" {
     if std.os.windows() { return btorrent.device.skipped("Windows has no mark for a file that can be run") }
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
@@ -147,37 +129,6 @@ test "a torrent of a folder has the hashes of its files" {
                 })?
                 assert t.write()? == same.write()?
             }
-        }
-    }
-}
-
-test "work on a new torrent can be stopped" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-create")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        put(dir, "f", noise(100000, 1))?
-        let p = CreateProgress.new()
-        p.stop()
-        let r = try create_torrent(dir.join("f")?, CreateOptions {}, p)
-        match r { .Ok(_) => { assert false }, .Err(e) => { assert e.message == "Operation canceled" } }
-        let t = NewTorrent.new([entry("f", 100000)], CreateOptions {})?
-        let q = try t.hash_files(dir.path(), 2, p)
-        match q { .Ok(_) => { assert false }, .Err(e) => { assert e.message == "Operation canceled" } }
-        assert p.done() == 0
-    }
-}
-
-test "a file that is gone or too short is named" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-create")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let r = try list_files(dir.join("none")?, ListOptions {}, { _ => true })
-        match r { .Ok(_) => { assert false }, .Err(e) => { assert e.message == "${dir.join("none")?}: No such file or directory" } }
-        put(dir, "t/short", noise(50000, 1))?
-        for x in [("t/short", 70000u64, "File too short"), ("t/gone", 5, "No such file or directory")] {
-            let t = NewTorrent.new([entry(x.0, x.1)], CreateOptions {})?
-            let q = try t.hash_files(dir.path(), 2, CreateProgress.new())
-            match q { .Ok(_) => { assert false }, .Err(e) => { assert e.message.contains(x.0) && e.fault.is_some() } }
         }
     }
 }

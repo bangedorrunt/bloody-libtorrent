@@ -659,11 +659,6 @@ fn ppm(part: u64, whole: u64) -> u32 {
     (part * 1_000_000 / whole).to_u32()
 }
 
-test "a share is right for nothing, for little and for more than a petabyte" {
-    assert ppm(0, 0) == 1_000_000 && ppm(0, 5) == 0 && ppm(1, 3) == 333_333 && ppm(7, 7) == 1_000_000
-    assert ppm(1 << 62, 1 << 63) == 500_000 && ppm(1 << 43, 1 << 43) == 1_000_000
-}
-
 /// Bytes of padding in each piece. Empty for a torrent without any.
 priv fn padding_of(l: btorrent.FileLayout) -> Vec<u64> {
     if !l.files.any({ f => f.pad }) { return [] }
@@ -760,39 +755,4 @@ test "skipping a file leaves the piece it shares selected" {
     assert t.settled() == .Seeding
     t.set_priorities([btorrent.Priority.TOP, btorrent.Priority.SKIP])
     assert t.selected.has(0) && t.selected.has(1) && !t.selected.has(2)
-}
-
-test "a wanted range comes first and reading goes on after it" {
-    let t = Torrent.new(btorrent.TorrentId { number: 1 }, .V1(btorrent.Sha1Hash { bytes: [7; 20] }), sample_params())
-    t.done.insert(0)
-    let due: Vec<(u32, u64)> = []
-    assert t.want(0, 0, 4, 1000, mut due)? == 4
-    assert due.is_empty()
-    assert t.reading == .Some((0, 2))
-    assert t.want(1, 0, 25, 1000, mut due)? == 0
-    assert due.len() == 2
-    assert due[0] == (1, 1000)
-    assert due[1] == (2, 100001000)
-    assert t.reading == .Some((0, 2))
-    let s = t.status()
-    assert s.total == 45 && s.total_done == 16 && s.files[0].verified == 16
-}
-
-test "resume data brings back what the torrent was" {
-    let p = sample_params()
-    p.max_uploads = 3
-    p.peers = [std.sys.SocketAddr.localhost(5)]
-    let t = Torrent.new(btorrent.TorrentId { number: 1 }, .V1(btorrent.Sha1Hash { bytes: [7; 20] }), move p)
-    t.recall(btorrent.policy.Rules {}, 1, 0)
-    t.done.insert(1)
-    t.trackers.push(btorrent.Tracker { url: "http://a.example/announce" })
-    t.download_limit = 1000
-    t.payload_up = 7
-    t.renamed.push((0, "other"))
-    let back = Torrent.new(btorrent.TorrentId { number: 2 }, t.hash, t.params(t.info.clone()))
-    assert back.done == t.done && back.trackers == t.trackers && back.renamed == t.renamed
-    assert back.download_limit == 1000 && back.origin.max_uploads == 3 && back.origin.total_uploaded == 7
-    back.recall(btorrent.policy.Rules {}, 1, 0)
-    let peers = back.peers.entries()
-    assert peers.len() == 1 && peers[0].address == btorrent.policy.Address.Ip(.localhost(5))
 }

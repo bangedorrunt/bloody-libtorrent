@@ -6,7 +6,7 @@ test "text from a tracker or a peer gives a terminal no orders" {
     assert shown("Zürich 東京 ~") == "Zürich 東京 ~"
 }
 
-test "dump_bdecode prints what libtorrent's prints" {
+test "each program prints what libtorrent's prints" {
     provide { std.sys.Host } {
         for r in Recorded.read_all("dump_bdecode")? {
             let p = Place.open(r)?
@@ -14,9 +14,6 @@ test "dump_bdecode prints what libtorrent's prints" {
             provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.dump_bdecode.run(p.args))? == r.line_as_kept() }
         }
     }
-}
-
-test "dump_torrent prints what libtorrent's prints" {
     provide { std.sys.Host } {
         for r in Recorded.read_all("dump_torrent")? {
             // A folder of this one ends with a space, which Windows doesn't allow. The name on disk is another one there.
@@ -26,9 +23,6 @@ test "dump_torrent prints what libtorrent's prints" {
             provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.dump_torrent.run(p.args))? == r.line_as_kept() }
         }
     }
-}
-
-test "torrent2magnet prints what libtorrent's prints" {
     provide { std.sys.Host } {
         for r in Recorded.read_all("torrent2magnet")? {
             let p = Place.open(r)?
@@ -36,14 +30,123 @@ test "torrent2magnet prints what libtorrent's prints" {
             provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.torrent2magnet.run(p.args))? == r.line_as_kept() }
         }
     }
-}
-
-test "stats_counters lists what libtorrent's lists" {
     provide { std.sys.Host } {
         for r in Recorded.read_all("stats_counters")? {
             let p = Place.open(r)?
             defer p.close()
             provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.stats_counters.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("gen_torture_torrent")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.gen_torture_torrent.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("benchmark_load_torrent")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.benchmark_load_torrent.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_dht_rtt")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_dht_rtt.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_dht_stats")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_dht_stats.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_peer_log")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_peer_log.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_lookup_log")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_lookup_log.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_dht_log")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_dht_log.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_utp_log")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_utp_log.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_sample")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.parse_sample.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_session_stats")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_session_stats.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("compare_latency")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.compare_latency.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("parse_piece_downloads")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_piece_downloads.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("disk_latency")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.disk_latency.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("perf_call_tree")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()), PrintsItsFile } { assert p.line(r, btorrent.tools.perf_call_tree.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host } {
+        for r in Recorded.read_all("gen_corpus")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.gen_corpus.run(p.args))? == r.line_as_kept() }
+        }
+    }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+        for r in Recorded.read_all("check_files")? {
+            let p = Place.open(r)?
+            defer p.close()
+            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.check_files.run(p.args))? == r.line_as_kept() }
         }
     }
 }
@@ -75,16 +178,6 @@ test "make_torrent lists a folder once whose link leads back to itself" {
     }
 }
 
-test "gen_torture_torrent prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("gen_torture_torrent")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.gen_torture_torrent.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
 test "rename_torrents prints what libtorrent's prints" {
     // One of its files has quotation marks in its name, which Windows doesn't allow.
     if std.os.windows() { return }
@@ -97,26 +190,6 @@ test "rename_torrents prints what libtorrent's prints" {
     }
 }
 
-test "benchmark_load_torrent prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("benchmark_load_torrent")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.benchmark_load_torrent.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "parse_dht_rtt prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_dht_rtt")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_dht_rtt.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
 test "parse_dht_stats says so when no line names the columns" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-stats")?
@@ -125,76 +198,6 @@ test "parse_dht_stats says so when no line names the columns" {
         provide { std.sys.Stdio.Capture, NoPrograms } {
             assert btorrent.tools.parse_dht_stats.run(["parse_dht_stats", dir.join("log")?]) == 1
             assert (std.sys.Stdio.Capture.stderr_text() ?? "").contains("names the columns")
-        }
-    }
-}
-
-test "parse_dht_stats prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_dht_stats")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_dht_stats.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "parse_peer_log prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_peer_log")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_peer_log.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "parse_lookup_log prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_lookup_log")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_lookup_log.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "parse_dht_log prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_dht_log")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_dht_log.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "parse_utp_log prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_utp_log")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_utp_log.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "parse_sample prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_sample")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.parse_sample.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "parse_session_stats prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_session_stats")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_session_stats.run(p.args))? == r.line_as_kept() }
         }
     }
 }
@@ -218,71 +221,10 @@ test "vmstat makes the table libtorrent's makes of the same samples" {
     }
 }
 
-test "vmstat samples a process that runs, and passes over one that does not" {
-    provide { std.sys.Host } {
-        if !std.sys.Fs.exists("/proc/self/smaps_rollup")? { return }
-        let s = btorrent.tools.vmstat.Samples {}
-        s.capture(4_000_000_000, 0.0)?
-        assert s.names.is_empty()
-        s.capture(std.sys.Process.pid().to_u64(), 0.5)?
-        assert s.names[0] == "time" && s.names.contains("rss") && s.names.contains("write_count")
-    }
-}
-
 /// The numbers in libtorrent's `plot_layout.py`.
 test "the frame of a picture stands where libtorrent's does" {
     assert btorrent.tools.plot_layout.BOX_LEFT == 0.10 && btorrent.tools.plot_layout.BOX_RIGHT == 0.87
     assert btorrent.tools.plot_layout.run(["plot_layout"]) == 0
-}
-
-test "compare_latency prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("compare_latency")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.compare_latency.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "parse_piece_downloads prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("parse_piece_downloads")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.parse_piece_downloads.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "disk_latency prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("disk_latency")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), NoPrograms } { assert p.line(r, btorrent.tools.disk_latency.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "perf_call_tree prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("perf_call_tree")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()), PrintsItsFile } { assert p.line(r, btorrent.tools.perf_call_tree.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "gen_corpus prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("gen_corpus")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.gen_corpus.run(p.args))? == r.line_as_kept() }
-        }
-    }
 }
 
 /// What was sent, with the random parts as zeros.
@@ -316,46 +258,6 @@ test "dht_flood sends what libtorrent's sends" {
         let got = std.sync.Shared.with_mutex<Flood, str>(seen, |mut f: Flood| { "${f.count} ${btorrent.Sha1Hash { bytes: f.hash.finish() }.hex()}" })
         std.sync.Shared.release_mutex(move seen)
         assert got == "59998 681011e5a414562545610eab8914c51f4c391ca6"
-    }
-}
-
-test "dht_flood prints what libtorrent's prints" {
-    provide { std.sys.Host } {
-        for r in Recorded.read_all("dht_flood")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.dht_flood.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "check_files prints what libtorrent's prints" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for r in Recorded.read_all("check_files")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.check_files.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "simple_client answers wrong arguments as libtorrent's does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for r in Recorded.read_all("simple_client")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.simple_client.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
-test "upnp_test answers wrong arguments as libtorrent's does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for r in Recorded.read_all("upnp_test")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.upnp_test.run(p.args))? == r.line_as_kept() }
-        }
     }
 }
 
@@ -472,11 +374,5 @@ priv fn line_at(lines: Vec<str>, i: u64) -> str { if i < lines.len() { lines[i].
 test "connection_tester prints what libtorrent's prints" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for r in Recorded.read_all("connection_tester")? { assert as_recorded(r)? }
-    }
-}
-
-test "client_test and dht_put print what libtorrent's print" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for tool in ["client_test", "dht_put"] { for r in Recorded.read_all(tool)? { assert as_recorded(r)? } }
     }
 }

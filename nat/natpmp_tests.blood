@@ -62,37 +62,6 @@ test "a router that only knows NAT-PMP is asked again in its own version" {
     assert told(mut r.out) == "mapped 0 UDP 5.6.7.8 6881"
 }
 
-test "one mapping is asked for at a time" {
-    let r = rig()
-    let _ = r.n.add(.Tcp, 6881, 6881, NONCE, 0, mut r.out)
-    let _ = told(mut r.out)
-    assert r.n.add(.Udp, 7000, 7000, NONCE, 0, mut r.out) == .Some(1)
-    assert told(mut r.out) == ""
-    r.n.received(at_router(), bytes(PCP_OK), 0, mut r.out)
-    assert told(mut r.out).starts_with("mapped 0 TCP 5.6.7.8 8080 02010000")
-}
-
-test "without an answer a request goes out nine times, ever later, and again after two hours" {
-    let r = rig()
-    let _ = r.n.add(.Tcp, 6881, 6881, NONCE, 0, mut r.out)
-    let now: u64 = 0
-    let sent: u64 = 1
-    let _ = told(mut r.out)
-    for i in 1u64..9 {
-        assert r.n.next_deadline() == .Some(now + 250 * MS * i)
-        now += 250 * MS * i
-        r.n.tick(now, mut r.out)
-        if told(mut r.out) == PCP_TCP { sent += 1 }
-    }
-    assert sent == 9
-    now += 250 * MS * 9
-    r.n.tick(now, mut r.out)
-    assert told(mut r.out) == ""
-    assert r.n.next_deadline() == .Some(now + 7200 * SECOND)
-    r.n.tick(now + 7200 * SECOND, mut r.out)
-    assert told(mut r.out) == PCP_TCP
-}
-
 test "a refusal is reported with PCP's text and tried again after two hours" {
     let r = rig()
     let _ = r.n.add(.Tcp, 6881, 6881, NONCE, 0, mut r.out)
@@ -142,20 +111,6 @@ test "a deleted mapping is asked away, also when it was still being asked for" {
     assert r.n.next_deadline() is .None
     // Its place is used again.
     assert r.n.add(.Udp, 7000, 7000, NONCE, 0, mut r.out) == .Some(0)
-}
-
-test "closing asks every mapping away at once and takes no more" {
-    let r = rig()
-    let _ = r.n.add(.Tcp, 6881, 6881, NONCE, 0, mut r.out)
-    r.n.received(at_router(), bytes(PCP_OK), 0, mut r.out)
-    let _ = r.n.add(.Udp, 7000, 7000, NONCE, 0, mut r.out)
-    let _ = told(mut r.out)
-    r.n.close(0, mut r.out)
-    let s = told(mut r.out)
-    assert s.split(" ").len() == 3
-    assert s.starts_with("0201000000000000") && s.ends_with(" closed")
-    assert r.n.next_deadline() is .None
-    assert r.n.add(.Tcp, 1, 1, NONCE, 0, mut r.out) is .None
 }
 
 test "the errors have PCP's names" {

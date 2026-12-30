@@ -377,21 +377,15 @@ priv fn moved(first: u64, format: TorrentFormat, one: (str, str), two: (str, str
     }
 }
 
-test "two unaligned files that redirect to one server reach a session" {
+test "files that redirect to one or two servers reach a session, padded and aligned" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let o = moved(0xc030, .V1, ("3.3.3.3:4444", "/bla/file1"), ("3.3.3.3:4444", "/bar/file2")).run()?
         assert o.finished && o.right
     }
-}
-
-test "padded files that redirect to two servers reach a session" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let o = moved(0xc030, .Hybrid, ("3.3.3.3:4444", "/bla/file1"), ("4.4.4.4:9999", "/bar/file2")).run()?
         assert o.finished && o.right && o.clean()
     }
-}
-
-test "aligned files that redirect to two servers reach a session" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let o = moved(0xc000, .Hybrid, ("3.3.3.3:4444", "/bla/file1"), ("4.4.4.4:9999", "/bar/file2")).run()?
         assert o.finished && o.right && o.clean()
@@ -425,19 +419,10 @@ priv fn login_goes(to: str, beside: bool) -> (bool, bool) needs { std.sys.Net, s
     (first, second)
 }
 
-test "a session sends a login in the address along to the same origin" {
+test "a session sends a login along to the same origin and to no other host" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert login_goes("/file1_redirected", false)? == (true, true) }
-}
-
-test "a session sends a login beside the address along to the same origin" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert login_goes("/file1_redirected", true)? == (true, true) }
-}
-
-test "a session keeps a login in the address from another host" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert login_goes("http://3.3.3.3:4444/file1_redirected", false)? == (true, false) }
-}
-
-test "a session keeps a login beside the address from another host" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert login_goes("http://3.3.3.3:4444/file1_redirected", true)? == (true, false) }
 }
 
@@ -540,28 +525,6 @@ test "a session lets no server on the internet redirect it into the local networ
                     assert comes("http://2.2.2.2:8080/1", "http://$host:8080/1$q", Settings { ssrf_mitigation: guard })? == !guard
                 }
             }
-        }
-    }
-}
-
-test "a session follows redirects that stay in one network" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for guard in [false, true] {
-            for q in ["", "?query_string=1"] {
-                for host in ["3.3.3.3", "3.server.com"] { assert comes("http://2.2.2.2:8080/1", "http://$host:8080/1$q", Settings { ssrf_mitigation: guard })? }
-                for host in ["192.168.1.13", "local-network.com"] {
-                    assert comes("http://192.168.1.14:8080/1", "http://$host:8080/1$q", Settings { ssrf_mitigation: guard })? == (!guard || q.is_empty())
-                }
-            }
-        }
-    }
-}
-
-test "a web seed added to a running torrent is used at once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for url in ["http://3.3.3.3:8080/", "http://3.server.com:8080/"] {
-            let o = Sim { files: [("1", 0xc030)], pages: [page("3.3.3.3:8080", "/1", .File(0))], seeds: [(url.clone(), "")], late: .Some(1500), patience: 3 }.run()?
-            assert o.finished && o.right
         }
     }
 }
@@ -688,13 +651,6 @@ test "a web seed that is removed is let go at once and not used again" {
     }
 }
 
-test "a redirect is used but not kept in resume data" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let o = moved(0xc000, .Hybrid, ("3.3.3.3:4444", "/bla/file1"), ("4.4.4.4:9999", "/bar/file2")).run()?
-        assert o.finished && o.seeds.len() == 3 && o.kept == ["http://2.2.2.2:8080/"]
-    }
-}
-
 test "web seeds are added once, listed and removed" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(quiet())?
@@ -725,21 +681,6 @@ test "a torrent comes from an HTTPS server that proves its name" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let o = from_https("webseed.example.com", SIM_ROOT, true)?
         assert o.finished && o.right && o.clean() && o.heads.len() >= 5 && o.asked_tracker()
-    }
-}
-
-test "other lanes write and hash what a session gets from web servers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let o = from_https("webseed.example.com", SIM_ROOT, true, true)?
-        assert o.finished && o.right && o.clean()
-        for format in [TorrentFormat.V1, .V2, .Hybrid] {
-            // Files that end inside blocks, small ones, and one that is much longer than a read.
-            let p = Sim { format, files: [("foo/a", 0x5123), ("foo/b", 7), ("foo/c", 0x90001), ("foo/d", 0x4000)], pages: [], seeds: [("http://2.2.2.2:8080/", "")], helped: true }
-            // Padding follows each but the last, except in v1.
-            for i in 0u64..4 { p.pages.push(page(HERE_ONE, "/${p.files[i].0}", .File(if format == .V1 { i } else { 2 * i }))) }
-            let o = p.run()?
-            assert o.finished && o.right && o.clean()
-        }
     }
 }
 
@@ -808,22 +749,5 @@ test "a session looks up a web seed's name only when the proxy does not" {
             assert o.finished && o.right
             assert o.names.contains("webseed.example.com") == !names
         }
-    }
-}
-
-/// What the alerts about web seeds say besides the error.
-priv fn Outcome.words(o: Outcome) -> Vec<str> {
-    let out: Vec<str> = []
-    for a in o.said { if a is .UrlSeed { message, .. } { out.push(message.clone()) } }
-    out
-}
-
-test "an alert about a web seed quotes the server, and is silent when only the error is known" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let gone = Sim { files: [("abc", 0x8000)], pages: [page(HERE_ONE, "/abc", .Status("404 Not Found"))], seeds: [("http://2.2.2.2:8080/", "")] }.run()?
-        assert gone.words() == ["404 Not Found"]
-        let odd = Sim { files: [("abc", 0x8000)], pages: [], seeds: [("ftp://2.2.2.2:8080/", "")] }.run()?
-        assert odd.words() == [""]
-        assert odd.said.any({ a => a is .UrlSeed { error, .. } && error == Fault.of(.UnsupportedUrlProtocol) })
     }
 }

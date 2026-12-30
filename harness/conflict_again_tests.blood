@@ -32,13 +32,10 @@ priv fn conflicts(again: u32) -> Option<(u32, u32, u32)> needs { std.sys.Host, s
     if wrong { .None } else { .Some((errors, told, resumed)) }
 }
 
-test "two torrents that are the same both fail, and the conflict is told of once" {
+test "two torrents that are the same both fail, and again when they are resumed" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert conflicts(0)? is .Some((errors, told, _)) && errors == 2 && told == 1
     }
-}
-
-test "two torrents that are the same fail again when they are resumed" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert conflicts(2)? is .Some((errors, _, resumed)) && errors == 4 && resumed == 2
     }

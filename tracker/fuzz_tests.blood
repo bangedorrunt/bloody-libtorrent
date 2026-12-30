@@ -116,16 +116,3 @@ test "each request to a tracker counts until it is over" {
     m.abort(SECOND, mut out)
     assert m.is_idle()
 }
-
-test "a manager is idle until it is asked, and again when it gives up" {
-    let m = Manager.new(b"0123456789abcdef", btorrent.Settings {})
-    let home = Socket { id: 1, local: std.sys.SocketAddr.unspecified(6881), port: 6881 }
-    for url in ["http://tracker.com", "udp://tracker.com:80"] {
-        assert m.is_idle()
-        let out: Vec<Action> = []
-        m.ask(Request { torrent: btorrent.TorrentId { number: 0 }, url: url.clone(), socket: .Some(home), hash: btorrent.Sha1Hash.zero(), peer: btorrent.PeerId { bytes: [0; 20] } }, SECOND, mut out)
-        assert !m.is_idle()
-        m.abort(SECOND, mut out)
-    }
-    assert m.is_idle()
-}

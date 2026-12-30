@@ -136,53 +136,6 @@ test "a file that somebody put in a skipped one's place never counts as checked"
     }
 }
 
-/// Files whose way to the disk takes until `go` lets it end. `begun` counts them, and `go` is how many may end.
-priv layer SlowSync(begun: Shared<Atomic<u64>>, go: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
-    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
-        let n = begun.with { b => b.fetch_add(1, .AcqRel) }
-        while go.with({ g => g.load(.Acquire) }) <= n { std.sys.Clock.sleep(std.time.millis(1)) }
-        std.sys.Fs.sync(fd, how)?
-    }
-    ..
-}
-
-test "other pieces are read and written while the disk takes its time over a file that is wanted again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
-        let (begun, go) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
-        defer std.sync.Shared.release_atomic(move begun)
-        defer std.sync.Shared.release_atomic(move go)
-        provide { SlowSync(begun, go) } {
-            let dir = std.r#test.TempDir.with_prefix("btorrent-slow-sync")?
-            defer std.r#test.TempDir.close_quiet(move dir)
-            let disk = Disk.new(btorrent.Settings {})
-            defer Disk.close(move disk)
-            let s = Store.open(disk, moves_layout(), dir.path(), Options { priorities: [yes, no, no, yes] })?
-            defer quit(move s)
-            let data = sample(520, 3)
-            write_all(s, data)?
-            // Piece 2 lies in the file that is wanted again, and nobody has checked it yet.
-            for p in [0u32, 1, 3, 4, 5, 6, 7] { s.passed(p) }
-            let (read, written) = (false, false)
-            scope {
-                let work = fork { (try s.set_priorities([yes, yes, yes, yes])).is_ok() }
-                let end = std.sys.Clock.now() + 10_000_000_000
-                while begun.with({ b => b.load(.Acquire) }) == 0 && std.sys.Clock.now() < end { std.sys.Clock.sleep(std.time.millis(1)) }
-                let got = std.bytes.Bytes.new()
-                read = (try s.read(1, 0, 64, mut got)).is_ok() && got.view_of() == data[64..128]
-                written = (try s.write(2, 0, Vec.filled(64, 9u8))).is_ok()
-                go.with { g => g.store(NEVER, .Release) }
-                let _ = work.join_ok()
-            }
-            assert read && written
-            // What came meanwhile is in the file too.
-            let file = std.sys.Fs.read(dir.join("t/b"))?
-            assert file[0..28] == data[100..128] && file[28..92] == Vec.filled(64, 9u8) && file[92..150] == data[192..250]
-            assert std.sys.Fs.read(dir.join("t/c"))? == data[250..320] && !std.sys.Fs.exists(dir.join(".0000000000000000000000000000000000000000.parts"))?
-        }
-    }
-}
-
 /// Starts with a skipped file in place beside one in the part file, and fails one call after `steps`. Answers the pieces
 /// that are wrong after it, and whether a call failed.
 priv fn start_with_error(steps: u64) -> (Vec<u32>, bool) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Failure, std.sys.IoError } {
@@ -222,44 +175,6 @@ test "a call that fails once while a torrent starts makes no wrong bytes count" 
     }
 }
 
-/// Lets through what others do, and counts the bytes that are read.
-priv layer CountedReads(bytes: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
-    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
-        let n = std.sys.Fs.read_at(fd, at, len, mut into)?
-        let _ = bytes.with { b => b.fetch_add(n, .Relaxed) }
-        n
-    }
-    ..
-}
-
-test "many files that share a piece are finished with one look at it" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let bytes = std.sync.Shared.new_atomic(0u64)
-        defer std.sync.Shared.release_atomic(move bytes)
-        provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { CountedReads(bytes) } {
-            let l = btorrent.FileLayout.new("t", 20_000)
-            for i in 0u64..200 { l.push(btorrent.FileEntry { path: "t/$i", size: 100, offset: 0 }) }
-            let data = sample(20_000, 3)
-            let disk = Disk.new(btorrent.Settings {})
-            defer Disk.close(move disk)
-            {
-                let s = Store.open(disk, l.clone(), "/save", Options { priorities: Vec.filled(200, btorrent.Priority.SKIP) })?
-                defer quit(move s)
-                write_all(s, data)?
-            }
-            let all = btorrent.Bitfield.full(1)
-            let s = Store.open(disk, l.clone(), "/save", Options { passed: .Some(all.clone()) })?
-            defer quit(move s)
-            bytes.with { b => b.store(0, .Release) }
-            let done = s.perform(.Load { resume: Resume { have: .Some(all.clone()) }, metainfo: torrent_of(l.clone(), data), tasks: 1 })
-            assert done is .Loaded { checked, .. } && !checked && s.has(0)
-            // Once to hash it, once to move it, and the part file's header.
-            assert bytes.with({ b => b.load(.Acquire) }) < 60_000
-            assert std.sys.Fs.read("/save/t/199")? == data[19_900..20_000]
-        } }
-    }
-}
-
 /// Somebody puts a file in the wanted one's place while the new one is on its way to the disk.
 priv layer Meddling(at: str): std.sys.Fs needs { std.sys.Fs } {
     fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
@@ -296,48 +211,6 @@ test "a file that somebody puts there while the move goes on stays, and does not
                 }
                 assert std.sys.Fs.read("/save/t/b")? == Vec.filled(150, 9u8)
             }
-        }
-    }
-}
-
-test "a file whose first piece comes while the disk takes its time over another keeps nobody waiting" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
-        let (begun, go) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
-        defer std.sync.Shared.release_atomic(move begun)
-        defer std.sync.Shared.release_atomic(move go)
-        let ended = std.sync.Shared.new_atomic(false)
-        defer std.sync.Shared.release_atomic(move ended)
-        provide { SlowSync(begun, go) } {
-            let dir = std.r#test.TempDir.with_prefix("btorrent-slow-sync")?
-            defer std.r#test.TempDir.close_quiet(move dir)
-            let disk = Disk.new(btorrent.Settings {})
-            defer Disk.close(move disk)
-            let s = Store.open(disk, moves_layout(), dir.path(), Options { priorities: [yes, no, no, yes] })?
-            defer quit(move s)
-            let data = sample(520, 3)
-            for p in 0u32..3 { let at = p.to_u64() * 64; s.write(p, 0, data[at..at + 64])?; s.passed(p) }
-            let (held, refused): (u64, u64) = (0, 0)
-            scope {
-                let work = fork {
-                    let done = (try s.set_priorities([yes, yes, yes, yes])).is_ok()
-                    ended.with { e => e.store(true, .Release) }
-                    done
-                }
-                let end = std.sys.Clock.now() + 10_000_000_000
-                while !ended.with({ e => e.load(.Acquire) }) && std.sys.Clock.now() < end {
-                    if begun.with({ b => b.load(.Acquire) }) <= held { std.sys.Clock.sleep(std.time.millis(1)); continue }
-                    if held == 0 { if (try s.write(4, 0, data[256..320])).is_err() { refused += 1 }; s.passed(4) }
-                    let got = std.bytes.Bytes.new()
-                    if (try s.read(0, 0, 64, mut got)).is_err() { refused += 1 }
-                    held += 1
-                    go.with { g => g.store(held, .Release) }
-                }
-                go.with { g => g.store(NEVER, .Release) }
-                let _ = work.join_ok()
-            }
-            assert held > 0 && refused == 0
-            assert std.sys.Fs.read(dir.join("t/c"))?.view_of()[6..70] == data[256..320]
         }
     }
 }

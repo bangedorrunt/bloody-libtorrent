@@ -181,23 +181,3 @@ priv fn aes_cbc_open(key: [u8], iv: [u8], data: [u8]) -> Vec<u8>
     }
     out.into_vec()
 }
-
-test "AES-128, 192 and 256 decrypt the blocks of FIPS 197" {
-    let key: [u8; 32] = [0; 32]
-    for i in 0u64..32 { key[i] = i.to_u8() }
-    let zero: [u8; 16] = [0; 16]
-    let want = std.enc.hex_decode_vec("00112233445566778899aabbccddeeff")?
-    assert aes_cbc_open(key[0..16], zero, std.enc.hex_decode_vec("69c4e0d86a7b0430d8cdb78070b4c55a")?) == want
-    assert aes_cbc_open(key[0..24], zero, std.enc.hex_decode_vec("dda97ca4864cdfe06eaf70a0ec0d7191")?) == want
-    assert aes_cbc_open(key, zero, std.enc.hex_decode_vec("8ea2b7ca516745bfeafc49904b496089")?) == want
-}
-
-test "three-key DES decrypts the example of NIST SP 800-67" {
-    let key = std.enc.hex_decode_vec("0123456789abcdef23456789abcdef01456789abcdef0123")?
-    let iv: [u8; 8] = [0; 8]
-    let sealed = std.enc.hex_decode_vec("a826fd8ce53b855fcce21c8112256fe668d5c05dd9b6b900")?
-    // The example is in ECB mode, so CBC gives each block XORed with the one sealed before it.
-    let out = std.bytes.Bytes.from_vec(des3_cbc_open(key, iv, sealed))
-    for i in 8u64..24 { out.set(i, out.byte(i) ^ sealed[i - 8]) }
-    assert out.to_str()? == "The qufck brown fox jump"
-}

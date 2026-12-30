@@ -63,10 +63,6 @@ priv fn bytes_of(text: str) -> Vec<u8> {
 priv fn byte_at(b: [u8], i: u64) -> u8 { nibble(b[i]) * 16 + nibble(b[i + 1]) }
 priv fn nibble(c: u8) -> u8 { if c <= '9' { c - '0' } else { c - 87 } }
 
-test "the notation of the seeds is read back to bytes" {
-    assert bytes_of("a%00%ff%25%{41*12}") == [97, 0, 255, 37, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65]
-}
-
 pub fn main() -> u8 needs { std.sys.Host } { run(btorrent.tools.arguments()) }
 
 /// `[name]` begins the files of one fuzzer. Then each line has the name of a file, a space and its

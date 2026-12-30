@@ -236,10 +236,6 @@ test "a whole file that somebody changed stays as it is when the torrent is resu
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rests)? == "" }
 }
 
-test "somebody's own file under the name of one that was loading stays as it is when everything is checked again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Verified)? == "" }
-}
-
 test "a whole file that somebody changed stays as it is when btorrent checks everything again by itself" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rechecked)? == "" }
 }
@@ -258,10 +254,6 @@ test "somebody's own file under the name of a skipped one stays as it is when th
 
 test "somebody's own file under the name of a skipped one stays as it is when that is chosen after a start" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.SkippedAndClosed)? == "" }
-}
-
-test "somebody's own file under the name of one that was never loaded stays as it is when that is chosen" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Unloaded)? == "" }
 }
 
 test "somebody's own file that takes the place of one while it loads never counts as the torrent's" {

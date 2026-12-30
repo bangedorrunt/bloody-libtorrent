@@ -142,25 +142,33 @@ priv fn case_differs(n: u64, utp: bool) -> Vec<str> needs { std.sys.Net, std.sys
     wrong
 }
 
-test "SSL over TCP: nobody has a certificate, plain port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(0, false)?}" == "[]" } }
-test "SSL over TCP: nobody has a certificate, SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(1, false)?}" == "[]" } }
-test "SSL over TCP: only the seed has a certificate, plain port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(2, false)?}" == "[]" } }
-test "SSL over TCP: only the seed has a certificate, SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(3, false)?}" == "[]" } }
-test "SSL over TCP: only the downloader has a certificate, plain port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(4, false)?}" == "[]" } }
-test "SSL over TCP: only the downloader has a certificate, SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(5, false)?}" == "[]" } }
-test "SSL over TCP: both have a certificate, plain port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(6, false)?}" == "[]" } }
-test "SSL over TCP: both have a certificate, SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(7, false)?}" == "[]" } }
-test "SSL over TCP: both have a certificate, downloader without an SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(8, false)?}" == "[]" } }
+test "nobody gets into an SSL torrent over TCP unless both have a certificate" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(0, false)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(1, false)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(2, false)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(3, false)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(4, false)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(5, false)?}" == "[]" }
+}
+test "two members of an SSL torrent meet over TCP as in libtorrent, whichever ports they use" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(6, false)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(7, false)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(8, false)?}" == "[]" }
+}
 
-test "SSL over uTP: nobody has a certificate, plain port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(0, true)?}" == "[]" } }
-test "SSL over uTP: nobody has a certificate, SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(1, true)?}" == "[]" } }
-test "SSL over uTP: only the seed has a certificate, plain port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(2, true)?}" == "[]" } }
-test "SSL over uTP: only the seed has a certificate, SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(3, true)?}" == "[]" } }
-test "SSL over uTP: only the downloader has a certificate, plain port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(4, true)?}" == "[]" } }
-test "SSL over uTP: only the downloader has a certificate, SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(5, true)?}" == "[]" } }
-test "SSL over uTP: both have a certificate, plain port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(6, true)?}" == "[]" } }
-test "SSL over uTP: both have a certificate, SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(7, true)?}" == "[]" } }
-test "SSL over uTP: both have a certificate, downloader without an SSL port" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(8, true)?}" == "[]" } }
+test "nobody gets into an SSL torrent over uTP unless both have a certificate" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(0, true)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(1, true)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(2, true)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(3, true)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(4, true)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(5, true)?}" == "[]" }
+}
+test "two members of an SSL torrent meet over uTP as in libtorrent, whichever ports they use" {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(6, true)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(7, true)?}" == "[]" }
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert "${case_differs(8, true)?}" == "[]" }
+}
 
 /// A stranger who comes to the seed's port, and whether libtorrent lets it in.
 priv struct Attack { cert: str, sni: Option<bool>, right_hash: bool, gets_in: bool = false }

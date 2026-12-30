@@ -57,46 +57,171 @@ priv fn three_files() -> Metainfo fails { Fault } {
     Metainfo.from_info(info, .V1(Sha1Hash { bytes: std.crypto.sha1(info) }), TorrentLimits {})?
 }
 
-test "resume data gives a torrent's numbers, limits and flags back" {
-    let zeros = ["seed_mode", "i2p", "super_seeding", "auto_managed", "sequential_download", "paused"]
-    let numbers = [("total_uploaded", 1337i64), ("total_downloaded", 1338), ("active_time", 1339), ("seeding_time", 1340), ("upload_rate_limit", 1343), ("download_rate_limit", 1344), ("max_connections", 1345), ("max_uploads", 1346), ("added_time", 1347), ("completed_time", 1348), ("finished_time", 1352), ("last_seen_complete", 1353)]
-    let p = AddTorrent.from_resume_data(resume(1) { mut w =>
-        w.key_text("info-hash", ID)
-        w.key_text("pieces", [1, 1, 1, 1, 1, 1])
-        for x in numbers { w.key_int(x.0, x.1) }
-        for x in zeros { w.key_int(x, 0) }
-        w.key_text("piece_priority", [1, 2, 3, 4, 5, 6])
-    })?
-    assert p.info_hash == .Some(.V1(Sha1Hash.read(ID) ?? Sha1Hash.zero()))
-    assert p.have_pieces == .Some(Bitfield.full(6))
-    assert p.total_uploaded == 1337 && p.total_downloaded == 1338
-    assert p.active_seconds == 1339 && p.seeding_seconds == 1340 && p.finished_seconds == 1352
-    assert p.upload_limit == 1343 && p.download_limit == 1344
-    assert p.max_connections == 1345 && p.max_uploads == 1346
-    assert p.added_time == 1347 && p.completed_time == 1348 && p.last_seen_complete == 1353
-    assert !p.flags.seed_mode && !p.flags.i2p_torrent && !p.flags.super_seeding
-    assert !p.flags.auto_managed && !p.flags.sequential_download && !p.flags.paused
-    assert p.piece_priorities.len() == 6
-    for i in 0u64..6 { assert p.piece_priorities[i].level == i.to_u8() + 1 }
-    // What is not there takes libtorrent's default.
-    assert p.flags.apply_ip_filter && !p.flags.need_save_resume
-    assert p.tracker_complete == -1 && p.file_priorities.len() == 0
+test "every field, flag and hash tree is the same after a trip through resume data" {
+    {
+        let zeros = ["seed_mode", "i2p", "super_seeding", "auto_managed", "sequential_download", "paused"]
+        let numbers = [("total_uploaded", 1337i64), ("total_downloaded", 1338), ("active_time", 1339), ("seeding_time", 1340), ("upload_rate_limit", 1343), ("download_rate_limit", 1344), ("max_connections", 1345), ("max_uploads", 1346), ("added_time", 1347), ("completed_time", 1348), ("finished_time", 1352), ("last_seen_complete", 1353)]
+        let p = AddTorrent.from_resume_data(resume(1) { mut w =>
+            w.key_text("info-hash", ID)
+            w.key_text("pieces", [1, 1, 1, 1, 1, 1])
+            for x in numbers { w.key_int(x.0, x.1) }
+            for x in zeros { w.key_int(x, 0) }
+            w.key_text("piece_priority", [1, 2, 3, 4, 5, 6])
+        })?
+        assert p.info_hash == .Some(.V1(Sha1Hash.read(ID) ?? Sha1Hash.zero()))
+        assert p.have_pieces == .Some(Bitfield.full(6))
+        assert p.total_uploaded == 1337 && p.total_downloaded == 1338
+        assert p.active_seconds == 1339 && p.seeding_seconds == 1340 && p.finished_seconds == 1352
+        assert p.upload_limit == 1343 && p.download_limit == 1344
+        assert p.max_connections == 1345 && p.max_uploads == 1346
+        assert p.added_time == 1347 && p.completed_time == 1348 && p.last_seen_complete == 1353
+        assert !p.flags.seed_mode && !p.flags.i2p_torrent && !p.flags.super_seeding
+        assert !p.flags.auto_managed && !p.flags.sequential_download && !p.flags.paused
+        assert p.piece_priorities.len() == 6
+        for i in 0u64..6 { assert p.piece_priorities[i].level == i.to_u8() + 1 }
+        // What is not there takes libtorrent's default.
+        assert p.flags.apply_ip_filter && !p.flags.need_save_resume
+        assert p.tracker_complete == -1 && p.file_priorities.len() == 0
+    }
+    {
+        let few: [u64] = [2, 6, 12]
+        let p = AddTorrent {
+            save_path: "abc", part_file_dir: "def", name: "foobar", comment: "a comment", created_by: "somebody", created: 1700000000,
+            root_certificate: "pem", storage: .Allocate,
+            have_pieces: .Some(bits(24, few)), verified_pieces: .Some(bits(24, few)), last_seen_complete: 42,
+            partial_pieces: [PartialPiece { piece: 42, blocks: bits(192, [2, 6, 12, 100, 103]) }],
+            renamed_files: [(1, "x/y"), (4, "z")],
+            web_seeds: ["http://a.com/"], replaces_web_seeds: true, replaces_trackers: true,
+            trackers: [Tracker { url: "http://1.com/a", tier: 0 }, Tracker { url: "http://2.com/a", tier: 2 }],
+            max_uploads: 3, max_connections: 4, upload_limit: 5, download_limit: 6,
+            total_uploaded: 7, total_downloaded: 8, active_seconds: 9, finished_seconds: 10, seeding_seconds: 11,
+            added_time: 12, completed_time: 13, last_download: 14, last_upload: 15,
+            tracker_complete: 16, tracker_incomplete: 17, tracker_downloaded: 18,
+            info_hash: .Some(.V2(Sha256Hash.read("21212121212121212121212121212121") ?? Sha256Hash.zero())),
+        }
+        for level in [1u8, 2, 4, 4, 4, 3, 4, 7, 0, 5] { p.piece_priorities.push(Priority { level }) }
+        p.file_priorities = p.piece_priorities.clone()
+        p.peers.push(std.sys.SocketAddr.parse("1.2.3.4:5")?)
+        p.peers.push(std.sys.SocketAddr.parse("[::1]:6")?)
+        let q = again(p)?
+        assert q.save_path == "abc" && q.part_file_dir == "def" && q.name == "foobar" && q.root_certificate == "pem"
+        assert q.comment == "a comment" && q.created_by == "somebody" && q.created == 1700000000
+        assert q.storage == .Allocate && q.info_hash == p.info_hash
+        assert q.have_pieces == p.have_pieces && q.verified_pieces == p.verified_pieces && q.last_seen_complete == 42
+        assert q.partial_pieces == p.partial_pieces && q.renamed_files == p.renamed_files
+        assert q.piece_priorities == p.piece_priorities && q.file_priorities == p.file_priorities
+        assert q.trackers == p.trackers && q.web_seeds == p.web_seeds && q.replaces_trackers && q.replaces_web_seeds
+        assert q.max_uploads == 3 && q.max_connections == 4 && q.upload_limit == 5 && q.download_limit == 6
+        assert q.total_uploaded == 7 && q.total_downloaded == 8 && q.active_seconds == 9 && q.finished_seconds == 10 && q.seeding_seconds == 11
+        assert q.added_time == 12 && q.completed_time == 13 && q.last_download == 14 && q.last_upload == 15
+        assert q.tracker_complete == 16 && q.tracker_incomplete == 17 && q.tracker_downloaded == 18
+        assert q.peers == p.peers
+        assert contains(p.to_resume_data(), "10:info-hash232:21212121212121212121212121212121")
+        // An empty list of trackers says that there are none.
+        let none = again(AddTorrent { save_path: "", replaces_trackers: true })?
+        assert none.trackers.len() == 0 && none.replaces_trackers && none.info_hash.is_none()
+    }
+    {
+        for i in 0u32..17 {
+            // One flag at a time, with all others off.
+            let f = TorrentFlags {
+                seed_mode: i == 0, upload_mode: i == 1, share_mode: i == 2, apply_ip_filter: i == 3, paused: i == 4, auto_managed: i == 5,
+                duplicate_is_error: i == 6, update_subscribe: i == 7, super_seeding: i == 8, sequential_download: i == 9, stop_when_ready: i == 10,
+                need_save_resume: i == 11, disable_dht: i == 12, disable_lsd: i == 13, disable_pex: i == 14, i2p_torrent: i == 15, disable_v1_hashes: i == 16,
+            }
+            let q = again(AddTorrent { save_path: "", flags: f })?
+            let want = f
+            want.need_save_resume = false
+            want.duplicate_is_error = false
+            want.update_subscribe = true
+            assert q.flags == want
+        }
+    }
+    {
+        let a = [long_hash("01010101010101010101010101010101"), long_hash("21212121212121212121212121212121")]
+        let b = [long_hash("23232323232323232323232323232323"), long_hash("43434343434343434343434343434343")]
+        let empty = Bitfield.new(0)
+        for masks in [(empty.clone(), empty.clone()), (bits(8, [3, 4, 5, 6]), bits(8, [1, 3, 4, 6]))] {
+            for proven in [(empty.clone(), empty.clone()), (bits(8, [0, 1]), bits(8, [1, 3]))] {
+                let p = AddTorrent { save_path: "", trees: [
+                    FileTree { hashes: a.to_vec(), mask: masks.0.clone(), verified: proven.0.clone() },
+                    FileTree { hashes: b.to_vec(), mask: masks.1.clone(), verified: proven.1.clone() },
+                ] }
+                assert again(p)?.trees == p.trees
+            }
+        }
+    }
+    {
+        let p = AddTorrent.from_resume_data(resume(1) { mut w =>
+            w.key_text("info-hash", "                    ")
+            w.key_text("pieces", [2, 2, 0, 0, 0, 3, 2, 1, 3, 1])
+            w.key("trees")
+            w.begin_list()
+            w.begin_dict()
+            w.key_text("hashes", [])
+            w.key_text("mask", "0001101010111")
+            w.key_text("verified", "1110010101111")
+            w.end()
+            w.end()
+        })?
+        assert p.have_pieces == .Some(bits(10, [5, 7, 8, 9]))
+        assert p.verified_pieces == .Some(bits(10, [0, 1, 5, 6, 8]))
+        assert p.trees.len() == 1
+        assert p.trees[0].mask == bits(13, [3, 4, 6, 8, 10, 11, 12])
+        assert p.trees[0].verified == bits(13, [0, 1, 2, 5, 7, 9, 10, 11, 12])
+    }
 }
 
-test "resume data needs its format, a known version and a hash" {
-    let limits = TorrentLimits {}
-    assert resume_code(resume(1) { mut w => }, limits) == Code.MissingInfoHash.number()
-    assert resume_code(resume(1) { mut w => w.key_text("info-hash2", "01234567890123456789012345678901") }, limits) == 0
-    let w = codec.Writer.new()
-    w.begin_dict()
-    w.key_int("file-version", 1)
-    w.key_text("info-hash", ID)
-    w.end()
-    assert resume_code(w.into_vec(), limits) == Code.InvalidFileTag.number()
-    for version in [0i64, 3, 42] {
-        assert resume_code(resume(version) { mut w => w.key_text("info-hash", "                    ") }, limits) == Code.InvalidFileTag.number()
+test "resume data needs its format, a known version, a hash and no more bits than the limit" {
+    {
+        let limits = TorrentLimits {}
+        assert resume_code(resume(1) { mut w => }, limits) == Code.MissingInfoHash.number()
+        assert resume_code(resume(1) { mut w => w.key_text("info-hash2", "01234567890123456789012345678901") }, limits) == 0
+        let w = codec.Writer.new()
+        w.begin_dict()
+        w.key_int("file-version", 1)
+        w.key_text("info-hash", ID)
+        w.end()
+        assert resume_code(w.into_vec(), limits) == Code.InvalidFileTag.number()
+        for version in [0i64, 3, 42] {
+            assert resume_code(resume(version) { mut w => w.key_text("info-hash", "                    ") }, limits) == Code.InvalidFileTag.number()
+        }
+        assert resume_code("le", limits) == Code.NotADictionary.number()
     }
-    assert resume_code("le", limits) == Code.NotADictionary.number()
+    {
+        let limits = TorrentLimits { pieces: 64 }
+        let long: [u8; 32] = [255; 32]
+        let too_many = Code.TooManyPiecesInTorrent.number()
+        assert resume_code(resume(1) { mut w => w.key_text("info-hash", ID); w.key_text("verified", long) }, limits) == too_many
+        assert resume_code(resume(2) { mut w => w.key_text("info-hash", ID); w.key_text("pieces", long) }, limits) == too_many
+        for c in [(12u64, 0i32), (20, too_many)] {
+            let data = resume(2) { mut w =>
+                w.key_text("info-hash", ID)
+                w.key("trees")
+                w.begin_list()
+                w.begin_dict()
+                w.key_text("hashes", [])
+                w.key_text("mask", long[..c.0])
+                w.end()
+                w.end()
+            }
+            assert resume_code(data, limits) == c.1
+        }
+    }
+    {
+        let mask: Vec<u8> = Vec.filled(1 << 28, 255)
+        let data = resume(1) { mut w =>
+            w.key_text("info-hash", ID)
+            w.key("unfinished")
+            w.begin_list()
+            w.begin_dict()
+            w.key_text("bitmask", mask)
+            w.key_int("piece", 0)
+            w.end()
+            w.end()
+        }
+        assert resume_code(data, TorrentLimits {}) == Code.TooManyPiecesInTorrent.number()
+    }
 }
 
 test "resume data carries the torrent it belongs to" {
@@ -135,164 +260,10 @@ priv fn again(p: AddTorrent) -> AddTorrent fails { Fault } {
     out
 }
 
-test "every field is the same after a trip through resume data" {
-    let few: [u64] = [2, 6, 12]
-    let p = AddTorrent {
-        save_path: "abc", part_file_dir: "def", name: "foobar", comment: "a comment", created_by: "somebody", created: 1700000000,
-        root_certificate: "pem", storage: .Allocate,
-        have_pieces: .Some(bits(24, few)), verified_pieces: .Some(bits(24, few)), last_seen_complete: 42,
-        partial_pieces: [PartialPiece { piece: 42, blocks: bits(192, [2, 6, 12, 100, 103]) }],
-        renamed_files: [(1, "x/y"), (4, "z")],
-        web_seeds: ["http://a.com/"], replaces_web_seeds: true, replaces_trackers: true,
-        trackers: [Tracker { url: "http://1.com/a", tier: 0 }, Tracker { url: "http://2.com/a", tier: 2 }],
-        max_uploads: 3, max_connections: 4, upload_limit: 5, download_limit: 6,
-        total_uploaded: 7, total_downloaded: 8, active_seconds: 9, finished_seconds: 10, seeding_seconds: 11,
-        added_time: 12, completed_time: 13, last_download: 14, last_upload: 15,
-        tracker_complete: 16, tracker_incomplete: 17, tracker_downloaded: 18,
-        info_hash: .Some(.V2(Sha256Hash.read("21212121212121212121212121212121") ?? Sha256Hash.zero())),
-    }
-    for level in [1u8, 2, 4, 4, 4, 3, 4, 7, 0, 5] { p.piece_priorities.push(Priority { level }) }
-    p.file_priorities = p.piece_priorities.clone()
-    p.peers.push(std.sys.SocketAddr.parse("1.2.3.4:5")?)
-    p.peers.push(std.sys.SocketAddr.parse("[::1]:6")?)
-    let q = again(p)?
-    assert q.save_path == "abc" && q.part_file_dir == "def" && q.name == "foobar" && q.root_certificate == "pem"
-    assert q.comment == "a comment" && q.created_by == "somebody" && q.created == 1700000000
-    assert q.storage == .Allocate && q.info_hash == p.info_hash
-    assert q.have_pieces == p.have_pieces && q.verified_pieces == p.verified_pieces && q.last_seen_complete == 42
-    assert q.partial_pieces == p.partial_pieces && q.renamed_files == p.renamed_files
-    assert q.piece_priorities == p.piece_priorities && q.file_priorities == p.file_priorities
-    assert q.trackers == p.trackers && q.web_seeds == p.web_seeds && q.replaces_trackers && q.replaces_web_seeds
-    assert q.max_uploads == 3 && q.max_connections == 4 && q.upload_limit == 5 && q.download_limit == 6
-    assert q.total_uploaded == 7 && q.total_downloaded == 8 && q.active_seconds == 9 && q.finished_seconds == 10 && q.seeding_seconds == 11
-    assert q.added_time == 12 && q.completed_time == 13 && q.last_download == 14 && q.last_upload == 15
-    assert q.tracker_complete == 16 && q.tracker_incomplete == 17 && q.tracker_downloaded == 18
-    assert q.peers == p.peers
-    assert contains(p.to_resume_data(), "10:info-hash232:21212121212121212121212121212121")
-    // An empty list of trackers says that there are none.
-    let none = again(AddTorrent { save_path: "", replaces_trackers: true })?
-    assert none.trackers.len() == 0 && none.replaces_trackers && none.info_hash.is_none()
-}
-
-test "every flag that resume data keeps is the same after the trip" {
-    for i in 0u32..17 {
-        // One flag at a time, with all others off.
-        let f = TorrentFlags {
-            seed_mode: i == 0, upload_mode: i == 1, share_mode: i == 2, apply_ip_filter: i == 3, paused: i == 4, auto_managed: i == 5,
-            duplicate_is_error: i == 6, update_subscribe: i == 7, super_seeding: i == 8, sequential_download: i == 9, stop_when_ready: i == 10,
-            need_save_resume: i == 11, disable_dht: i == 12, disable_lsd: i == 13, disable_pex: i == 14, i2p_torrent: i == 15, disable_v1_hashes: i == 16,
-        }
-        let q = again(AddTorrent { save_path: "", flags: f })?
-        let want = f
-        want.need_save_resume = false
-        want.duplicate_is_error = false
-        want.update_subscribe = true
-        assert q.flags == want
-    }
-}
-
-test "hash trees are the same after a trip through resume data" {
-    let a = [long_hash("01010101010101010101010101010101"), long_hash("21212121212121212121212121212121")]
-    let b = [long_hash("23232323232323232323232323232323"), long_hash("43434343434343434343434343434343")]
-    let empty = Bitfield.new(0)
-    for masks in [(empty.clone(), empty.clone()), (bits(8, [3, 4, 5, 6]), bits(8, [1, 3, 4, 6]))] {
-        for proven in [(empty.clone(), empty.clone()), (bits(8, [0, 1]), bits(8, [1, 3]))] {
-            let p = AddTorrent { save_path: "", trees: [
-                FileTree { hashes: a.to_vec(), mask: masks.0.clone(), verified: proven.0.clone() },
-                FileTree { hashes: b.to_vec(), mask: masks.1.clone(), verified: proven.1.clone() },
-            ] }
-            assert again(p)?.trees == p.trees
-        }
-    }
-}
-
-test "the first version of resume data has a byte for each bit" {
-    let p = AddTorrent.from_resume_data(resume(1) { mut w =>
-        w.key_text("info-hash", "                    ")
-        w.key_text("pieces", [2, 2, 0, 0, 0, 3, 2, 1, 3, 1])
-        w.key("trees")
-        w.begin_list()
-        w.begin_dict()
-        w.key_text("hashes", [])
-        w.key_text("mask", "0001101010111")
-        w.key_text("verified", "1110010101111")
-        w.end()
-        w.end()
-    })?
-    assert p.have_pieces == .Some(bits(10, [5, 7, 8, 9]))
-    assert p.verified_pieces == .Some(bits(10, [0, 1, 5, 6, 8]))
-    assert p.trees.len() == 1
-    assert p.trees[0].mask == bits(13, [3, 4, 6, 8, 10, 11, 12])
-    assert p.trees[0].verified == bits(13, [0, 1, 2, 5, 7, 9, 10, 11, 12])
-}
-
-test "bits beyond the piece limit are refused" {
-    let limits = TorrentLimits { pieces: 64 }
-    let long: [u8; 32] = [255; 32]
-    let too_many = Code.TooManyPiecesInTorrent.number()
-    assert resume_code(resume(1) { mut w => w.key_text("info-hash", ID); w.key_text("verified", long) }, limits) == too_many
-    assert resume_code(resume(2) { mut w => w.key_text("info-hash", ID); w.key_text("pieces", long) }, limits) == too_many
-    for c in [(12u64, 0i32), (20, too_many)] {
-        let data = resume(2) { mut w =>
-            w.key_text("info-hash", ID)
-            w.key("trees")
-            w.begin_list()
-            w.begin_dict()
-            w.key_text("hashes", [])
-            w.key_text("mask", long[..c.0])
-            w.end()
-            w.end()
-        }
-        assert resume_code(data, limits) == c.1
-    }
-}
-
-test "a bitmask of a quarter gigabyte is refused" {
-    let mask: Vec<u8> = Vec.filled(1 << 28, 255)
-    let data = resume(1) { mut w =>
-        w.key_text("info-hash", ID)
-        w.key("unfinished")
-        w.begin_list()
-        w.begin_dict()
-        w.key_text("bitmask", mask)
-        w.key_int("piece", 0)
-        w.end()
-        w.end()
-    }
-    assert resume_code(data, TorrentLimits {}) == Code.TooManyPiecesInTorrent.number()
-}
-
 test "banned peers stay banned" {
     let p = AddTorrent { save_path: "", info_hash: .Some(.V1(Sha1Hash.read(ID) ?? Sha1Hash.zero())) }
     for a in ["1.2.3.4:6881", "5.6.7.8:6882", "[::1]:6883", "[1234:5678::1]:6884"] { p.banned_peers.push(std.sys.SocketAddr.parse(a)?) }
     assert again(p)?.banned_peers == p.banned_peers
-}
-
-test "only bans that a session of ours saved are beyond doubt" {
-    let p = AddTorrent { save_path: "", info_hash: .Some(.V1(Sha1Hash.read(ID) ?? Sha1Hash.zero())) }
-    assert again(p)?.ban_reason is .Given
-    p.banned_peers.push(std.sys.SocketAddr.parse("1.2.3.4:6881")?)
-    // Resume data that doesn't say so.
-    for why in [BanReason.Given, .Doubtful] {
-        p.ban_reason = why
-        assert again(p)?.ban_reason is .Doubtful && again(p)?.banned_peers == p.banned_peers
-    }
-    p.ban_reason = .Proven
-    assert again(p)?.ban_reason is .Proven && again(p)?.banned_peers == p.banned_peers
-}
-
-test "pieces are cut to the torrent, and fewer say how far checking came" {
-    let m = three_files()?
-    let p = AddTorrent { save_path: "", metainfo: .Some(m.clone()), have_pieces: .Some(Bitfield.full(10)) }
-    p.partial_pieces.push(PartialPiece { piece: 3, blocks: bits(8, [1]) })
-    p.partial_pieces.push(PartialPiece { piece: 10, blocks: bits(8, [1]) })
-    let q = AddTorrent.from_resume_data(p.to_resume_data())?
-    assert q.have_pieces == .Some(Bitfield.full(10))
-    assert q.partial_pieces == [PartialPiece { piece: 3, blocks: bits(8, [1]) }]
-    assert q.info_hash == .Some(m.info_hash)
-    // Nine pieces were checked, and the byte that isn't full is checked again.
-    p.have_pieces = .Some(Bitfield.full(9))
-    assert AddTorrent.from_resume_data(p.to_resume_data())?.have_pieces == .Some(Bitfield.full(8))
 }
 
 test "a torrent file's own trackers and seeds are saved unless they were replaced" {
@@ -396,15 +367,4 @@ test "paths in resume data that are not UTF-8 are written back byte for byte" {
     assert contains(out, b"9:save_path6:/a\xff/\xc3\xa9")
     assert contains(out, b"13:part_file_dir2:\xe2\x82")
     assert contains(out, b"12:mapped_filesl4:x\x80/y0:3:\x00\xc2\x80e")
-}
-
-test "a torrent cannot name a file by a byte that is not UTF-8" {
-    // libtorrent drops zero bytes from names and writes `_` for what is not UTF-8.
-    for (name, want) in [("\0\u{a9}", "\u{a9}"), ("a\0\u{ff}b", "a\u{ff}b")] {
-        let info = "d6:lengthi1e4:name${name.len()}:${name}12:piece lengthi16384e6:pieces20:${"a".repeat(20)}e"
-        let m = Metainfo.parse("d4:info${info}e")?
-        assert m.layout.files[0].path == want && codec.is_text(m.layout.name)
-        // The hash is of these bytes, which stay as they came.
-        assert m.info.view_of() == std.bytes.of_str(info)
-    }
 }

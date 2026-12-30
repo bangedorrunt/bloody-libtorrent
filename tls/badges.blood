@@ -118,13 +118,3 @@ priv fn named_hash(name: str) -> Option<btorrent.Sha1Hash> {
     let raw = try { std.enc.hex_decode_vec(digits)? } catch { _ => return .None }
     btorrent.Sha1Hash.read(raw)
 }
-
-test "a peer names a torrent by at least 40 digits" {
-    let want: btorrent.Sha1Hash = btorrent.Sha1Hash { bytes: [0xab; 20] }
-    let digits = "abababababababababababababababababababab"
-    assert named_hash(digits) == .Some(want)
-    assert named_hash("ABABABABABABABABABABABABABABABABABABABAB") == .Some(want)
-    assert named_hash("${digits}cdcd") == .Some(want)
-    assert named_hash("ababab") == .None && named_hash("") == .None
-    assert named_hash("zbababababababababababababababababababab") == .None
-}

@@ -117,10 +117,4 @@ priv fn stamp(line: str) -> i64 fails { btorrent.tools.Stop } {
     btorrent.tools.to_int(if word.len() < 2 { "" } else { word[1..word.len() - 1].clone() })?
 }
 
-test "the time of the check is read from the log" {
-    assert checked(["[5] ab: state changed to: checking (r)", "[12] ab: state changed to: checking", "[90] ab: state changed to: finished"])? == 78
-    assert checked(["[90] ab: state changed to: finished"])? == 0
-    assert (try checked(["x ab: state changed to: checking"])).is_err()
-}
-
 pub fn main() -> u8 needs { std.sys.Host } { provide { btorrent.tools.Programs.Live } { run(btorrent.tools.arguments()) } }

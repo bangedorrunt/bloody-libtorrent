@@ -29,7 +29,7 @@ priv fn plain_name(name: str) -> str {
     std.text.ascii_lower_str(parts[parts.len() - 1].replace("_", ""))
 }
 
-test "every error has libtorrent's number, name and text" {
+test "every error, operation, alert group and metric has libtorrent's number and name" {
     provide { std.sys.SystemFs, std.sys.SystemStdio } {
         let wrong: Vec<str> = []
         let all = recorded("error")?
@@ -46,9 +46,6 @@ test "every error has libtorrent's number, name and text" {
         }
         assert all_agree(wrong) && all.len() == 171 && Fault.of(.InvalidPort).category == recorded("error_category")?[0][0]
     }
-}
-
-test "every operation has libtorrent's number and name, and the old numbers mean the same" {
     provide { std.sys.SystemFs, std.sys.SystemStdio } {
         let wrong: Vec<str> = []
         let known: Map<i64, Operation> = Map.new()
@@ -68,9 +65,6 @@ test "every operation has libtorrent's number and name, and the old numbers mean
         }
         assert all_agree(wrong) && all.len() == known.len()
     }
-}
-
-test "every group of alerts has libtorrent's bit" {
     provide { std.sys.SystemFs, std.sys.SystemStdio } {
         let bits: Map<str, i64> = Map.new()
         let groups = AlertCategory.all()
@@ -94,9 +88,6 @@ test "every group of alerts has libtorrent's bit" {
         let everything: i64 = -1
         for r in recorded("category")? { if r[1] == "all" { assert everything & 4294967295 == whole(r[0]) } }
     }
-}
-
-test "every metric has libtorrent's name, kind and place" {
     provide { std.sys.SystemFs, std.sys.SystemStdio } {
         let wrong: Vec<str> = []
         let all = recorded("metric")?
@@ -150,9 +141,6 @@ test "every setting has libtorrent's name, kind, place and default" {
         assert all_agree(wrong)
         assert s.user_agent == "btorrent/$LIBRARY_VERSION" && s.peer_fingerprint == "-bd0140-"
     }
-}
-
-test "the settings for little memory and for many peers are libtorrent's" {
     provide { std.sys.SystemFs, std.sys.SystemStdio } {
         for (kind, many) in [("min_memory_usage", false), ("high_performance_seed", true)] {
             let s = Settings {}

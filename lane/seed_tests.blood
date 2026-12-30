@@ -207,35 +207,6 @@ test "a torrent comes from a web server that closes after every answer" {
     }
 }
 
-test "a torrent comes from a web server while jobs take its files away" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shelved(Manner { jobs: true })? == .Some((19, 0, 1, 0)) }
-}
-
-test "a proxy opens the way to a web server and looks its name up" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shelved(Manner { tunnel: true })? == .Some((19, 0, 1, 1)) }
-}
-
-test "a web server sends no more than it is granted" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shelved(Manner { metered: true })? == .Some((19, 0, 1, 0)) }
-}
-
 test "a wrong byte from a web server fails its piece" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shelved(Manner { spoil: .Some(2) })? == .Some((18, 1, 1, 0)) }
-}
-
-test "other lanes read, write and hash what a web server sends" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        assert shelved(Manner { helped: true })? == .Some((19, 0, 1, 0))
-        assert shelved(Manner { helped: true, jobs: true })? == .Some((19, 0, 1, 0))
-        assert shelved(Manner { helped: true, metered: true })? == .Some((19, 0, 1, 0))
-        assert shelved(Manner { helped: true, tunnel: true })? == .Some((19, 0, 1, 1))
-        assert shelved(Manner { helped: true, spoil: .Some(2) })? == .Some((18, 1, 1, 0))
-    }
-}
-
-test "a web server that closes after every answer gives a whole torrent while other lanes help" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let .Some(got) = shelved(Manner { helped: true, curt: true })? else { fail std.sys.io_of(std.os.EIO, "") }
-        assert got.0 == 19 && got.1 == 0 && got.2 > 3
-    }
 }

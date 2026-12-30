@@ -206,21 +206,22 @@ priv fn replay_classes(trace: str) -> str fails { std.Malformed, std.Overflow } 
 }
 
 test "classes keep, bound and give out what libtorrent's do" {
-    provide { std.sys.Host } {
-        let bad = replay_classes(load("classes")?)?
-        if bad != "" { let _ = dbg(bad.clone()) }
-        assert bad == ""
+    {
+        provide { std.sys.Host } {
+            let bad = replay_classes(load("classes")?)?
+            if bad != "" { let _ = dbg(bad.clone()) }
+            assert bad == ""
+        }
     }
-}
-
-test "transports and the first classes have libtorrent's numbers" {
-    let kinds: [btorrent.Transport; 6] = [.Tcp, .Utp, .TcpSsl, .UtpSsl, .I2p, .Rtc]
-    for i in 0..6u64 { assert socket_kind(kinds[i]) == i }
-    let c = PeerClasses.new(0)
-    let names: [(ClassId, str); 3] = [(GLOBAL_CLASS, "global"), (TCP_CLASS, "tcp"), (LOCAL_CLASS, "local")]
-    for i in 0..3u64 {
-        assert names[i].0.number.to_u64() == i
-        assert label(c, names[i].0) == names[i].1
+    {
+        let kinds: [btorrent.Transport; 6] = [.Tcp, .Utp, .TcpSsl, .UtpSsl, .I2p, .Rtc]
+        for i in 0..6u64 { assert socket_kind(kinds[i]) == i }
+        let c = PeerClasses.new(0)
+        let names: [(ClassId, str); 3] = [(GLOBAL_CLASS, "global"), (TCP_CLASS, "tcp"), (LOCAL_CLASS, "local")]
+        for i in 0..3u64 {
+            assert names[i].0.number.to_u64() == i
+            assert label(c, names[i].0) == names[i].1
+        }
     }
 }
 
@@ -250,38 +251,14 @@ test "slots go to whom libtorrent's choker gives them" {
     }
 }
 
-test "allow_multiple_connections_per_ip does what it does in libtorrent" {
+test "the settings for peers and choking do what they do in libtorrent" {
     provide { std.sys.Host } { assert replay_peers(load("peers")?, .Sharing)? != "" }
-}
-
-test "max_peerlist_size does what it does in libtorrent" {
     provide { std.sys.Host } { assert replay_peers(load("peers")?, .Most)? != "" }
-}
-
-test "max_failcount does what it does in libtorrent" {
     provide { std.sys.Host } { assert replay_peers(load("peers")?, .Failures)? != "" }
-}
-
-test "min_reconnect_time does what it does in libtorrent" {
     provide { std.sys.Host } { assert replay_peers(load("peers")?, .Retry)? != "" }
-}
-
-test "unchoke_slots_limit does what it does in libtorrent" {
     provide { std.sys.Host } { assert replay_choker(load("choke")?, .Slots)? != "" }
-}
-
-test "seed_choking_algorithm does what it does in libtorrent" {
     provide { std.sys.Host } { assert replay_choker(load("choke")?, .Seeding)? != "" }
-}
-
-test "seeding_piece_quota does what it does in libtorrent" {
     provide { std.sys.Host } { assert replay_choker(load("choke")?, .Quota)? != "" }
-}
-
-test "choking_algorithm does what it does in libtorrent" {
     provide { std.sys.Host } { assert replay_choker(load("choke")?, .Algorithm)? != "" }
-}
-
-test "rate_choker_initial_threshold does what it does in libtorrent" {
     provide { std.sys.Host } { assert replay_choker(load("choke")?, .Threshold)? != "" }
 }

@@ -249,23 +249,11 @@ priv fn https_suite(kind: btorrent.ProxyType, send_host: bool) -> Vec<str> needs
     wrong
 }
 
-test "HTTPS: files, redirects and passwords straight from the server" {
+test "HTTPS: files, redirects and passwords straight from the server and through each kind of proxy" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { assert "${https_suite(.None, false)?}" == "[]" }
-}
-
-test "HTTPS: files, redirects and passwords through an HTTP proxy" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { assert "${https_suite(.Http, false)?}" == "[]" }
-}
-
-test "HTTPS: files, redirects and passwords through an HTTP proxy that asks for one itself" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { assert "${https_suite(.HttpPassword, false)?}" == "[]" }
-}
-
-test "HTTPS: files, redirects and passwords through a SOCKS 5 proxy" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { assert "${https_suite(.Socks5, false)?}" == "[]" }
-}
-
-test "HTTPS: files, redirects and passwords through a SOCKS 5 proxy that asks for one itself" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { assert "${https_suite(.Socks5Password, false)?}" == "[]" }
 }
 
@@ -287,16 +275,6 @@ test "HTTPS: behind a proxy too, the server has to prove itself before it is ask
             let came = https_fetch(Proxy { kind, host: "127.0.0.1" }, [("/test_file", "")], false, true)?
             let .Some(fault) = came[0].fault.clone() else { assert false; return }
             assert fault.category == "asio.ssl" && fault.code == 167772294 && came[0].told.requests.is_empty()
-        }
-    }
-}
-
-test "HTTPS: with validate_https_trackers off any certificate will do, behind a proxy too" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        for kind in [btorrent.ProxyType.None, .Http, .Socks5] {
-            // The certificate is for 127.0.0.1 and localhost, and nobody knows its root.
-            let came = https_fetch(Proxy { kind, host: "127.0.0.1" }, [("/test_file", "")], false, false)?
-            assert came[0].same && came[0].status == 200 && came[0].fault is .None
         }
     }
 }

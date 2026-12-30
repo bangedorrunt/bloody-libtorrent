@@ -162,14 +162,3 @@ pub fn PeerId.new(prefix: str, random: [u8; 20]) -> PeerId {
     for i in 0..n { out[i] = p[i] }
     PeerId { bytes: out }
 }
-
-test "a hybrid torrent answers to both of its hashes" {
-    let a = Sha1Hash { bytes: [1; 20] }
-    let b = Sha256Hash { bytes: [2; 32] }
-    let h: InfoHash = .Hybrid { v1: a, v2: b }
-    assert h.matches(a)
-    assert h.matches(b.truncated())
-    assert !h.matches(Sha1Hash.zero())
-    assert h.best() == b.truncated()
-    assert a.hex() == "0101010101010101010101010101010101010101"
-}

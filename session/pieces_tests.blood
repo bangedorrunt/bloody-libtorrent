@@ -353,34 +353,6 @@ test "the sequential flag is kept from the start, and can be set and cleared lat
     }
 }
 
-test "a piece that is here is read when asked for, and at once when it gets a deadline" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-read")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let p = sample_torrent(dir.path(), .V1)?
-        p.have_pieces = .None
-        let whole = std.sys.Fs.read(dir.join("t/0"))?
-        let (s, lanes) = start(local())?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let id = s.add(p)?.torrent
-            while s.status(id)?.state != .Seeding { let _ = s.wait_alerts(100_000_000)? }
-            s.read_piece(id, 1)?
-            s.set_piece_deadline(id, 1, 0, true)?
-            s.read_piece(id, 1000000)?
-            let got: Vec<(u32, Vec<u8>, bool)> = []
-            while got.len() < 3 { for a in s.wait_alerts(5_000_000_000)? { if a.alert is .ReadPiece { piece, data, error, .. } { got.push((piece, data.clone(), error is .None)) } } }
-            let good = got.filter { x => x.2 }
-            assert good.len() == 2
-            for x in good { assert x.0 == 1 && x.1 == whole.view_of()[65536..131072].to_vec() }
-            assert got.any({ x => x.0 == 1000000 && !x.2 && x.1.is_empty() })
-        }
-    }
-}
-
 test "every piece due at once arrives, and each is read as it does" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-seed")?

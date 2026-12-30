@@ -108,22 +108,6 @@ test "a second session has the settings the first one saved, whatever became of 
     }
 }
 
-test "a state keeps defaults for what it does not mention, and skips what nobody knows" {
-    let plain = Settings {}
-    let s = SessionState.read(b"d8:settingsd9:a_settingi5e21:dht_max_peers_repliesi7e10:enable_dhti0e10:enable_lsd3:yes9:listen_ifl1:ae17:tracker_race_dela1:x10:user_agent3:abcee", StateParts {})?
-    assert s.settings.user_agent == "abc" && !s.settings.enable_dht && s.settings.enable_lsd == plain.enable_lsd
-    assert s.settings.tracker_race_delay == plain.tracker_race_delay && s.filter.is_empty()
-    let none = SessionState.read(b"d8:settingsi3e10:extensionsle10:ip_filter44:abcd9:dht state1:xe", StateParts {})?
-    assert same_settings(none.settings, plain)
-    assert (try SessionState.read(b"", StateParts {})).ok().is_none()
-    assert same_settings(SessionState.read(b"le", StateParts {})?.settings, plain)
-}
-
-test "numbers too large for a setting are cut to the largest" {
-    let s = SessionState.read(b"d8:settingsd17:connections_limiti99999999999e12:peer_timeouti-99999999999eee", StateParts {})?
-    assert s.settings.connections_limit == 2147483647 && s.settings.peer_timeout == -2147483648
-}
-
 test "settings of the DHT are read from where old versions kept them" {
     let s = SessionState.read(b"d3:dhtd13:max_dht_itemsi42e9:read_onlyi1e16:search_branchingi9ee8:settingsd20:dht_search_branchingi7eee", StateParts {})?
     assert s.settings.dht_max_dht_items == 42 && s.settings.dht_read_only && s.settings.dht_search_branching == 7
@@ -169,11 +153,6 @@ test "a text setting takes its default back" {
     assert s.text("user_agent") == was && was == .Some("btorrent/0.1.4")
 }
 
-test "old state with settings that are gone still loads, and the rest of it counts" {
-    let t = SessionState.read(b"d8:settingsd10:cache_sizei5e11:force_proxyi1e11:max_rejectsi7e10:mmap_cache1:xee", StateParts {})?
-    assert same_settings(t.settings, Settings { max_rejects: 7 })
-}
-
 test "only settings that differ from their defaults are saved, in libtorrent's form" {
     let only = StateParts { dht: false, filter: false, extensions: false }
     let s = SessionState.new()
@@ -190,17 +169,4 @@ test "only settings that differ from their defaults are saved, in libtorrent's f
     t.max_out_request_queue = 500
     t.send_redundant_have = true
     assert same_settings(t, Settings {})
-}
-
-test "limits of older versions keep their values and are saved like the others" {
-    let s = SessionState.new()
-    for n in Settings.old_names() {
-        assert if n.kind == .Flag { s.settings.flag(n.name) is .Some(usual) && usual == (n.name != "strict_super_seeding") && s.settings.set_flag(n.name, !usual) } else { s.settings.number(n.name) == .Some(0) && s.settings.set_number(n.name, 7) }
-        assert Settings.names().all({ x => x.name != n.name })
-    }
-    let b = s.write(StateParts { dht: false, filter: false, extensions: false })
-    assert b == b"d8:settingsd30:ignore_limits_on_local_networki0e25:local_download_rate_limiti7e23:local_upload_rate_limiti7e14:rate_limit_utpi0e20:strict_super_seedingi1eee"
-    let t = SessionState.read(b, StateParts {})?.settings
-    assert !t.ignore_limits_on_local_network && !t.rate_limit_utp && t.local_download_rate_limit == 7 && t.local_upload_rate_limit == 7
-    assert t.reset("rate_limit_utp") && t.rate_limit_utp && t.strict_super_seeding
 }

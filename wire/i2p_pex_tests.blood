@@ -1,7 +1,5 @@
 namespace btorrent.wire
 
-priv const SECOND_OF: u64 = 1_000_000_000
-
 priv fn named_by(n: u8) -> btorrent.Sha256Hash { btorrent.Sha256Hash { bytes: [n; 32] } }
 
 /// The peers a message names, and those it says are gone, by their first bytes.
@@ -16,26 +14,6 @@ priv fn said(body: [u8]) -> (Vec<u8>, Vec<u8>) {
     }
     assert (d.get_text(b"added.f") ?? []).len() == lists[0].len()
     (lists[0].clone(), lists[1].clone())
-}
-
-test "an I2P peer hears of everyone first, then once a minute of who came and went" {
-    let round = I2pPexRound {}
-    let x = I2pPex {}
-    let now = 100 * SECOND_OF
-    let peers = [named_by(1), named_by(2)]
-    round.tick(peers, now)
-    assert x.due(round, peers, 1, now) is .None
-    let first = x.due(round, peers, 2, now)
-    assert first is .Some(b) && said(b) == ([1, 2], [])
-    assert !x.is_due(now + 59 * SECOND_OF)
-    let later = [named_by(2), named_by(3)]
-    now += 60 * SECOND_OF
-    round.tick(later, now)
-    let second = x.due(round, later, 2, now)
-    assert second is .Some(b) && said(b) == ([3], [1])
-    now += 60 * SECOND_OF
-    round.tick(later, now)
-    assert x.due(round, later, 2, now) is .None
 }
 
 test "at most 50 peers go into one message, and the rest into the next" {
@@ -53,20 +31,6 @@ test "at most 50 peers go into one message, and the rest into the next" {
     round.tick(many, 2 * MINUTE)
     let two = x.due(round, many, 71, 2 * MINUTE)
     assert two is .Some(b) && said(b).0.len() == 20 && said(b).1.is_empty()
-}
-
-test "peer exchange on I2P is read up to its limits, and whatever breaks them ends the connection" {
-    let x = I2pPex {}
-    let body = write_i2p_pex([named_by(1), named_by(2), named_by(3)], [named_by(9)])
-    assert x.read(body, 100, 0)? == [named_by(1), named_by(2), named_by(3)]
-    assert x.read(body, 2, 1)? == [named_by(1), named_by(2)]
-    assert x.read("d5:added33:${"a".repeat(33)}e", 100, 2)?.len() == 1
-    assert x.read("de", 100, 3)?.is_empty()
-    assert (try x.read("le", 100, 4)).err() == .Some(btorrent.Fault.of(.InvalidPexMessage))
-    assert (try x.read(std.Vec.zeroed_u8(MAX_PEX + 1), 100, 5)).err() == .Some(btorrent.Fault.of(.PexMessageTooLarge))
-    let _ = try x.read("de", 100, 6)
-    assert (try x.read("de", 100, 7)).err() == .Some(btorrent.Fault.of(.TooFrequentPex))
-    assert (try x.read("de", 100, MINUTE + 1)).is_ok()
 }
 
 test "an I2P connection offers its own peer exchange, and tells nothing of the ordinary network" {

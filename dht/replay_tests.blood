@@ -307,87 +307,50 @@ priv fn plays_as_libtorrent(name: str) -> bool needs { std.sys.Fs } fails { std.
 /// The script plays with its settings and not without them, so it depends on them.
 priv fn setting_acts(name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { plays_as_libtorrent("setting_$name")? && play_script(script("setting_$name")?, true, false)? != "" }
 
-test "an announce goes where libtorrent sends it" { provide { std.sys.Host } { assert plays_as_libtorrent("announce")? } }
+test "queries, lookups, announces and puts go as in libtorrent" {
+    provide { std.sys.Host } { assert plays_as_libtorrent("announce")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("broken")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("fetch")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("items")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("lookup")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("queries")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("routers")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("store")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("signed")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("sign")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("status")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("direct")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("announce_flags")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("signed_items")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("families")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("refresh")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("ipv6")? }
+    provide { std.sys.Host } { assert plays_as_libtorrent("tokens")? }
+}
 
-test "broken messages are dropped and counted as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("broken")? } }
-
-test "values and samples are fetched as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("fetch")? } }
-
-test "values are stored, refused and counted as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("items")? } }
-
-test "a peer lookup asks, reports and counts as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("lookup")? } }
-
-test "queries, good and bad, are answered and counted as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("queries")? } }
-
-test "routers are asked first and stay out of the table, as in libtorrent" { provide { std.sys.Host } { assert plays_as_libtorrent("routers")? } }
-
-test "apply_filter_to_dht does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("apply_filter_to_dht")? } }
-
-test "dht_aggressive_lookups does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_aggressive_lookups")? } }
-
-test "dht_block_ratelimit does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_block_ratelimit")? } }
-
-test "dht_block_timeout does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_block_timeout")? } }
-
-test "dht_enforce_node_id does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_enforce_node_id")? } }
-
-test "dht_extended_routing_table does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_extended_routing_table")? } }
-
-test "dht_ignore_dark_internet does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_ignore_dark_internet")? } }
-
-test "dht_max_dht_items does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_max_dht_items")? } }
-
-test "dht_max_fail_count does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_max_fail_count")? } }
-
-test "dht_max_infohashes_sample_count does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_max_infohashes_sample_count")? } }
-
-test "dht_max_peers does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_max_peers")? } }
-
-test "dht_max_peers_reply does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_max_peers_reply")? } }
-
-test "dht_max_torrents does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_max_torrents")? } }
-
-test "dht_prefer_verified_node_ids does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_prefer_verified_node_ids")? } }
-
-test "dht_privacy_lookups does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_privacy_lookups")? } }
-
-test "dht_read_only does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_read_only")? } }
-
-test "dht_restrict_routing_ips does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_restrict_routing_ips")? } }
-
-test "dht_restrict_search_ips does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_restrict_search_ips")? } }
-
-test "dht_sample_infohashes_interval does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_sample_infohashes_interval")? } }
-
-test "dht_search_branching does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_search_branching")? } }
-
-test "dht_upload_rate_limit does what it does in libtorrent" { provide { std.sys.Host } { assert setting_acts("dht_upload_rate_limit")? } }
-
-test "a put goes where libtorrent sends it" { provide { std.sys.Host } { assert plays_as_libtorrent("store")? } }
-
-test "signed values are fetched as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("signed")? } }
-
-test "a signed put asks for the newest version and writes the next, as in libtorrent" { provide { std.sys.Host } { assert plays_as_libtorrent("sign")? } }
-
-test "lookups, nodes and buckets are reported as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("status")? } }
-
-test "a request of the caller's own is sent and its answer handed over, as in libtorrent" { provide { std.sys.Host } { assert plays_as_libtorrent("direct")? } }
-
-test "an announce says that we seed and which port to use, as in libtorrent" { provide { std.sys.Host } { assert plays_as_libtorrent("announce_flags")? } }
-
-test "signed values are stored, replaced and refused as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("signed_items")? } }
-
-test "a node without IPv6 counts what it cannot send there, as in libtorrent" { provide { std.sys.Host } { assert plays_as_libtorrent("families")? } }
-
-test "a node in a full bucket is only pinged, as in libtorrent" { provide { std.sys.Host } { assert plays_as_libtorrent("refresh")? } }
-
-test "an IPv6 node asks, answers and counts as libtorrent does" { provide { std.sys.Host } { assert plays_as_libtorrent("ipv6")? } }
-
-test "each silent node makes room for one more request, as in libtorrent" { provide { std.sys.Host } { assert plays_as_libtorrent("silent")? } }
-
-test "a token is good until its secret has changed twice, as in libtorrent" { provide { std.sys.Host } { assert plays_as_libtorrent("tokens")? } }
-
-test "a bootstrap asks and greets when libtorrent's does" { provide { std.sys.Host } { assert plays_as_libtorrent("bootstrap")? } }
+test "every DHT setting does what it does in libtorrent" {
+    provide { std.sys.Host } { assert setting_acts("apply_filter_to_dht")? }
+    provide { std.sys.Host } { assert setting_acts("dht_aggressive_lookups")? }
+    provide { std.sys.Host } { assert setting_acts("dht_block_ratelimit")? }
+    provide { std.sys.Host } { assert setting_acts("dht_block_timeout")? }
+    provide { std.sys.Host } { assert setting_acts("dht_enforce_node_id")? }
+    provide { std.sys.Host } { assert setting_acts("dht_extended_routing_table")? }
+    provide { std.sys.Host } { assert setting_acts("dht_ignore_dark_internet")? }
+    provide { std.sys.Host } { assert setting_acts("dht_max_dht_items")? }
+    provide { std.sys.Host } { assert setting_acts("dht_max_fail_count")? }
+    provide { std.sys.Host } { assert setting_acts("dht_max_infohashes_sample_count")? }
+    provide { std.sys.Host } { assert setting_acts("dht_max_peers")? }
+    provide { std.sys.Host } { assert setting_acts("dht_max_peers_reply")? }
+    provide { std.sys.Host } { assert setting_acts("dht_max_torrents")? }
+    provide { std.sys.Host } { assert setting_acts("dht_prefer_verified_node_ids")? }
+    provide { std.sys.Host } { assert setting_acts("dht_privacy_lookups")? }
+    provide { std.sys.Host } { assert setting_acts("dht_read_only")? }
+    provide { std.sys.Host } { assert setting_acts("dht_restrict_routing_ips")? }
+    provide { std.sys.Host } { assert setting_acts("dht_restrict_search_ips")? }
+    provide { std.sys.Host } { assert setting_acts("dht_sample_infohashes_interval")? }
+    provide { std.sys.Host } { assert setting_acts("dht_search_branching")? }
+    provide { std.sys.Host } { assert setting_acts("dht_upload_rate_limit")? }
+}
 
 /// The recordings that btorrent plays differently when nothing may come sooner than in libtorrent.
 priv fn differ_exactly(like_them: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {

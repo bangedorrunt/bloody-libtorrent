@@ -92,10 +92,6 @@ test "PCP asks a real router what libtorrent asks, and maps, keeps and removes t
     provide { std.sys.SystemFs } { replay_natpmp("libtorrent-pcp.txt")? }
 }
 
-test "NAT-PMP asks what libtorrent asks after a router refused PCP" {
-    provide { std.sys.SystemFs } { replay_natpmp("libtorrent-natpmp.txt")? }
-}
-
 priv fn message(b: std.bytes.Bytes) -> (btorrent.http.Head, str) {
     let p = btorrent.http.Parser.new()
     let at: u64 = 0

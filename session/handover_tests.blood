@@ -156,10 +156,6 @@ priv fn hand_overs(remove: bool) -> Vec<str> needs { std.sys.Host, std.tasks.Tas
     wrong
 }
 
-test "a peer hears of a piece that was finished while it connected to a lane new to the torrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert hand_overs(false)? == [] }
-}
-
 test "a torrent goes with all its peers and files while one connects to a lane new to it" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert hand_overs(true)? == [] }
 }

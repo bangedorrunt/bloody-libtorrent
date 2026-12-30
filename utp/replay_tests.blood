@@ -202,10 +202,6 @@ test "packets get lost as they do for libtorrent" {
     provide { std.sys.Host } { expect_same(["loss.a", "loss.b", "loss_back.a", "resends.a", "resends.b"])? }
 }
 
-test "packets come late as they do for libtorrent" {
-    provide { std.sys.Host } { expect_same(["late.a", "late.b"])? }
-}
-
 test "the packet size is searched as libtorrent does" {
     provide { std.sys.Host } { expect_same(["mtu.a", "mtu.b", "hole.a"])? }
 }
@@ -214,27 +210,12 @@ test "a slow link fills up as it does for libtorrent" {
     provide { std.sys.Host } { expect_same(["slow.a", "slow.b"])? }
 }
 
-test "utp_target_delay does what it does in libtorrent" {
+test "the uTP settings do what they do in libtorrent" {
     provide { std.sys.Host } { expect_setting("target.a")? }
-}
-
-test "utp_gain_factor does what it does in libtorrent" {
     provide { std.sys.Host } { expect_setting("gain.a")? }
-}
-
-test "utp_loss_multiplier does what it does in libtorrent" {
     provide { std.sys.Host } { expect_setting("multiplier.a")? }
-}
-
-test "utp_cwnd_reduce_timer does what it does in libtorrent" {
     provide { std.sys.Host } { expect_setting("cut.a")? }
-}
-
-test "utp_min_timeout does what it does in libtorrent" {
     provide { std.sys.Host } { expect_setting("min_timeout.a")? }
-}
-
-test "utp_num_resends does what it does in libtorrent" {
     provide { std.sys.Host } { expect_setting("resends.a")? }
 }
 

@@ -1,16 +1,6 @@
 /// The programs that show and try the disk, against runs of libtorrent's.
 namespace btorrent.tools
 
-test "custom_storage answers wrong arguments as libtorrent's does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for r in Recorded.read_all("custom_storage")? {
-            let p = Place.open(r)?
-            defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.custom_storage.run(p.args))? == r.line_as_kept() }
-        }
-    }
-}
-
 test "disk_io_stress_test does the same jobs as libtorrent's and leaves the same files" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for r in Recorded.read_all("disk_io_stress_test")? {

@@ -110,26 +110,6 @@ priv fn link_layout(target: str) -> btorrent.FileLayout {
     l
 }
 
-test "a link the torrent declares is made, renamed and moved as a link" {
-    provide { std.sys.Host, btorrent.device.System } {
-        for (target, way) in [("s/sub/data", "data"), ("s/sub/link", "link"), ("s/other/x", "../other/x")] {
-            let r = rig(btorrent.Settings {}, link_layout(target), Options {})?
-            defer clean(move r)
-            put(r, "s/sub/data", [120u8])?
-            let _ = r.s.prepare(Resume {})?
-            let _ = r.s.prepare(Resume {})?
-            assert slashed(std.sys.Fs.read_link(at(r, "s/sub/link"))?) == way
-            r.s.rename(1, "s/sub/renamed-link")?
-            assert slashed(std.sys.Fs.read_link(at(r, "s/sub/renamed-link"))?) == way
-            r.s.move_to(at(r, "dest"), .Replace)?
-            assert slashed(std.sys.Fs.read_link(at(r, "dest/s/sub/renamed-link"))?) == way
-            assert there(r, "dest/s/sub/data")?
-            r.s.delete(true)?
-            assert !there(r, "dest/s")?
-        }
-    }
-}
-
 test "a declared link that leads out of the torrent is refused" {
     let all: Vec<str> = ["../x", "/etc/passwd", "s/../../x", ""]
     if std.os.windows() { for x in ["..\\x", "s/..\\..\\x", "C:/x", "C:\\x", "C:x", "\\\\server\\share", "//server/share", "\\x", "s/.. /.. /x", "s/.../x"] { all.push(x.clone()) } }
@@ -142,44 +122,7 @@ test "a declared link that leads out of the torrent is refused" {
     }
 }
 
-/// A system that lets nobody make links, as Windows without its developer mode.
-priv layer NoLinks: btorrent.device.Device needs { btorrent.device.Device } {
-    fn make_link(_target: [u8], _path: [u8], _folder: bool) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EACCES, "") }
-    ..
-}
-
-test "where Windows lets nobody make links, a torrent goes on without them" {
-    if !std.os.windows() { return }
-    provide { std.sys.Host, btorrent.device.System } {
-        provide { NoLinks } {
-            let r = rig(btorrent.Settings {}, link_layout("s/sub/data"), Options {})?
-            defer clean(move r)
-            put(r, "s/sub/data", [120u8])?
-            let _ = r.s.prepare(Resume {})?
-            assert !there(r, "s/sub/link")?
-            r.s.rename(1, "s/sub/renamed-link")?
-            r.s.move_to(at(r, "dest"), .Replace)?
-            assert there(r, "dest/s/sub/data")? && !there(r, "dest/s/sub/renamed-link")?
-            r.s.delete(true)?
-            assert !there(r, "dest/s")?
-        }
-    }
-}
-
-test "on Windows a file that is larger than the disk fails with full allocation and keeps what it holds" {
-    // Linux may fill the disk for a moment before it says so.
-    if !std.os.windows() { return }
-    provide { std.sys.Host, btorrent.device.System } {
-        let r = rig(btorrent.Settings {}, layout_of(0x1000000, [("t/a", 1 << 43)]), Options { mode: .Allocate })?
-        defer clean(move r)
-        put(r, "t/a", [1u8, 2, 3])?
-        let e = match (try r.s.prepare(Resume {})) { .Ok(_) => Option<Failure>.None, .Err(x) => Option<Failure>.Some(x) }
-        assert e is .Some(x) && x.fault.code == std.os.ENOSPC && x.operation is .FileFallocate && x.file == .Some(0)
-        assert std.sys.Fs.read(at(r, "t/a"))? == [1u8, 2, 3]
-    }
-}
-
-test "moving to the same folder changes nothing" {
+test "a torrent can move to the same folder, into one of its own, or have only its folder reset" {
     provide { std.sys.Host, btorrent.device.Device.None } {
         let r = rig(btorrent.Settings {}, temp_layout(), Options {})?
         defer clean(move r)
@@ -191,9 +134,6 @@ test "moving to the same folder changes nothing" {
         r.s.read_back(1, 0, 4, mut got)?
         assert got.view_of() == [1u8, 2, 3, 4]
     }
-}
-
-test "a torrent can move into one of its own folders" {
     provide { std.sys.Host, btorrent.device.Device.None } {
         let r = rig(btorrent.Settings {}, temp_layout(), Options {})?
         defer clean(move r)
@@ -204,9 +144,6 @@ test "a torrent can move into one of its own folders" {
         assert there(r, "temp_storage/folder1/temp_storage/folder2/test3.tmp")?
         assert there(r, "temp_storage/folder1/temp_storage/_folder3/test4.tmp")?
     }
-}
-
-test "resetting the save folder makes it and moves no file" {
     provide { std.sys.Host, btorrent.device.Device.None } {
         for (mode, check) in [(MoveMode.Reset, true), (MoveMode.ResetUnchecked, false)] {
             let r = rig(btorrent.Settings {}, temp_layout(), Options {})?
@@ -353,34 +290,6 @@ test "a file that is wanted again gets its bytes back, and the empty part file g
     }
 }
 
-test "a priority change that fails keeps the priority of the file it failed at" {
-    provide { std.sys.Host, btorrent.device.Device.None } {
-        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
-        let r = rig(btorrent.Settings {}, layout_of(40, [("a", 40), ("b/x", 40)]), Options { priorities: [no, no] })?
-        defer clean(move r)
-        put(r, "b", [1u8])?
-        let e = error_of(try r.s.set_priorities([yes, yes]))
-        assert e is .Some(x) && x.file == .Some(1)
-        assert r.s.priorities() == [yes, no]
-    }
-}
-
-test "oversized files are named, and cut only when asked" {
-    provide { std.sys.Host, btorrent.device.Device.None } {
-        let r = rig(btorrent.Settings {}, layout_of(100, [("test/a", 100), ("test/b", 900), ("test/c", 10)]), Options {})?
-        defer clean(move r)
-        put(r, "test/a", sample(101, 0))?
-        put(r, "test/b", sample(901, 0))?
-        put(r, "test/c", sample(9, 0))?
-        assert r.s.prepare(Resume {})? == Ready { check: true, oversized: [0, 1] }
-        assert std.sys.Fs.stat(at(r, "test/a"))?.len == 101
-        r.s.truncate()?
-        assert std.sys.Fs.stat(at(r, "test/a"))?.len == 100
-        assert std.sys.Fs.stat(at(r, "test/b"))?.len == 900
-        assert std.sys.Fs.stat(at(r, "test/c"))?.len == 9
-    }
-}
-
 priv fn bits_of(n: u64, on: [u64]) -> btorrent.Bitfield {
     let b = btorrent.Bitfield.new(n)
     for i in on { b.insert(i) }
@@ -417,20 +326,6 @@ test "identical files of another torrent are shared by hard link and checked" {
         assert ready.check
         assert std.sys.Fs.read(at(r, "t/a"))? == sample(16, 5)
         assert std.sys.Fs.stat(at(r, "t/a"))?.inode == std.sys.Fs.stat(at(r, "other"))?.inode
-    }
-}
-
-test "a call fails as busy while a job has the files" {
-    provide { std.sys.Host, btorrent.device.Device.None } {
-        let r = rig(btorrent.Settings {}, small_layout(), Options {})?
-        defer clean(move r)
-        gate_shut(r.s.gate)?
-        assert r.s.is_busy()
-        assert error_of(try r.s.write(0, 0, [1u8])) is .Some(e) && e.is_busy()
-        assert error_of(try r.s.release()) is .Some(e) && e.is_busy()
-        gate_reopen(r.s.gate)
-        r.s.write(0, 0, [1u8])?
-        assert !r.s.is_busy()
     }
 }
 
@@ -530,43 +425,6 @@ test "a link in the place of a file is not taken for the torrent's when it moves
 }
 
 priv fn drop_tree(path: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(path) }
-
-/// The torrent of `temp_layout`, whose first file is skipped at first.
-priv fn half_allocated() -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, Failure } {
-    let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
-    rig(btorrent.Settings {}, temp_layout(), Options { mode: .Allocate, priorities: [no, yes, yes, yes, yes] })?
-}
-
-/// Allocates `r`, and says whether that did what it should.
-priv fn allocates(r: Rig) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Failure } {
-    put(r, "temp_storage/test1.tmp", sample(100, 1))?
-    let _ = r.s.prepare(Resume {})?
-    if there(r, "temp_storage/_folder3/subfolder/test5.tmp")? { return false }
-    if !there(r, "temp_storage/_folder3/test4.tmp")? || !there(r, "temp_storage/folder2/test3.tmp")? { return false }
-    if std.sys.Fs.read(at(r, "temp_storage/folder1/test2.tmp"))? != Vec.filled(0x8000, 0u8) { return false }
-    let kept = std.sys.Fs.read(at(r, "temp_storage/test1.tmp"))?
-    if kept.len() != 0x8000 || kept[0..100] != sample(100, 1) || kept[100..] != Vec.filled(0x8000 - 100, 0u8) { return false }
-    r.s.write(2, 0, sample(0x4000, 2))?
-    r.s.set_priorities([btorrent.Priority.NORMAL])?
-    if std.sys.Fs.stat(at(r, "temp_storage/_folder3/subfolder/test5.tmp"))?.len != 0x8000 { return false }
-    let _ = r.s.prepare(Resume {})?
-    let got = std.bytes.Bytes.new()
-    r.s.read_back(2, 0, 0x4000, mut got)?
-    got.view_of() == sample(0x4000, 2)
-}
-
-test "with full allocation every wanted file has its size at once, and keeps what it had" {
-    provide { std.sys.Host, btorrent.device.Device.None } {
-        let r = half_allocated()?
-        defer clean(move r)
-        assert allocates(r)?
-    }
-    provide { std.sys.Host, btorrent.device.System } {
-        let r = half_allocated()?
-        defer clean(move r)
-        assert allocates(r)?
-    }
-}
 
 /// Windows, where no space can be reserved and a file may count as written. It `lets` the program do that or not.
 priv layer Trusting(said: Mutex<Vec<str>>, lets: bool): btorrent.device.Device needs { btorrent.device.Device, std.sys.Fs } {

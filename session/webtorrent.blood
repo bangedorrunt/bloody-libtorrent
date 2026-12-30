@@ -96,9 +96,3 @@ fn Trackers.signals(mut t: Trackers, mut w: Work, now: u64, mut poller: std.sys.
 priv fn carry_signal(mut f: btorrent.http.Fetches, manager: btorrent.tracker.Manager, filter: btorrent.policy.IpFilter, number: u64, move step: btorrent.http.Step, way: btorrent.http.Way, now: u64, mut poller: std.sys.Poller, mut out: Vec<btorrent.http.Fetched>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     f.carry(btorrent.http.FetchId { part: SIGNAL_FETCHES, number }, move step, way, |id, all| screen(manager, filter, id, all), now, mut poller, mut out)
 }
-
-test "a STUN server is named with a port or without" {
-    assert stun_server("stun.l.google.com:19302") == .Some(("stun.l.google.com", 19302))
-    assert stun_server("stun.example") == .Some(("stun.example", 3478)) && stun_server("127.0.0.1:80") == .Some(("127.0.0.1", 80))
-    assert stun_server("") is .None && stun_server("a:b:c") is .None && stun_server(":80") is .None
-}

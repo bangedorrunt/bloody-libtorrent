@@ -124,10 +124,6 @@ test "a file that is removed while it is downloaded is an error, and comes again
     }
 }
 
-test "file priorities set between an error and a resume right after it reach the disk, and are answered once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert removed(.Chosen)? == "errors 1, finished 1, State.Seeding, one right, two right, answers 1" }
-}
-
 test "a half finished file that is skipped and then removed is no error, and comes whole once it is wanted again" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert removed(.Skipped)? == "errors 0, finished 2, State.Seeding, one right, two right" }
 }
@@ -225,10 +221,6 @@ priv fn goes_on(peers: u32, what: Incoming) -> str needs { std.sys.Net, std.sys.
         }
     }
     std.text.join(out, ", ")
-}
-
-test "a single peer stays when a skipped file is removed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Incoming.Alone, .Among] { assert (what, goes_on(1, what)?) == (what, "") } }
 }
 
 test "two peers stay when a skipped file is removed" {

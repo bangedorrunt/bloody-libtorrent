@@ -84,7 +84,7 @@ pub struct Progress { pub piece: u32, pub finished: u32, pub writing: u32, pub r
 @derive(Copy, Eq, Show)
 pub struct Started { pub partial: u32, pub full: u32, pub finished: u32, pub skipped: u32 }
 
-test "blocks compare by piece and then by block" {
+test "blocks compare by piece and then by block, and the invalid one has libtorrent's numbers" {
     assert Block { piece: 0, block: 0 } != Block { piece: 0, block: 1 }
     assert Block { piece: 0, block: 0 } != Block { piece: 1, block: 0 }
     assert Block { piece: 0, block: 0 } == Block { piece: 0, block: 0 }
@@ -95,9 +95,6 @@ test "blocks compare by piece and then by block" {
     assert !(Block { piece: 0, block: 0 } < Block { piece: 0, block: 0 })
     assert !(Block { piece: 1, block: 0 } < Block { piece: 1, block: 0 })
     assert !(Block { piece: 0, block: 1 } < Block { piece: 0, block: 1 })
-}
-
-test "the invalid block has libtorrent's numbers" {
     assert Block.INVALID.piece == 2147483647
     assert Block.INVALID.block == 2147483647
 }

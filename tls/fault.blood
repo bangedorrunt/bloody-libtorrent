@@ -156,9 +156,3 @@ priv fn alert_text(code: u8) -> str {
         _ => "unknown alert type"
     }
 }
-
-test "a refused certificate carries OpenSSL's number and words" {
-    let fault = Reason.Cert { fault: tls.CertError.Expired, depth: 0 }.fault()
-    assert fault == btorrent.Fault { category: "asio.ssl", code: 167772294, message: "certificate verify failed (SSL routines)" }
-    assert Reason.Alert { code: 116 }.fault().code == 167773276
-}

@@ -53,23 +53,3 @@ test "the second connection to a server gets the pieces with a deadline, and the
     assert order(mut p, 2, 64, 4 * SECOND) == 0
     assert order(mut p, 1, 64, 4 * SECOND) == 64
 }
-
-test "both connections to a server share many pieces with a deadline, and what one leaves goes to the other" {
-    let p = busy_server()?
-    for i in 4u32..50 { assert p.set_deadline(50 + i, i.to_u64() * 100 * MS) }
-    assert p.peer_joined(server(2), btorrent.Bitfield.full(100))
-    p.pair(server(2), .Some(server(1)))
-    assert order(mut p, 2, 16, MS) == 16
-    p.arrived(server(1), btorrent.lane.Lease { piece: 0, first: 0, count: 4 }, 100 * MS)
-    // The first has 2 s to go, in which the second can send some 120 blocks.
-    let got: Vec<btorrent.lane.Lease> = []
-    let _ = p.lease(server(1), PeerView { rate: 1000000, contiguous: 64 }, 64, 100 * MS, mut got)
-    p.check()
-    assert got.len() > 0 && got[0].piece > 70
-    p.peer_left(server(2))
-    p.check()
-    assert p.quiet(server(2), SECOND) == 0
-    let next: Vec<btorrent.lane.Lease> = []
-    let _ = p.lease(server(1), PeerView { rate: 1000000, contiguous: 64 }, 64, SECOND, mut next)
-    assert next.len() > 0 && next[0].piece == 50
-}

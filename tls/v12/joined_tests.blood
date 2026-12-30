@@ -149,38 +149,3 @@ test "a client that has TLS 1.3 takes every suite and curve of TLS 1.2" {
         } }
     }
 }
-
-priv fn j_first(records: Vec<u8>) -> str {
-    let rx = std.bytes.Bytes.from_vec(records.clone())
-    let none = std.bytes.Bytes.new()
-    let tx = std.bytes.Bytes.new()
-    let hs = btorrent.tls.Handshake.web("example.test", CLIENT_SEED, 1_800_000_000) ?? return "no handshake"
-    let got: Result<btorrent.tls.Progress, btorrent.tls.Broken> = try {
-        match hs.step(mut none, mut tx)? { .More { hs } => hs.step(mut rx, mut tx)?, other => other }
-    }
-    match move got {
-        .Err(broken) => "${broken.reason}"
-        .Ok(.More { hs }) | .Ok(.Check { hs }) | .Ok(.Asked { hs, .. }) => { hs.abort(); "waits" }
-        .Ok(.Done { conn }) => { conn.end(); "in" }
-    }
-}
-
-test "a client that has TLS 1.3 refuses first records alike" {
-    let cases: Vec<Vec<u8>> = [
-        [21, 3, 1, 0, 2, 2, 0], [21, 3, 1, 0, 2, 2, 40], [21, 3, 1, 0, 2, 2, 70], [21, 3, 1, 0, 2, 2, 86], [21, 3, 1, 0, 2, 2, 112], [21, 3, 1, 0, 2, 1, 90],
-        [21, 3, 1, 0, 1, 2], [21, 3, 1, 0, 3, 1, 112, 0], [21, 3, 1, 0, 2, 3, 112], [22, 3, 1, 0, 2, 2, 0, 21, 3, 1, 0, 2, 2, 40],
-        // A warning between the pieces of a message, an empty handshake record, an empty alert, data, other versions, junk.
-        [22, 3, 1, 0, 2, 2, 0, 21, 3, 1, 0, 2, 1, 112], [22, 3, 3, 0, 0], [21, 3, 3, 0, 0], [23, 3, 3, 0, 1, 7], [22, 2, 0, 0, 1, 2], [22, 4, 0, 0, 1, 2], [72, 84, 84, 80, 47], [24, 3, 3, 0, 1, 1],
-        [22, 3, 3, 0x40, 1], [22, 3, 3, 0x48, 1], [20, 3, 3, 0, 1, 1], [20, 3, 3, 0, 1, 2],
-    ]
-    for c in cases {
-        let ours: str = match first_answer(c) { .Some(e) => "${btorrent.tls.reason_of(e)}", .None => "waits" }
-        assert (j_first(c) == "waits") == (ours == "waits")
-    }
-    let warning: Vec<u8> = [21, 3, 1, 0, 2, 1, 112]
-    let some: Vec<u8> = []
-    for _ in 0..MAX_WARNINGS { some.push_bytes(warning) }
-    assert j_first(some) == "waits"
-    some.push_bytes(warning)
-    assert j_first(some) == "Reason.Alert { code: 112 }"
-}

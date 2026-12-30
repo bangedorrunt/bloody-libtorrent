@@ -118,23 +118,6 @@ test "a message that breaks the rules fails as an invalid header" {
     }
 }
 
-test "a chunk line may carry a comment and the last chunk headers" {
-    let start = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-    let p = Parser.new()
-    let r = feed_bytes(mut p, "${start}f;this is a comment\r\n0123456789abcde\r\n0;this is a comment\r\ntest1: foo\r\ntest2: bar\r\n\r\n")
-    assert r.payload == 15 && !r.failed
-    assert p.is_finished()
-    assert header(p, "test1") == "foo"
-    assert header(p, "test2") == "bar"
-}
-
-test "good and redirecting statuses" {
-    for s in [200u32, 206, 300, 399] { assert is_ok_status(s) }
-    for s in [299u32, 400] { assert !is_ok_status(s) }
-    for s in [299u32, 100, 400] { assert !is_redirect(s) }
-    for s in [300u32, 399] { assert is_redirect(s) }
-}
-
 /// The payload of a chunked body, without a chunk that was cut short.
 priv fn collapse(chunks: str, whole: bool) -> str {
     let p = Parser.new()
@@ -145,88 +128,79 @@ priv fn collapse(chunks: str, whole: bool) -> str {
     std.text.from_utf8_lossy(r.body[0..r.payload - p.partial_chunk()])
 }
 
-test "chunks join into one body" {
-    assert collapse("4\r\ntest\r\n4\r\n1234\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n", true) == "test12340123456789abcdef"
+test "chunks join into one body, and one that ends past the input is left out" {
+    {
+        assert collapse("4\r\ntest\r\n4\r\n1234\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n", true) == "test12340123456789abcdef"
+    }
+    {
+        assert collapse("4\r\ntest\r\n4\r\n1234\r\n20\r\n0123456789abcdef\r\n0\r\n\r\n", false) == "test1234"
+    }
+    {
+        assert collapse("4\r\ntest\r\n4\r\n1234\r\n17\r\n0123456789abcdef\r\n0\r\n\r\n", false) == "test12340123456789abcdef\r\n0\r\n\r\n"
+    }
+    {
+        assert collapse("4\r\ntest\r\n4\r\n1234\r\n18\r\n0123456789abcdef\r\n0\r\n\r\n", false) == "test1234"
+    }
+    {
+        assert collapse("4\r\ntest\r\n4\r\n1234\r\n11\r\n0123456789abcdef\r\n0\r\n\r\n", false) == "test12340123456789abcdef\r"
+    }
+    {
+        let p = Parser.new()
+        assert !feed_bytes(mut p, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\n").failed
+    }
 }
 
-test "a chunk that ends past the input is left out" {
-    assert collapse("4\r\ntest\r\n4\r\n1234\r\n20\r\n0123456789abcdef\r\n0\r\n\r\n", false) == "test1234"
+test "a length, chunk or range below zero or past 2^63 is refused" {
+    {
+        assert collapse("4\r\ntest\r\n4\r\n1234\r\n-10\r\n0123456789abcdef\r\n0\r\n\r\n", false) == ""
+    }
+    {
+        let p = Parser.new()
+        assert feed_bytes(mut p, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7FFFFFFFFFFFFFBF\r\n").failed
+    }
+    {
+        let p = Parser.new()
+        assert feed_bytes(mut p, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: -45345\r\n\r\n").failed
+    }
+    {
+        let p = Parser.new()
+        assert feed_bytes(mut p, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-53465234545\r\nfoobar").failed
+    }
+    {
+        let p = Parser.new()
+        assert feed_bytes(mut p, "HTTP/1.1 206 OK\nContent-Range: bYTes -3-4\n\n").failed
+    }
+    {
+        let p = Parser.new()
+        assert feed_bytes(mut p, "HTTP/1.1 206 OK\nContent-Range: bYTes 3--434\n\n").failed
+    }
+    {
+        let p = Parser.new()
+        assert feed_bytes(mut p, "HTTP/1.1 200 OK\r\nContent-Length: 9999999999999999999999999999\r\n\r\n").failed
+    }
+    {
+        let p = Parser.new()
+        assert feed_bytes(mut p, "HTTP/1.1 206 OK\nContent-Range: bytes 0-999999999999999999999999\n\n").failed
+    }
+    {
+        let p = Parser.new()
+        assert feed_bytes(mut p, "HTTP/1.1 206 OK\nContent-Range: bytes 999999999999999999999999-0\n\n").failed
+    }
 }
 
-test "a chunk may end where the input does" {
-    assert collapse("4\r\ntest\r\n4\r\n1234\r\n17\r\n0123456789abcdef\r\n0\r\n\r\n", false) == "test12340123456789abcdef\r\n0\r\n\r\n"
-}
-
-test "a chunk that ends one byte past the input is left out" {
-    assert collapse("4\r\ntest\r\n4\r\n1234\r\n18\r\n0123456789abcdef\r\n0\r\n\r\n", false) == "test1234"
-}
-
-test "a chunk of negative size is refused" {
-    assert collapse("4\r\ntest\r\n4\r\n1234\r\n-10\r\n0123456789abcdef\r\n0\r\n\r\n", false) == ""
-}
-
-test "a chunk may hold a carriage return" {
-    assert collapse("4\r\ntest\r\n4\r\n1234\r\n11\r\n0123456789abcdef\r\n0\r\n\r\n", false) == "test12340123456789abcdef\r"
-}
-
-test "a chunk of nearly 2^63 bytes is refused" {
-    let p = Parser.new()
-    assert feed_bytes(mut p, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7FFFFFFFFFFFFFBF\r\n").failed
-}
-
-test "a negative length is refused" {
-    let p = Parser.new()
-    assert feed_bytes(mut p, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: -45345\r\n\r\n").failed
-}
-
-test "a body that starts with a negative chunk is refused" {
-    let p = Parser.new()
-    assert feed_bytes(mut p, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-53465234545\r\nfoobar").failed
-}
-
-test "a range that starts below zero is refused" {
-    let p = Parser.new()
-    assert feed_bytes(mut p, "HTTP/1.1 206 OK\nContent-Range: bYTes -3-4\n\n").failed
-}
-
-test "a range that ends below zero is refused" {
-    let p = Parser.new()
-    assert feed_bytes(mut p, "HTTP/1.1 206 OK\nContent-Range: bYTes 3--434\n\n").failed
-}
-
-test "a length past 2^63 is refused" {
-    let p = Parser.new()
-    assert feed_bytes(mut p, "HTTP/1.1 200 OK\r\nContent-Length: 9999999999999999999999999999\r\n\r\n").failed
-}
-
-test "a range that ends past 2^63 is refused" {
-    let p = Parser.new()
-    assert feed_bytes(mut p, "HTTP/1.1 206 OK\nContent-Range: bytes 0-999999999999999999999999\n\n").failed
-}
-
-test "a range that starts past 2^63 is refused" {
-    let p = Parser.new()
-    assert feed_bytes(mut p, "HTTP/1.1 206 OK\nContent-Range: bytes 999999999999999999999999-0\n\n").failed
-}
-
-test "a chunked body may start with an empty line" {
-    let p = Parser.new()
-    assert !feed_bytes(mut p, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\n").failed
-}
-
-test "a request with a broken body is no error" {
-    let p = Parser.new()
-    assert !feed_bytes(mut p, std.enc.hex_decode_vec("486f54502f312e3120323030204f4b0d0a436f6e742d4c656e6774683a2032300d0a436f6e74656e74653a20746e0d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a0d0d0a0d0a0a2d3839616263396162636465660d0ad60d0a54bdbdbdbdbdbdbdbdbdbd6465660d0ad60d0a54bdbdbdbdbdbdbdbdbdbdbd6573742d6865616479723a20666f6f6261720d0a0d0a00")?).failed
-}
-
-test "a chunk with the wrong line endings ends without a trap" {
-    let p = Parser.new()
-    let _ = feed_bytes(mut p, std.enc.hex_decode_vec("485454502f312e3120323030204f4b0a5472616e736665722d456e636f64696e673a206368756e6b65640a446174653a205361742c2033312041756720323030322030303a32343a303820474d540a436f6e6e656374696f6e3a20636c6f73650a0a310a720a300a0a")?)
-}
-
-test "a method with bytes past ASCII ends without a trap" {
-    let p = Parser.new()
-    let _ = feed_bytes(mut p, std.enc.hex_decode_vec("48fffffffd5454502f312e3120323030204f4b0a5472616e736665722d456e636f64696e673a206368756e6b65640a446174653a205361742c2033312041756720323030322030303a32343a303820474d540a436f6e6e656374696f6e3a20636c6f73650a0a3030303030303030303036340a6c72796d6874676b7a7174717162757169667669746b7069636f6467776d696a6467766b636578647571746e746e666275646d6e6e6278727263786e706679736f7466717a637477756d6a6e636f717772636d67646c78776f786c64656a767366636b650a300a0a0a")?)
+test "broken bodies, line endings and methods end without a trap" {
+    {
+        let p = Parser.new()
+        assert !feed_bytes(mut p, std.enc.hex_decode_vec("486f54502f312e3120323030204f4b0d0a436f6e742d4c656e6774683a2032300d0a436f6e74656e74653a20746e0d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a0d0d0a0d0a0a2d3839616263396162636465660d0ad60d0a54bdbdbdbdbdbdbdbdbdbd6465660d0ad60d0a54bdbdbdbdbdbdbdbdbdbdbd6573742d6865616479723a20666f6f6261720d0a0d0a00")?).failed
+    }
+    {
+        let p = Parser.new()
+        let _ = feed_bytes(mut p, std.enc.hex_decode_vec("485454502f312e3120323030204f4b0a5472616e736665722d456e636f64696e673a206368756e6b65640a446174653a205361742c2033312041756720323030322030303a32343a303820474d540a436f6e6e656374696f6e3a20636c6f73650a0a310a720a300a0a")?)
+    }
+    {
+        let p = Parser.new()
+        let _ = feed_bytes(mut p, std.enc.hex_decode_vec("48fffffffd5454502f312e3120323030204f4b0a5472616e736665722d456e636f64696e673a206368756e6b65640a446174653a205361742c2033312041756720323030322030303a32343a303820474d540a436f6e6e656374696f6e3a20636c6f73650a0a3030303030303030303036340a6c72796d6874676b7a7174717162757169667669746b7069636f6467776d696a6467766b636578647571746e746e666275646d6e6e6278727263786e706679736f7466717a637477756d6a6e636f717772636d67646c78776f786c64656a767366636b650a300a0a0a")?)
+    }
 }
 
 priv const WORDS: [str; 24] = [

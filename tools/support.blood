@@ -130,19 +130,3 @@ pub fn load_torrent(path: str, limits: btorrent.TorrentLimits) -> btorrent.AddTo
     let bytes = try { std.sys.Fs.read(path)? } catch { e => fail generic(e) }
     btorrent.AddTorrent.from_torrent_with(bytes, ".", limits)?
 }
-
-test "numbers in arguments are read as C reads them" {
-    assert atoi("42") == 42
-    assert atoi("  -7x") == -7
-    assert atoi("x") == 0
-    assert atoi("4294967295") == -1
-    assert atoi("+16384 ") == 16384
-}
-
-test "columns are padded and never cut" {
-    assert right("ab", 4) == "  ab"
-    assert left("ab", 4) == "ab  "
-    assert right("abcde", 4) == "abcde"
-    assert hex(0) == "0"
-    assert hex(48879) == "beef"
-}

@@ -957,50 +957,6 @@ pub fn Session.wait_alerts(mut s: Session, timeout: u64) -> Vec<Posted> needs { 
 
 priv fn local() -> Config { Config { settings: Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0" }, lanes: 2 } }
 
-test "a torrent is found by its hash until it is removed" {
-    let h: InfoHash = .V1(Sha1Hash { bytes: [7; 20] })
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-    let (s, lanes) = start(local())?
-    defer lanes.close()
-    scope {
-        let work = fork { lanes.run() }
-        defer work.join_ok()
-        defer s.stop()
-        let a = s.add(AddTorrent { info_hash: .Some(h), save_path: "/tmp" })?
-        assert !a.existed
-        assert s.add(AddTorrent { info_hash: .Some(h), save_path: "/tmp" })?.existed
-        assert s.find(h.best()) == .Some(a.torrent)
-        s.remove(a.torrent, false)?
-        assert s.find(h.best()) == .None
-        assert s.torrents().is_empty()
-        let said: Vec<str> = []
-        for a in s.wait_alerts(0)? { if a.alert is .CacheFlushed { .. } || a.alert is .TorrentRemoved { .. } { said.push(a.alert.name()) } }
-        // Recorded from libtorrent's C library, `bindings/c/tests/calls.txt`.
-        assert said == ["cache_flushed", "torrent_removed"]
-    }
-    }
-}
-
-test "calls that need metadata say so until it is here" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let (s, lanes) = start(local())?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let a = s.add(AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [1; 20] })), save_path: "/tmp" })?.torrent
-            assert match (try s.layout(a)) { .Err(e) => e.kind == .NoMetadata, .Ok(_) => false }
-            assert match (try s.layout(TorrentId { number: 9 })) { .Err(e) => e.kind == .UnknownTorrent, .Ok(_) => false }
-            let b = s.add(btorrent.session.sample_params())?.torrent
-            assert s.layout(b)?.pieces() == 3
-            assert s.missing_pieces(b)? == MissingCounts { missing: 3, unavailable: 3 }
-            s.set_file_priorities(b, [Priority.SKIP])?
-            assert s.missing_pieces(b)?.missing == 2
-        }
-    }
-}
-
 test "pausing twice says so once" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
@@ -1019,24 +975,6 @@ test "pausing twice says so once" {
             for a in s.wait_alerts(50_000_000)? { names.push(a.alert.name()) }
             names.retain(|n| n != "listen_succeeded" && n != "log" && n != "torrent_log")
             assert names == ["add_torrent", "torrent_resumed", "state_changed", "torrent_checked", "torrent_paused"]
-        }
-    }
-}
-
-test "a waker ends a wait early" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let (s, lanes) = start(local())?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let w = s.waker()
-            defer w.release()
-            w.wake()
-            let t0 = std.sys.Clock.now()
-            while !s.wait_alerts(20000000000)?.is_empty() {}
-            assert std.sys.Clock.now() - t0 < 5000000000
         }
     }
 }

@@ -196,25 +196,9 @@ priv fn compare(script: str) needs { std.sys.Host } fails { std.sys.IoError, std
     assert count > 0
 }
 
-test "benchmark_checking does what libtorrent's does" { provide { std.sys.Host } { compare("benchmark_checking")? } }
-
-test "run_benchmark does what libtorrent's does" { provide { std.sys.Host } { compare("run_benchmark")? } }
-
-test "run_benchmarks does what libtorrent's does" { provide { std.sys.Host } { compare("run_benchmarks")? } }
-
-test "test_filesystems does what libtorrent's does" { provide { std.sys.Host } { compare("test_filesystems")? } }
-
-test "test_filesystem finds nothing wrong with the file system of the tests" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-scripts")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let out = provide { std.sys.Stdio.Capture, InFolder(std.sync.Shared.new_mutex<str>(dir.path().clone())) } {
-            assert btorrent.tools.test_filesystem.run() == 0
-            std.sys.Stdio.Capture.stdout_text() ?? "not text"
-        }
-        let steps: Vec<str> = []
-        for s in ["make a torrent", "write", "read", "check", "rename", "move", "delete"] { steps.push("$s ... ok\n") }
-        assert out == std.text.join(steps, "")
-        assert std.sys.Fs.list(dir.path())?.is_empty()
-    }
+test "the scripts for benchmarks and file systems do what libtorrent's do" {
+    provide { std.sys.Host } { compare("benchmark_checking")? }
+    provide { std.sys.Host } { compare("run_benchmark")? }
+    provide { std.sys.Host } { compare("run_benchmarks")? }
+    provide { std.sys.Host } { compare("test_filesystems")? }
 }

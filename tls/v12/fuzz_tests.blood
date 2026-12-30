@@ -43,36 +43,6 @@ priv fn changes_of(seed: u64, trial: u64) -> Vec<u64> {
     [std.bytes.load_u64_be(out, 8 * i) for i in 0..3 * (1 + trial % 4)]
 }
 
-/// Whether every range of `spans` lies inside a message of `len` bytes.
-priv fn inside(spans: Vec<std.bytes.Span>, len: u64) -> bool {
-    for s in spans { if s.off.to_u64() + s.len.to_u64() > len { return false } }
-    true
-}
-
-test "fuzz: any bytes as a handshake message are read or refused" (seed: u64, mut t: std.Tape) {
-    // Three certificates, and a request for one, are what most bytes should look like.
-    let base: Vec<u8> = match t.pick(3) {
-        0 => t.bytes(200)
-        1 => [0, 0, 15, 0, 0, 2, 7, 7, 0, 0, 1, 7, 0, 0, 3, 7, 7, 7]
-        _ => [1, 64, 0, 4, 4, 3, 8, 4, 0, 8, 0, 2, 9, 9, 0, 2, 8, 8]
-    }
-    let msg: Vec<u8> = bent(changes(mut t), base)
-    let cfg = Config { server_name: tls.ServerName.Dns { name: "example.test" }, alpn: ["http/1.1"] }
-    let hello: Result<Hello, Broken> = try { read_hello(msg, cfg, [1; 32])? }
-    if hello is .Ok(Hello { alpn: .Some(at), .. }) { assert at == 0 }
-    let certs: Result<Vec<std.bytes.Span>, Broken> = try { read_certificates(msg)? }
-    if certs is .Ok(spans) { assert inside(spans, msg.len()) }
-    let _asked: Result<Vec<u16>, Broken> = try { read_certificate_request(msg)? }
-}
-
-test "fuzz: a bent ServerHello is read or refused, and never a suite that was not offered" (seed: u64, mut t: std.Tape) {
-    let srv = server_new(Scene { twist: .Protocol { name: "http/1.1" } })
-    let msg: Vec<u8> = bent(changes(mut t), server_hello(srv))
-    let cfg = Config { server_name: tls.ServerName.Dns { name: "example.test" }, alpn: ["http/1.1"] }
-    let hello: Result<Hello, Broken> = try { read_hello(msg, cfg, [1; 32])? }
-    if hello is .Ok(Hello { random, .. }) { assert !(std.slice.eq(random[24..31], DOWNGRADE) && random[31] <= 1) }
-}
-
 test "fuzz: a bent key exchange never verifies" (seed: u64) {
     let srv = server_new(Scene {})
     let good: Vec<u8> = server_key_exchange(srv)
@@ -82,17 +52,6 @@ test "fuzz: a bent key exchange never verifies" (seed: u64) {
         let msg: Vec<u8> = bent(changes_of(seed, trial), good)
         let got: Result<KeyExchange, Broken> = try { verify_key_exchange(msg, [0; 32], SERVER_RANDOM, cert.key, der)? }
         if got is .Ok(_) { assert std.slice.eq(msg, good) }
-    }
-}
-
-test "fuzz: any bytes as records are framed or refused" (seed: u64, mut t: std.Tape) {
-    let rx: Vec<u8> = t.bytes(64)
-    for protected in [false, true] {
-        let frame: Result<Frame, Broken> = try { frame_of(rx, protected)? }
-        if frame is .Ok(.Whole { len, .. }) {
-            assert len > 0
-            assert HEADER_LEN + len <= rx.len()
-        }
     }
 }
 

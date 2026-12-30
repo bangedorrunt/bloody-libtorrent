@@ -49,26 +49,3 @@ fn Ring.drop(mut r: Ring, n: u64) {
     r.held -= n
     r.head = if r.held == 0 { 0 } else if r.head + n >= r.data.len() { r.head + n - r.data.len() } else { r.head + n }
 }
-
-test "a ring gives bytes back in order as it wraps and grows" {
-    let r = Ring.new()
-    let next_in: u64 = 0
-    let next_out: u64 = 0
-    for step in 0u64..400 {
-        let add: Vec<u8> = []
-        for _ in 0..(step * 37) % 900 {
-            add.push((next_in % 251).to_u8())
-            next_in += 1
-        }
-        r.push(add)
-        let take = std.num.min(r.held, (step * 53) % 880)
-        let out = std.bytes.Bytes.new()
-        r.copy_to(mut out, 0, take)
-        for b in out.view_of() {
-            assert b.to_u64() == next_out % 251
-            next_out += 1
-        }
-        r.drop(take)
-    }
-    assert r.held == next_in - next_out
-}

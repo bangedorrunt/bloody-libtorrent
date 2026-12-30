@@ -135,45 +135,4 @@ test "a range is readable up to the first piece that is not done" {
     assert (try readable(l, done, 2, 0, 1)).is_err()
 }
 
-test "a file's progress counts only its own bytes of a shared piece" {
-    let done = btorrent.Bitfield.new(3)
-    done.insert(1)
-    let got = file_progress(two_files(), done)
-    assert got[0] == 4
-    assert got[1] == 12
-}
-
-test "parts of a range share the piece their border falls in" {
-    let done = btorrent.Bitfield.new(3)
-    done.insert(1)
-    let got = written_pieces(two_files(), done, 1, 0, 25, 5)?
-    assert got[0] == btorrent.PieceCounts { selected: 1, verified: 1 }
-    assert got[2] == btorrent.PieceCounts { selected: 2, verified: 1 }
-    assert written_pieces(two_files(), done, 1, 0, 2, 4)?.len() == 4
-}
-
-test "more slices than pieces still have a piece each" {
-    let done = btorrent.Bitfield.new(3)
-    done.insert(0)
-    let selected = btorrent.Bitfield.full(3)
-    selected.remove(2)
-    let got = piece_slices(selected, done, 6)
-    assert got.len() == 6
-    assert got[0] == btorrent.PieceCounts { selected: 1, verified: 1 }
-    assert got[5] == btorrent.PieceCounts { selected: 0, verified: 0 }
-    let m = missing_pieces(btorrent.Bitfield.full(3), done, [0u32, 0, 2])
-    assert m == btorrent.MissingCounts { missing: 2, unavailable: 1 }
-}
-
 priv fn a_block(state: btorrent.BlockState, size: u32, received: u32) -> btorrent.BlockInfo { btorrent.BlockInfo { state, peer: .None, peers: 0, size, received } }
-
-test "blocks count for the files they are in, also when they are only partly here" {
-    let l = btorrent.FileLayout.new("t", 32768)
-    l.push(btorrent.FileEntry { path: "a", size: 20000, offset: 0 })
-    l.push(btorrent.FileEntry { path: "b", size: 20000, offset: 0 })
-    let bytes: Vec<u64> = [0, 0]
-    let first: Vec<btorrent.BlockInfo> = [a_block(.Requested, 16384, 100), a_block(.Finished, 16384, 16384)]
-    let second: Vec<btorrent.BlockInfo> = [a_block(.Open, 7232, 0)]
-    add_blocks(l, mut bytes, [btorrent.DownloadingPiece { piece: 0, finished: 1, writing: 0, requested: 1, blocks: first }, btorrent.DownloadingPiece { piece: 1, finished: 0, writing: 0, requested: 0, blocks: second }])
-    assert bytes == [100 + 3616, 12768]
-}

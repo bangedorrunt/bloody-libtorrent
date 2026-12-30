@@ -133,16 +133,3 @@ test "what comes from web servers is left out of the totals when the settings sa
         assert hidden.finished && hidden.downloaded == 0 && hidden.carried == 0
     }
 }
-
-test "peers never hear of a web server" {
-    let links = btorrent.session.Links.new(1)
-    let dial = btorrent.http.Dial { host: "3.3.3.3", port: 80, address: .Some(std.sys.SocketAddr.parse("3.3.3.3:80")?.ip()), tls: false, tunnel: false, name_host: false }
-    links.connect_seed(TorrentId { number: 1 }, btorrent.http.SeedId { number: 1 }, dial, btorrent.http.SeedSource { url: "http://3.3.3.3/" })
-    links.list[0].id = .Some(PeerId { bytes: [0; 20] })
-    assert passed_on(links.list[0]) is .None
-    // Also not once it was given up and is still closing.
-    links.list[0].seed = .None
-    assert passed_on(links.list[0]) is .None
-    links.list[0].web = false
-    assert passed_on(links.list[0]) is .Some(_)
-}

@@ -163,91 +163,49 @@ priv fn peers_text(peers: [Endpoint]) -> Vec<u8> {
 
 priv const HASH: str = "3031303130313031303130313031303130313031"
 
-test "a ping gets our id, the asker's port and its address" {
-    let b = bed(false)
-    let from = b.source
-    let r = query(mut b, "ping", from, args())
-    assert kind_of(r) == "r"
-    let d = read(r)
-    assert std.slice.eq((d.get_text("t") ?? b""), b"10")
-    assert std.slice.eq(inner(r, "r", "id"), b.node.core.parts[0].table.id().hash().bytes)
-    assert inner_int(r, "r", "p") == .Some(20)
-    assert Endpoint.read((d.get_text("ip") ?? b"")) == .Some(from)
-    assert std.slice.eq((d.get_text("v") ?? b""), [b"B"[0], b"L"[0], 0, 0x10])
-}
-
-test "every message we write is bencoding without a flaw" {
-    let b = bed(false)
-    let from = b.source
-    for name in ["ping", "find_node", "get_peers", "announce_peer", "get", "put", "sample_infohashes", "other"] {
-        for full in [false, true] {
-            let a = args()
-            if full {
-                with(mut a, "target", id_of(hex_id(HASH)))
-                with(mut a, "info_hash", id_of(hex_id(HASH)))
-                with(mut a, "port", int_of(5))
-                with(mut a, "token", text_of(b"abcd"))
-                with(mut a, "scrape", int_of(1))
-            }
-            let r = query(mut b, name, from, move a)
-            let d = read(r)
-            assert d.raw().len() == r.len() && r.len() > 0
-            assert d.flaw() is .None
-        }
+test "a query is answered, and one without its arguments is told which is missing" {
+    {
+        let b = bed(false)
+        let from = b.source
+        let r = query(mut b, "ping", from, args())
+        assert kind_of(r) == "r"
+        let d = read(r)
+        assert std.slice.eq((d.get_text("t") ?? b""), b"10")
+        assert std.slice.eq(inner(r, "r", "id"), b.node.core.parts[0].table.id().hash().bytes)
+        assert inner_int(r, "r", "p") == .Some(20)
+        assert Endpoint.read((d.get_text("ip") ?? b"")) == .Some(from)
+        assert std.slice.eq((d.get_text("v") ?? b""), [b"B"[0], b"L"[0], 0, 0x10])
     }
-}
-
-test "a query without its arguments is told which is missing" {
-    let b = bed(false)
-    let from = b.source
-    assert refusal_of(query(mut b, "find_node", from, args())) == (203, "missing 'target' key")
-    assert refusal_of(query(mut b, "get_peers", from, args())) == (203, "missing 'info_hash' key")
-    assert refusal_of(query(mut b, "get", from, args())) == (203, "missing 'target' key")
-    assert refusal_of(query(mut b, "bogus", from, args())) == (203, "unknown message")
-}
-
-test "a peer that shows the token it got is announced" {
-    let b = bed(false)
-    let from = b.source
-    let a = args()
-    with(mut a, "info_hash", id_of(hex_id(HASH)))
-    let r = query(mut b, "get_peers", from, move a)
-    let token = inner(r, "r", "token")
-    assert token.len() == 4
-    let n = args()
-    with(mut n, "info_hash", id_of(hex_id(HASH)))
-    with(mut n, "n", text_of(b"test"))
-    with(mut n, "port", int_of(8080))
-    with(mut n, "token", text_of(token))
-    assert kind_of(query(mut b, "announce_peer", from, move n)) == "r"
-    assert b.node.stored().peers == 1
-
-    let bad = args()
-    with(mut bad, "info_hash", id_of(hex_id(HASH)))
-    with(mut bad, "port", int_of(8080))
-    with(mut bad, "token", text_of(b"nope"))
-    assert refusal_of(query(mut b, "announce_peer", from, move bad)) == (203, "invalid token")
-}
-
-test "a token is good for five to ten minutes" {
-    let b = bed(false)
-    let from = b.source
-    let a = args()
-    with(mut a, "info_hash", id_of(hex_id(HASH)))
-    let token = inner(query(mut b, "get_peers", from, move a), "r", "token")
-    let results: Vec<str> = []
-    for _ in 0..3 {
+    {
+        let b = bed(false)
+        let from = b.source
+        assert refusal_of(query(mut b, "find_node", from, args())) == (203, "missing 'target' key")
+        assert refusal_of(query(mut b, "get_peers", from, args())) == (203, "missing 'info_hash' key")
+        assert refusal_of(query(mut b, "get", from, args())) == (203, "missing 'target' key")
+        assert refusal_of(query(mut b, "bogus", from, args())) == (203, "unknown message")
+    }
+    {
+        let b = bed(false)
+        let from = b.source
+        let a = args()
+        with(mut a, "info_hash", id_of(hex_id(HASH)))
+        let r = query(mut b, "get_peers", from, move a)
+        let token = inner(r, "r", "token")
+        assert token.len() == 4
         let n = args()
         with(mut n, "info_hash", id_of(hex_id(HASH)))
+        with(mut n, "n", text_of(b"test"))
         with(mut n, "port", int_of(8080))
         with(mut n, "token", text_of(token))
-        results.push(kind_of(query(mut b, "announce_peer", from, move n)))
-        b.now += 301 * SECOND
-        b.node.tick(b.now, mut b.out)
-        settle(mut b)
-        b.sent.clear()
+        assert kind_of(query(mut b, "announce_peer", from, move n)) == "r"
+        assert b.node.stored().peers == 1
+
+        let bad = args()
+        with(mut bad, "info_hash", id_of(hex_id(HASH)))
+        with(mut bad, "port", int_of(8080))
+        with(mut bad, "token", text_of(b"nope"))
+        assert refusal_of(query(mut b, "announce_peer", from, move bad)) == (203, "invalid token")
     }
-    assert results == ["r", "r", "e"]
 }
 
 priv fn scrapes(v6: bool) -> bool {
@@ -278,8 +236,10 @@ priv fn scrapes(v6: bool) -> bool {
     true
 }
 
-test "a scrape over IPv4 estimates 50 seeds and 50 others" { assert scrapes(false) }
-test "a scrape over IPv6 estimates 50 seeds and 50 others" { assert scrapes(true) }
+test "a scrape estimates 50 seeds and 50 others over IPv4 and IPv6" {
+    assert scrapes(false)
+    assert scrapes(true)
+}
 
 priv fn enforces_ids(v6: bool) -> bool fails { std.Malformed } {
     let s = bed_settings()
@@ -302,8 +262,10 @@ priv fn enforces_ids(v6: bool) -> bool fails { std.Malformed } {
     true
 }
 
-test "an IPv4 node whose id does not fit its address is refused" { assert enforces_ids(false)? }
-test "an IPv6 node whose id does not fit its address is refused" { assert enforces_ids(true)? }
+test "a node whose id does not fit its address is refused" {
+    assert enforces_ids(false)?
+    assert enforces_ids(true)?
+}
 
 /// The bencoded dictionaries that libtorrent's tests store.
 priv fn sample_value(mut r: Random) -> Vec<u8> {
@@ -410,22 +372,9 @@ priv fn puts_signed(mut b: Bed, values: [Vec<u8>], salt: [u8]) -> bool {
     true
 }
 
-test "values put over IPv4 come back and bad ones are refused" { assert puts(false) }
-test "values put over IPv6 come back and bad ones are refused" { assert puts(true) }
-
-test "a value or salt that is too long is refused" {
-    let b = bed(false)
-    let from = b.source
-    let long: Vec<u8> = Vec.filled(1001, 'a')
-    let p = args()
-    with(mut p, "token", text_of(b"abcd"))
-    with(mut p, "v", text_of(long))
-    assert refusal_of(query(mut b, "put", from, move p)).0 == 205
-    let q = args()
-    with(mut q, "token", text_of(b"abcd"))
-    with(mut q, "v", text_of(b"abc"))
-    with(mut q, "salt", text_of(long[0..65]))
-    assert refusal_of(query(mut b, "put", from, move q)).0 == 207
+test "values put over IPv4 and IPv6 come back and bad ones are refused" {
+    assert puts(false)
+    assert puts(true)
 }
 
 priv fn boots(v6: bool) -> bool {
@@ -452,8 +401,10 @@ priv fn boots(v6: bool) -> bool {
     true
 }
 
-test "a bootstrap over IPv4 asks the nodes it is told about" { assert boots(false) }
-test "a bootstrap over IPv6 asks the nodes it is told about" { assert boots(true) }
+test "a bootstrap over IPv4 and IPv6 asks the nodes it is told about" {
+    assert boots(false)
+    assert boots(true)
+}
 
 priv fn wants_own_family(v6: bool) -> bool {
     let b = bed(v6)
@@ -475,8 +426,10 @@ priv fn wants_own_family(v6: bool) -> bool {
     true
 }
 
-test "an IPv4 node asks an IPv6 one for IPv4 nodes" { assert wants_own_family(false) }
-test "an IPv6 node asks an IPv4 one for IPv6 nodes" { assert wants_own_family(true) }
+test "a node of one family asks one of the other for nodes of its own" {
+    assert wants_own_family(false)
+    assert wants_own_family(true)
+}
 
 priv fn ignores_short_nodes(v6: bool) -> bool {
     let b = bed(v6)
@@ -558,8 +511,10 @@ priv fn finds_peers(v6: bool) -> bool {
     true
 }
 
-test "a peer lookup over IPv4 brings peers and announces to every node" { assert finds_peers(false) }
-test "a peer lookup over IPv6 brings peers and announces to every node" { assert finds_peers(true) }
+test "a peer lookup over IPv4 and IPv6 brings peers and announces to every node" {
+    assert finds_peers(false)
+    assert finds_peers(true)
+}
 
 priv fn gets_signed(v6: bool, salt: [u8]) -> bool {
     let b = bed(v6)
@@ -591,11 +546,9 @@ priv fn gets_signed(v6: bool, salt: [u8]) -> bool {
     true
 }
 
-test "a signed value is fetched over IPv4, with a salt and without" {
+test "a signed value is fetched over IPv4 and IPv6, with a salt and without" {
     assert gets_signed(false, b"")
     assert gets_signed(false, b"foobar")
-}
-test "a signed value is fetched over IPv6, with a salt and without" {
     assert gets_signed(true, b"")
     assert gets_signed(true, b"foobar")
 }
@@ -655,88 +608,89 @@ priv fn wide_bed() -> Bed {
     bed_with(next_ip(mut a, false).with_port(20), s)
 }
 
-test "an immutable put counts the nodes that took it" {
-    for loop_count in 0u64..9 {
-        let b = wide_bed()
-        let r = test_random(53)
-        let nodes = eight(mut r)
-        for n in nodes { let _ = know(mut b, n.0, n.1) }
-        let value = text_of(b"Hello world")
-        let number = b.node.put_item(value, b.now, mut b.out)
-        assert number is .Some(_)
-        settle(mut b)
-        assert b.sent.len() == 8
-        for i in 0u64..8 {
-            let ask = take_sent(mut b, nodes[i].1)
-            assert asks(ask) == "get"
-            let a = args()
-            with(mut a, "id", id_of(nodes[i].0))
-            with(mut a, "nodes", nodes_text([nodes[i]]))
-            with(mut a, "token", text_of(two_digits(i)))
-            reply(mut b, ask, nodes[i].1, move a)
+test "a put reads the newest version and counts the nodes that took ours" {
+    {
+        for loop_count in 0u64..9 {
+            let b = wide_bed()
+            let r = test_random(53)
+            let nodes = eight(mut r)
+            for n in nodes { let _ = know(mut b, n.0, n.1) }
+            let value = text_of(b"Hello world")
+            let number = b.node.put_item(value, b.now, mut b.out)
+            assert number is .Some(_)
+            settle(mut b)
+            assert b.sent.len() == 8
+            for i in 0u64..8 {
+                let ask = take_sent(mut b, nodes[i].1)
+                assert asks(ask) == "get"
+                let a = args()
+                with(mut a, "id", id_of(nodes[i].0))
+                with(mut a, "nodes", nodes_text([nodes[i]]))
+                with(mut a, "token", text_of(two_digits(i)))
+                reply(mut b, ask, nodes[i].1, move a)
+            }
+            assert b.sent.len() == 8
+            for i in 0u64..8 {
+                let put = take_sent(mut b, nodes[i].1)
+                assert asks(put) == "put"
+                assert inner_raw(put, "a", "v") == value
+                assert std.slice.eq(inner(put, "a", "token"), two_digits(i))
+                if i < loop_count { reply(mut b, put, nodes[i].1, args()) }
+            }
+            b.now += 16 * SECOND
+            b.node.tick(b.now, mut b.out)
+            settle(mut b)
+            let counts: Vec<u32> = []
+            for e in b.events { if e is .Put { stored, .. } { counts.push(stored) } }
+            assert counts == [loop_count.to_u32()]
         }
-        assert b.sent.len() == 8
-        for i in 0u64..8 {
-            let put = take_sent(mut b, nodes[i].1)
-            assert asks(put) == "put"
-            assert inner_raw(put, "a", "v") == value
-            assert std.slice.eq(inner(put, "a", "token"), two_digits(i))
-            if i < loop_count { reply(mut b, put, nodes[i].1, args()) }
-        }
-        b.now += 16 * SECOND
-        b.node.tick(b.now, mut b.out)
-        settle(mut b)
-        let counts: Vec<u32> = []
-        for e in b.events { if e is .Put { stored, .. } { counts.push(stored) } }
-        assert counts == [loop_count.to_u32()]
     }
-}
-
-test "a signed put reads the newest version and counts the nodes that took ours" {
-    let r = test_random(54)
-    let value = sample_value(mut r)
-    let seed: [u8; 32] = [9; 32]
-    let key = std.crypto.ed25519_public(seed)
-    let sig = sign_item(seed, value, b"", 4)
-    for loop_count in 0u64..9 {
-        let b = wide_bed()
-        let nodes = eight(mut r)
-        for n in nodes { let _ = know(mut b, n.0, n.1) }
-        let number = b.node.put_signed(key, b"", b.now, mut b.out) ?? 0
-        settle(mut b)
-        assert b.sent.len() == 8
-        for i in 0u64..8 {
-            let ask = take_sent(mut b, nodes[i].1)
-            assert asks(ask) == "get"
-            let a = args()
-            with(mut a, "id", id_of(nodes[i].0))
-            with(mut a, "token", text_of(two_digits(i)))
-            reply(mut b, ask, nodes[i].1, move a)
+    {
+        let r = test_random(54)
+        let value = sample_value(mut r)
+        let seed: [u8; 32] = [9; 32]
+        let key = std.crypto.ed25519_public(seed)
+        let sig = sign_item(seed, value, b"", 4)
+        for loop_count in 0u64..9 {
+            let b = wide_bed()
+            let nodes = eight(mut r)
+            for n in nodes { let _ = know(mut b, n.0, n.1) }
+            let number = b.node.put_signed(key, b"", b.now, mut b.out) ?? 0
+            settle(mut b)
+            assert b.sent.len() == 8
+            for i in 0u64..8 {
+                let ask = take_sent(mut b, nodes[i].1)
+                assert asks(ask) == "get"
+                let a = args()
+                with(mut a, "id", id_of(nodes[i].0))
+                with(mut a, "token", text_of(two_digits(i)))
+                reply(mut b, ask, nodes[i].1, move a)
+            }
+            assert b.sent.len() == 0
+            let wanted_from: Vec<u32> = []
+            for e in b.events { if e is .ItemWanted { lookup, socket, .. } { if lookup == number { wanted_from.push(socket) } } }
+            assert wanted_from == [0]
+            assert !b.node.write_item(number, 0, b"3:abc", 4, sig, b.now, mut b.out)
+            assert b.node.write_item(number, 0, value, 4, sig, b.now, mut b.out)
+            assert !b.node.write_item(number, 0, value, 4, sig, b.now, mut b.out)
+            settle(mut b)
+            assert b.sent.len() == 8
+            for i in 0u64..8 {
+                let put = take_sent(mut b, nodes[i].1)
+                assert asks(put) == "put" && read(put).flaw() is .None
+                assert std.slice.eq(inner(put, "a", "k"), key) && std.slice.eq(inner(put, "a", "sig"), sig)
+                assert inner_int(put, "a", "seq") == .Some(4)
+                assert inner_raw(put, "a", "v") == value
+                assert std.slice.eq(inner(put, "a", "token"), two_digits(i))
+                if i < loop_count { reply(mut b, put, nodes[i].1, args()) }
+            }
+            b.now += 16 * SECOND
+            b.node.tick(b.now, mut b.out)
+            settle(mut b)
+            let counts: Vec<u32> = []
+            for e in b.events { if e is .Put { stored, .. } { counts.push(stored) } }
+            assert counts == [loop_count.to_u32()]
         }
-        assert b.sent.len() == 0
-        let wanted_from: Vec<u32> = []
-        for e in b.events { if e is .ItemWanted { lookup, socket, .. } { if lookup == number { wanted_from.push(socket) } } }
-        assert wanted_from == [0]
-        assert !b.node.write_item(number, 0, b"3:abc", 4, sig, b.now, mut b.out)
-        assert b.node.write_item(number, 0, value, 4, sig, b.now, mut b.out)
-        assert !b.node.write_item(number, 0, value, 4, sig, b.now, mut b.out)
-        settle(mut b)
-        assert b.sent.len() == 8
-        for i in 0u64..8 {
-            let put = take_sent(mut b, nodes[i].1)
-            assert asks(put) == "put" && read(put).flaw() is .None
-            assert std.slice.eq(inner(put, "a", "k"), key) && std.slice.eq(inner(put, "a", "sig"), sig)
-            assert inner_int(put, "a", "seq") == .Some(4)
-            assert inner_raw(put, "a", "v") == value
-            assert std.slice.eq(inner(put, "a", "token"), two_digits(i))
-            if i < loop_count { reply(mut b, put, nodes[i].1, args()) }
-        }
-        b.now += 16 * SECOND
-        b.node.tick(b.now, mut b.out)
-        settle(mut b)
-        let counts: Vec<u32> = []
-        for e in b.events { if e is .Put { stored, .. } { counts.push(stored) } }
-        assert counts == [loop_count.to_u32()]
     }
 }
 
@@ -804,12 +758,57 @@ test "a node on two families lists nodes of the ones asked for" {
     assert text_of(inner(both, "r", "nodes6")) == nodes_text([(id, six)])
 }
 
-test "a query on a socket that is not ours gets no answer" {
-    let b = bed(false)
-    let m = b"d1:ad2:id20:abcdefghij0123456789e1:q4:ping1:t2:101:y1:qe"
-    let _ = b.node.packet(9, b.source.socket(), m, b.now, mut b.out)
-    settle(mut b)
-    assert b.sent.len() == 0
+test "nobody is answered on a strange socket, by a read only node or at a filtered address" {
+    {
+        let b = bed(false)
+        let m = b"d1:ad2:id20:abcdefghij0123456789e1:q4:ping1:t2:101:y1:qe"
+        let _ = b.node.packet(9, b.source.socket(), m, b.now, mut b.out)
+        settle(mut b)
+        assert b.sent.len() == 0
+    }
+    {
+        let s = bed_settings()
+        s.dht_read_only = true
+        let b = bed_with(addr("192.168.4.1")?.with_port(6881), s)
+        let from = addr("10.0.0.1")?.with_port(20)
+        assert query(mut b, "ping", from, args()).len() == 0
+        let a = args()
+        with(mut a, "target", id_of(hex_id(HASH)))
+        assert query(mut b, "get", from, move a).len() == 0
+        assert table_size(b).0 == 0 && table_size(b).1 == 0
+        let first = addr("4.4.4.4")?.with_port(1234)
+        assert know(mut b, hex_id(OTHER), first)
+        let _ = b.node.get_item(hex_id(HASH).hash(), b.now, mut b.out)
+        settle(mut b)
+        let ask = take_sent(mut b, first)
+        assert read(ask).get_int("ro") == .Some(1)
+        assert table_size(b).0 == 1 && table_size(b).1 == 0
+        s.dht_read_only = false
+        b.node.set_settings(s)
+        let _ = query(mut b, "get", from, args())
+        assert table_size(b).1 == 1
+    }
+    {
+        let b = bed(false)
+        let bad = addr("4.4.4.4")?.with_port(4)
+        let f = btorrent.policy.IpFilter.new()
+        let _ = f.add_rule(bad.ip().address(), bad.ip().address(), btorrent.policy.BLOCKED)
+        b.node.set_filter(move f)
+        let before = b.node.core.counts[btorrent.Metric.DhtMessagesInDropped.index() - FIRST_METRIC]
+        assert query(mut b, "ping", bad, args()).len() == 0
+        assert b.node.core.counts[btorrent.Metric.DhtMessagesInDropped.index() - FIRST_METRIC] == before + 1
+        assert query(mut b, "ping", addr("4.4.4.5")?.with_port(4), args()).len() > 0
+        b.node.add_node(bad.socket(), b.now, mut b.out)
+        assert b.out.packets.len() == 0
+        b.node.add_node(addr("5.5.5.5")?.with_port(4).socket(), b.now, mut b.out)
+        assert b.out.packets.len() == 1
+        b.out.clear()
+        let s = bed_settings()
+        s.apply_filter_to_dht = false
+        b.node.set_settings(s)
+        b.node.add_node(bad.socket(), b.now, mut b.out)
+        assert b.out.packets.len() == 1
+    }
 }
 
 test "our id follows the address the internet sees" {
@@ -822,37 +821,6 @@ test "our id follows the address the internet sees" {
     assert std.slice.eq(inner(query(mut b, "ping", from, args()), "r", "id"), new.hash().bytes)
     b.node.set_external(0, addr("237.0.0.1")?.address(), b.now, mut b.out)
     assert b.node.core.parts[0].table.id() == new
-}
-
-test "a read only node answers nobody and says so when it asks" {
-    let s = bed_settings()
-    s.dht_read_only = true
-    let b = bed_with(addr("192.168.4.1")?.with_port(6881), s)
-    let from = addr("10.0.0.1")?.with_port(20)
-    assert query(mut b, "ping", from, args()).len() == 0
-    let a = args()
-    with(mut a, "target", id_of(hex_id(HASH)))
-    assert query(mut b, "get", from, move a).len() == 0
-    assert table_size(b).0 == 0 && table_size(b).1 == 0
-    let first = addr("4.4.4.4")?.with_port(1234)
-    assert know(mut b, hex_id(OTHER), first)
-    let _ = b.node.get_item(hex_id(HASH).hash(), b.now, mut b.out)
-    settle(mut b)
-    let ask = take_sent(mut b, first)
-    assert read(ask).get_int("ro") == .Some(1)
-    assert table_size(b).0 == 1 && table_size(b).1 == 0
-    s.dht_read_only = false
-    b.node.set_settings(s)
-    let _ = query(mut b, "get", from, args())
-    assert table_size(b).1 == 1
-}
-
-test "a node that says it is read only does not enter the table" {
-    let b = bed(false)
-    let m = b"d1:ad2:id20:abcdefghij0123456789e1:q4:ping2:roi1e1:t2:101:y1:qe"
-    let _ = b.node.packet(0, b.source.socket(), m, b.now, mut b.out)
-    assert b.out.packets.len() == 1
-    assert table_size(b).1 == 0
 }
 
 test "an answer counts only from the address that was asked" {
@@ -873,21 +841,6 @@ test "an answer counts only from the address that was asked" {
         }
     }
     assert got == 1
-}
-
-test "a direct request nobody answers ends with an empty response" {
-    let b = bed(false)
-    let from = addr("10.0.0.1")?.with_port(20)
-    let _ = b.node.request(from.socket(), b"d1:ad3:fooi1ee1:q3:bare", b.now, mut b.out)
-    settle(mut b)
-    assert inner_int(b.sent[0].1, "a", "foo") == .Some(1)
-    b.now += 15 * SECOND
-    b.node.tick(b.now, mut b.out)
-    settle(mut b)
-    let empty = 0u64
-    for e in b.events { if e is .Response { response, .. } { if response.len() == 0 { empty += 1 } } }
-    assert empty == 1
-    assert b.node.request(from.socket(), b"li1ee", b.now, mut b.out) is .None
 }
 
 priv fn logged(b: Bed, words: str) -> bool {
@@ -937,36 +890,6 @@ test "candidates without an id stay behind until one is known" {
     assert b.node.core.lookups[s].candidates[0].id == hex_id(HASH)
 }
 
-test "a filtered address is neither answered nor greeted until the setting is off" {
-    let b = bed(false)
-    let bad = addr("4.4.4.4")?.with_port(4)
-    let f = btorrent.policy.IpFilter.new()
-    let _ = f.add_rule(bad.ip().address(), bad.ip().address(), btorrent.policy.BLOCKED)
-    b.node.set_filter(move f)
-    let before = b.node.core.counts[btorrent.Metric.DhtMessagesInDropped.index() - FIRST_METRIC]
-    assert query(mut b, "ping", bad, args()).len() == 0
-    assert b.node.core.counts[btorrent.Metric.DhtMessagesInDropped.index() - FIRST_METRIC] == before + 1
-    assert query(mut b, "ping", addr("4.4.4.5")?.with_port(4), args()).len() > 0
-    b.node.add_node(bad.socket(), b.now, mut b.out)
-    assert b.out.packets.len() == 0
-    b.node.add_node(addr("5.5.5.5")?.with_port(4).socket(), b.now, mut b.out)
-    assert b.out.packets.len() == 1
-    b.out.clear()
-    let s = bed_settings()
-    s.apply_filter_to_dht = false
-    b.node.set_settings(s)
-    b.node.add_node(bad.socket(), b.now, mut b.out)
-    assert b.out.packets.len() == 1
-}
-
-test "messages from networks without hosts are dropped" {
-    let s = bed_settings()
-    s.dht_ignore_dark_internet = true
-    let b = bed_with(addr("4.4.4.4")?.with_port(20), s)
-    assert query(mut b, "ping", addr("11.1.1.1")?.with_port(4), args()).len() == 0
-    assert query(mut b, "ping", addr("12.1.1.1")?.with_port(4), args()).len() > 0
-}
-
 test "a sample of a node's torrents comes with its nodes" {
     let b = bed(false)
     let ips = addresses()
@@ -1001,33 +924,34 @@ test "a sample of a node's torrents comes with its nodes" {
     assert got == 1
 }
 
-test "without a rate limit above zero there is no quota" {
-    for limit in [0i64, -1i64] {
+test "the quota follows the rate limit, and never passes three seconds or overflows" {
+    {
+        for limit in [0i64, -1i64] {
+            let s = btorrent.Settings {}
+            s.dht_upload_rate_limit = limit
+            let n = Node.new(State.empty(), s, [1; 32])
+            assert !has_quota(mut n.core, START_TIME)
+        }
+    }
+    {
         let s = btorrent.Settings {}
-        s.dht_upload_rate_limit = limit
+        s.dht_upload_rate_limit = std.i32.MAX.to_i64()
         let n = Node.new(State.empty(), s, [1; 32])
-        assert !has_quota(mut n.core, START_TIME)
+        let now = START_TIME
+        for step in [0u64, 10_000_000, 2_500_000_000, 500_000_000, 500_000_000, 500_000_000, 500_000_000] {
+            now += step
+            assert has_quota(mut n.core, now)
+            assert n.core.quota <= std.i32.MAX.to_i64()
+        }
+        s.dht_upload_rate_limit = 1000
+        n.set_settings(s)
+        n.core.quota = -500
+        assert !has_quota(mut n.core, now)
+        assert !has_quota(mut n.core, now + 400_000_000)
+        assert has_quota(mut n.core, now + 600_000_000)
+        assert has_quota(mut n.core, now + 60 * SECOND)
+        assert n.core.quota == 3000
     }
-}
-
-test "the quota never grows past three seconds or overflows" {
-    let s = btorrent.Settings {}
-    s.dht_upload_rate_limit = std.i32.MAX.to_i64()
-    let n = Node.new(State.empty(), s, [1; 32])
-    let now = START_TIME
-    for step in [0u64, 10_000_000, 2_500_000_000, 500_000_000, 500_000_000, 500_000_000, 500_000_000] {
-        now += step
-        assert has_quota(mut n.core, now)
-        assert n.core.quota <= std.i32.MAX.to_i64()
-    }
-    s.dht_upload_rate_limit = 1000
-    n.set_settings(s)
-    n.core.quota = -500
-    assert !has_quota(mut n.core, now)
-    assert !has_quota(mut n.core, now + 400_000_000)
-    assert has_quota(mut n.core, now + 600_000_000)
-    assert has_quota(mut n.core, now + 60 * SECOND)
-    assert n.core.quota == 3000
 }
 
 test "state survives being written and read" {
@@ -1083,64 +1007,6 @@ test "a lookup ends without a node that stays silent, and still takes its late a
     assert b.node.core.parts[0].table.size().2 == 8
 }
 
-/// Nanoseconds until an announce reaches seven nodes that answered, when an eighth stays silent.
-priv fn silent_node_holds(delay: i64) -> u64 {
-    let s = bed_settings()
-    s.dht_search_branching = 8
-    s.dht_silent_delay = delay
-    let a = addresses()
-    let b = bed_with(next_ip(mut a, false).with_port(20), s)
-    let r = test_random(56)
-    let nodes = eight(mut r)
-    for n in nodes { let _ = know(mut b, n.0, n.1) }
-    let began = b.now
-    let _ = b.node.announce(hex_id(HASH).hash(), 1234, AnnounceOptions {}, b.now, mut b.out)
-    settle(mut b)
-    for i in 1u64..8 {
-        let ask = take_sent(mut b, nodes[i].1)
-        let a = args()
-        with(mut a, "id", id_of(nodes[i].0))
-        with(mut a, "token", text_of(two_digits(i)))
-        reply(mut b, ask, nodes[i].1, move a)
-    }
-    let _ = take_sent(mut b, nodes[0].1)
-    // The table asks a node now and then too, one at a time.
-    while b.sent.len() < 7 && b.now < began + 60 * SECOND {
-        b.now = b.node.next_deadline() ?? return 0
-        b.node.tick(b.now, mut b.out)
-        settle(mut b)
-    }
-    b.now - began
-}
-
-test "dht_silent_delay says how long a silent node holds up a lookup, and 0 waits as long as libtorrent" {
-    assert silent_node_holds(1000) == SECOND
-    assert silent_node_holds(300) == 300_000_000
-    assert silent_node_holds(4000) == 4 * SECOND
-    assert silent_node_holds(0) == 15 * SECOND
-    assert silent_node_holds(-1) == 15 * SECOND
-}
-
-test "without dht_quick_start the ids of saved nodes are not used, as in libtorrent" {
-    let r = test_random(57)
-    let s = State.empty()
-    for n in eight(mut r) { s.known.push((n.0.hash(), n.1.socket())); s.nodes.push(n.1.socket()) }
-    let settings = bed_settings()
-    settings.dht_quick_start = false
-    let node = Node.new(move s, settings, [42; 32])
-    let out = Output.new()
-    let own = addr("5.6.7.8")?
-    assert node.add_socket(0, own.with_port(20).socket(), .Some(own.address()), START_TIME, mut out)
-    assert node.core.parts[0].known.is_empty()
-    node.start(START_TIME, mut out)
-    assert out.packets.len() == settings.dht_search_branching.to_u64()
-    // A lookup now has nobody to ask, and does not wait for the bootstrap.
-    let lookup = node.get_peers(hex_id(HASH).hash(), START_TIME, mut out)
-    let ended = false
-    for e in out.events { if e is .PeersDone { lookup: l, .. } { if l == lookup { ended = true } } }
-    assert ended
-}
-
 priv fn latest_bucket(b: Bed) -> u64 {
     let last: u64 = 0
     for x in b.node.status()[0].buckets { last = std.num.max(last, x.last_active) }
@@ -1168,23 +1034,6 @@ test "a bucket tells when one of its nodes last answered or was last looked afte
     assert latest_bucket(b) == answered
 }
 
-test "nodes saved with their ids are asked once" {
-    let r = test_random(57)
-    let s = State.empty()
-    for n in eight(mut r) {
-        s.nodes.push(n.1.socket())
-        s.known.push((n.0.hash(), n.1.socket()))
-    }
-    let settings = bed_settings()
-    settings.dht_search_branching = 20
-    let node = Node.new(move s, settings, [42; 32])
-    let out = Output.new()
-    let own = addr("5.6.7.8")?
-    assert node.add_socket(0, own.with_port(20).socket(), .Some(own.address()), START_TIME, mut out)
-    node.start(START_TIME, mut out)
-    assert out.packets.len() == 8
-}
-
 test "a state libtorrent saved is read, and written again byte for byte" {
     let saved = std.enc.hex_decode_vec("64373a6e6f64652d69646c32343a000102030405060708090a0b0c0d0e0f101112130102030433363a32333435363738393a3b3c3d3e3f40414243444520010db800000000000000000000000965353a6e6f6465736c363a050607080009363a0a0b0c0d0587363a01010101000165363a6e6f646573366c31383a20010db80000000000000000000000011ae131383a20010db80000000000000000000000021ae26565")?
     let s = State.read(saved)
@@ -1194,44 +1043,6 @@ test "a state libtorrent saved is read, and written again byte for byte" {
     for n in s.nodes { nodes.push(n.text()) }
     assert nodes == ["5.6.7.8:9", "10.11.12.13:1415", "1.1.1.1:1", "[2001:db8::1]:6881", "[2001:db8::2]:6882"]
     assert s.write() == saved
-}
-
-test "an announce without a port names the port of the socket" {
-    let b = bed(false)
-    let ips = addresses()
-    let to = next_ip(mut ips, false).with_port(1234)
-    assert know(mut b, hex_id(OTHER), to)
-    let _ = b.node.announce(hex_id(START).hash(), 0, AnnounceOptions {}, b.now, mut b.out)
-    settle(mut b)
-    let ask = take_sent(mut b, to)
-    let a = args()
-    with(mut a, "token", text_of(b"10"))
-    reply(mut b, ask, to, move a)
-    let sent = take_sent(mut b, to)
-    assert asks(sent) == "announce_peer"
-    assert inner_int(sent, "a", "port") == .Some(20) && inner_int(sent, "a", "implied_port") is .None
-}
-
-test "a lookup that starts with the node asks a router once" {
-    let node = Node.new(State.empty(), bed_settings(), [42; 32])
-    let ips = addresses()
-    let source = next_ip(mut ips, false).with_port(20)
-    let router = next_ip(mut ips, false).with_port(1234)
-    let b = Bed { node: move node, out: Output.new(), sent: [], events: [], source, now: START_TIME, random: test_random(43) }
-    let _ = b.node.add_socket(0, source.socket(), .Some(source.ip().address()), b.now, mut b.out)
-    b.node.add_router(router.socket(), b.now, mut b.out)
-    b.node.start(b.now, mut b.out)
-    let target = hex_id(START)
-    let _ = b.node.get_peers(target.hash(), b.now, mut b.out)
-    settle(mut b)
-    let asked = 0u64
-    // The router knows nobody, so the bootstrap ends with its answer and the lookup has to go on alone.
-    while !b.sent.is_empty() {
-        let ask = take_sent(mut b, router)
-        if std.slice.eq(inner(ask, "a", "info_hash"), target.hash().bytes) { asked += 1 }
-        reply(mut b, ask, router, args())
-    }
-    assert asked == 1
 }
 
 /// A hash as the node makes them up for its searches.

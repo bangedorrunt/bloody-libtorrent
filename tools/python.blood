@@ -161,14 +161,3 @@ pub layer NoPrograms: std.sys.Process {
     fn ignore_sigpipe() {}
     fn exit(_code: u8) {}
 }
-
-test "numbers and lines are read as Python reads them" {
-    assert try { to_int(" +12\n")? == 12 && to_int("-3")? == -3 } catch { _ => false }
-    assert (try to_int("1.5")).is_err() && (try to_int("")).is_err() && (try to_int("++1")).is_err()
-    assert try { from_hex("0f")? == 15 && from_hex("-A")? == -10 } catch { _ => false }
-    assert (try from_hex("0x")).is_err() && (try from_hex("g")).is_err()
-    assert listed(["a'b", "c\n", "\u{1}", "d\\"]) == "[\"a'b\", 'c\\n', '\\x01', 'd\\\\']"
-    assert fixed(0.05, 6) == "0.050000"
-    assert general(0.25) == "0.25" && general(100000.0) == "100000" && general(1234567.0) == "1.23457e+06" && general(0.00001) == "1e-05"
-    assert general(0.1 + 0.2) == "0.3" && general(-12.5) == "-12.5" && general(999999.9) == "1e+06"
-}

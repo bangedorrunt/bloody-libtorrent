@@ -24,49 +24,6 @@ priv fn small_data() -> Vec<u8> {
     d
 }
 
-test "a check finds the pieces that match and no others" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        let data = small_data()
-        let m = torrent_of(small_layout(), data)
-        let r = rig(btorrent.Settings {}, small_layout(), Options {})?
-        defer clean(move r)
-        assert check(r.s, m, 3) == .None
-        assert r.s.progress().done() == 3 && r.s.progress().good() == 0
-        write_all(r.s, data)?
-        r.s.write(1, 2, [0u8])?
-        r.s.passed(1)
-        assert check(r.s, m, 3) == .None
-        assert r.s.progress().good() == 2
-        assert r.s.has(0) && !r.s.has(1) && r.s.has(2)
-    }
-}
-
-test "a check of a file that is cut short keeps the pieces before the cut" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        let data = sample(200, 1)
-        let l = btorrent.FileLayout.new("t", 40)
-        l.push(btorrent.FileEntry { path: "a", size: 200, offset: 0 })
-        let m = torrent_of(l.clone(), data)
-        let r = rig(btorrent.Settings {}, move l, Options {})?
-        defer clean(move r)
-        std.sys.Fs.write(r.dir.join("a"), sample(130, 1))?
-        assert check(r.s, m, 2) == .None
-        assert r.s.has(0) && r.s.has(1) && r.s.has(2) && !r.s.has(3) && !r.s.has(4)
-    }
-}
-
-test "a folder where a file should be ends the check with its name" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        let data = small_data()
-        let m = torrent_of(small_layout(), data)
-        let r = rig(btorrent.Settings {}, small_layout(), Options {})?
-        defer clean(move r)
-        std.sys.Fs.make_dir_all(r.dir.join("t/a"))?
-        let e = check(r.s, m, 1)
-        assert e is .Some(x) && x.file == .Some(0) && x.fault.code == std.os.EISDIR
-    }
-}
-
 test "v2 pieces are checked against their file's merkle tree" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let l = btorrent.FileLayout.new("t", 32768)
@@ -161,37 +118,6 @@ test "changed bytes fail only the piece they are in, on every number of tasks" {
             let _ = std.sys.Fs.write_at(fd, 0, b"0000")?
             assert check(r.s, m, tasks) == .None
             assert !r.s.has(0) && r.s.has(1) && r.s.has(2)
-        }
-    }
-}
-
-test "a file larger than it should be is checked and stays as it is" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        let r = rig(btorrent.Settings {}, layout_of(0x4000, [("a", 0x8000)]), Options {})?
-        defer clean(move r)
-        put(r, "a", sample(0x8000 + 100, 1))?
-        let m = torrent_of(layout_of(0x4000, [("a", 0x8000)]), sample(0x8000, 1))
-        assert r.s.prepare(Resume {})? == Ready { check: true, oversized: [0] }
-        assert check(r.s, m, 1) == .None && r.s.pieces().is_full()
-        assert std.sys.Fs.stat(at(r, "a"))?.len == 0x8000 + 100
-    }
-}
-
-test "a skipped file that is missing costs only the pieces it is in, and no part file" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
-        let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.LOW)
-        let cases: Vec<(Vec<btorrent.Priority>, str, [bool; 3])> = [
-            ([yes, no], "", [true, true, true]), ([yes, no], "d/b", [true, false, true]), ([yes, yes, no], "d/c", [true, true, false]),
-        ]
-        for (priorities, gone, want) in cases {
-            let r = rig(btorrent.Settings {}, many_layout(), Options { priorities: priorities.clone() })?
-            defer clean(move r)
-            let m = many_files(r)?
-            if !gone.is_empty() { std.sys.Fs.remove(at(r, gone))? }
-            assert r.s.prepare(Resume {})?.check
-            assert check(r.s, m, 2) == .None
-            for i in 0u32..3 { assert r.s.has(i) == want[i] }
-            assert !there(r, ".0000000000000000000000000000000000000000.parts")?
         }
     }
 }

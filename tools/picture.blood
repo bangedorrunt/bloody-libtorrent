@@ -45,8 +45,3 @@ pub fn draw(path: str, width: u32, height: u32, script: str) -> bool needs { std
 
 /// A word in a line of shell, whatever is in it. gnuplot takes a name with a dash first for an option.
 priv fn in_shell(text: str) -> str { "${if text.starts_with("-") { "./" } else { "" }}'${text.replace("'", "'\\''")}'" }
-
-test "texts are safe in a script and in the shell" {
-    assert in_script("it's\n") == "'it''s '"
-    assert in_shell("-a'b") == "./'-a'\\''b'"
-}

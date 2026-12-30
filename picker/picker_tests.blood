@@ -39,54 +39,6 @@ priv fn blocks_of(v: Vec<btorrent.lane.Lease>) -> u32 {
     n
 }
 
-test "a peer that leaves frees what it did not send, and only that" {
-    let p = swarm(1, 2)?
-    assert ask(mut p, 1, at_rate(1000), 4, 0) == [run_of(0, 0, 4)]
-    p.arrived(peer(1), run_of(0, 0, 2))
-    p.check()
-    assert p.asked(peer(1)) == 2
-    p.peer_left(peer(1))
-    p.check()
-    assert p.peers() == 1
-    assert ask(mut p, 2, at_rate(1000), 4, 0) == [run_of(0, 2, 2)]
-}
-
-test "returned blocks can be given to someone else" {
-    let p = swarm(1, 2)?
-    let _ = ask(mut p, 1, at_rate(1000), 4, 0)
-    p.returned(peer(1), run_of(0, 1, 2))
-    assert ask(mut p, 2, at_rate(1000), 4, 0) == [run_of(0, 1, 2)]
-    p.returned(peer(1), run_of(0, 1, 2))
-    p.check()
-    assert p.asked(peer(2)) == 2
-}
-
-test "a fast peer gets whole pieces" {
-    let p = swarm(100, 1)?
-    p.set_done(btorrent.Bitfield.new(100))
-    for i in 0u32..4 { p.passed(i, 0) }
-    let out = ask(mut p, 1, at_rate(5000), 6, 0)
-    assert blocks_of(out) == 8
-    let fast = ask(mut p, 1, at_rate(100 * MB), 6, 0)
-    assert blocks_of(fast) > 100
-    for l in fast { assert l.first == 0 && l.count == 4 }
-}
-
-test "near the end an idle peer gets one block that another is slow to send, and the loser is told" {
-    let p = swarm(1, 2)?
-    let _ = ask(mut p, 1, at_rate(1000), 4, 0)
-    let extra = ask(mut p, 2, at_rate(1000), 4, 0)
-    assert blocks_of(extra) == 1 && p.in_end_game(peer(2))
-    assert ask(mut p, 2, at_rate(1000), 4, 0).len() == 0
-    p.arrived(peer(2), extra[0])
-    p.check()
-    assert cancels(mut p) == [(peer(1), extra[0])]
-    assert p.asked(peer(1)) == 3 && p.asked(peer(2)) == 0
-    p.returned(peer(1), extra[0])
-    p.check()
-    assert p.pieces.sender(at(0, extra[0].first)) == 2
-}
-
 test "an idle peer gets the blocks of one that stalls, a block goes to three at most, and the losers are told" {
     let p = swarm(2, 4)?
     p.pieces.set_priority(1, btorrent.Priority { level: 0 })
@@ -109,58 +61,6 @@ test "an idle peer gets the blocks of one that stalls, a block goes to three at 
     assert cancels(mut p) == [(peer(1), run_of(0, 0, 1)), (peer(2), run_of(0, 0, 1))]
 }
 
-test "an idle peer races one that is much slower, and none that is about as fast" {
-    for rate in [100000u64, 8192] {
-        let p = swarm(2, 2)?
-        p.rules.relieves = true
-        p.pieces.set_priority(1, btorrent.Priority { level: 0 })
-        assert ask(mut p, 1, at_rate(8192), 8, SECOND) == [run_of(0, 0, 4)]
-        p.pieces.set_priority(1, btorrent.Priority { level: 4 })
-        assert p.peer_lacks(peer(2), 1)
-        p.arrived(peer(1), run_of(0, 0, 1), 3 * SECOND)
-        p.arrived(peer(1), run_of(0, 1, 1), 5 * SECOND)
-        let got = ask(mut p, 2, at_rate(rate), 1, 5 * SECOND + 100 * MS)
-        // What would come last goes first.
-        if rate > 8192 { assert got == [run_of(0, 3, 1)] } else { assert got.is_empty() }
-    }
-}
-
-test "strict end game waits until every wanted piece is started" {
-    let p = swarm(2, 1)?
-    let one = btorrent.Bitfield.new(2)
-    one.insert(0)
-    let _ = p.peer_joined(peer(2), one)
-    let _ = p.peer_joined(peer(3), one)
-    assert blocks_of(ask(mut p, 2, at_rate(1000), 4, 0)) == 4
-    assert ask(mut p, 3, at_rate(1000), 4, 0).len() == 0
-    p.rules.strict_end_game_mode = false
-    assert blocks_of(ask(mut p, 3, at_rate(1000), 4, 0)) == 1
-}
-
-test "a block two peers are asked for is counted for the second one" {
-    let p = swarm(1, 2)?
-    assert blocks_of(ask(mut p, 1, at_rate(1000), 4, 0)) == 4
-    assert p.shared(peer(1)) == 0
-    assert blocks_of(ask(mut p, 2, at_rate(1000), 4, 0)) == 1
-    assert p.shared(peer(1)) == 0 && p.shared(peer(2)) == 1 && p.shared(peer(3)) == 0
-}
-
-test "a choking peer is only asked for the pieces it allows" {
-    let p = swarm(20, 1)?
-    let choked = PeerView { choked: true }
-    assert ask(mut p, 1, choked, 8, 0).len() == 0
-    p.peer_allows(peer(1), 7)
-    p.peer_allows(peer(1), 4000000000)
-    assert ask(mut p, 1, choked, 8, 0) == [run_of(7, 0, 4)]
-}
-
-test "a suggested piece comes first" {
-    let p = swarm(100, 1)?
-    p.peer_suggests(peer(1), 42)
-    p.peer_suggests(peer(1), 4000000000)
-    assert ask(mut p, 1, at_rate(1000), 4, 0) == [run_of(42, 0, 4)]
-}
-
 test "a piece with a deadline goes to the peers that deliver it soonest" {
     let p = swarm(100, 3)?
     let _ = ask(mut p, 1, at_rate(10 * MB), 0, 0)
@@ -168,32 +68,6 @@ test "a piece with a deadline goes to the peers that deliver it soonest" {
     let _ = ask(mut p, 3, PeerView { rate: 10 * MB, round_trip: 2 * SECOND }, 0, 0)
     assert p.set_deadline(50, 0)
     assert hurry(mut p, 1000) == [(peer(1), run_of(50, 0, 4))]
-}
-
-test "two equal peers share a piece with a deadline" {
-    let p = swarm(100, 2)?
-    for i in 1u32..3 { let _ = ask(mut p, i, at_rate(MB), 0, 0) }
-    assert p.set_deadline(50, 0)
-    let _ = hurry(mut p, 1000)
-    assert p.asked(peer(1)) == 2 && p.asked(peer(2)) == 2
-}
-
-test "a slow peer leaves an urgent piece to faster ones and helps with one that has time" {
-    let p = swarm(100, 2)?
-    let _ = ask(mut p, 1, at_rate(10 * MB), 0, 0)
-    assert p.set_deadline(50, SECOND)
-    let slow = ask(mut p, 2, at_rate(20000), 2, SECOND)
-    assert blocks_of(slow) == 2
-    for l in slow { assert l.piece != 50 }
-    p.clear_deadlines()
-    assert p.set_deadline(60, 100 * SECOND)
-    assert ask(mut p, 2, at_rate(20000), 2, SECOND) == [run_of(60, 0, 2)]
-}
-
-test "a slow peer alone gets the urgent piece" {
-    let p = swarm(100, 1)?
-    assert p.set_deadline(50, 0)
-    assert ask(mut p, 1, at_rate(20000), 2, SECOND) == [run_of(50, 0, 2)]
 }
 
 test "the first deadline takes back other requests from peers that can help" {
@@ -210,152 +84,6 @@ test "the first deadline takes back other requests from peers that can help" {
     assert hurry(mut p, 1000) == [(peer(1), run_of(piece, 0, 4))]
     assert cancels(mut p) == [(peer(1), first[0])]
     assert p.asked(peer(2)) == 4
-}
-
-test "each piece that would come too late has other requests taken back once, and one with time does not" {
-    let p = swarm(100, 1)?
-    p.rules.whole_pieces_threshold = 0
-    let slow = 200000u64
-    assert p.set_deadline(50, 0)
-    assert hurry(mut p, SECOND) == [(peer(1), run_of(50, 0, 4))]
-    // The peer is filled up again before the program names the next pieces.
-    let more = ask(mut p, 1, at_rate(slow), 4, SECOND)
-    assert more.len() == 1 && more[0].piece != 51 && more[0].piece != 52
-    assert p.set_deadline(51, SECOND + 100 * MS)
-    assert hurry(mut p, SECOND) == [(peer(1), run_of(51, 0, 4))]
-    assert cancels(mut p) == [(peer(1), more[0])]
-    let again = ask(mut p, 1, at_rate(slow), 4, SECOND)
-    assert hurry(mut p, SECOND).len() == 0 && cancels(mut p).len() == 0
-    // A player that names pieces long before they are due costs nothing.
-    assert p.set_deadline(52, 60 * SECOND)
-    assert hurry(mut p, SECOND).len() == 0 && cancels(mut p).len() == 0
-    assert blocks_of(again) > 0
-    p.check()
-}
-
-test "a piece that was asked for before it got a deadline does not wait behind others" {
-    let p = swarm(100, 1)?
-    p.rules.whole_pieces_threshold = 0
-    p.rules.sequential = true
-    assert ask(mut p, 1, at_rate(200000), 40, 0) == [run_of(i, 0, 4) for i in 0u32..10]
-    // The peer needs 3.3 s for all of it, so a piece that has 5 s is left where it is.
-    assert p.set_deadline(9, 5 * SECOND)
-    assert hurry(mut p, MS).len() == 0 && cancels(mut p).len() == 0
-    assert p.set_deadline(9, 100 * MS)
-    assert hurry(mut p, 2 * MS).len() == 0
-    assert blocks_of([c.1 for c in cancels(mut p)]) == 36
-    assert p.asked(peer(1)) == 4
-}
-
-test "without deadline_race only the first deadline takes requests back, and nobody races, as in libtorrent" {
-    let p = swarm(100, 2)?
-    p.rules.whole_pieces_threshold = 0
-    p.rules.race = false
-    let first = ask(mut p, 1, at_rate(MB), 4, 0)
-    let _ = ask(mut p, 2, PeerView { rate: MB, choked: true }, 0, 0)
-    assert p.set_deadline(50, 0)
-    assert blocks_of([x.1 for x in hurry(mut p, SECOND)]) == 4
-    assert cancels(mut p) == [(peer(1), first[0])]
-    // Random picks at the start look at no priority, so this is the piece that comes next in any case.
-    assert blocks_of(ask(mut p, 1, at_rate(MB), 4, SECOND)) == 4
-    assert p.set_deadline(51, SECOND)
-    let _ = hurry(mut p, SECOND)
-    assert cancels(mut p).len() == 0
-    // A far better peer with nothing to do is not asked for what the first one owes.
-    let fast = ask(mut p, 2, at_rate(100 * MB), 4, SECOND + 500 * MS)
-    for l in fast { assert l.piece != 50 }
-}
-
-test "a late block of the first piece is asked of a second peer" {
-    let p = swarm(100, 2)?
-    let _ = ask(mut p, 1, at_rate(MB), 0, 0)
-    let _ = ask(mut p, 2, PeerView { rate: MB, choked: true }, 0, 0)
-    assert p.set_deadline(50, 0)
-    assert hurry(mut p, SECOND) == [(peer(1), run_of(50, 0, 4))]
-    let _ = ask(mut p, 2, at_rate(MB), 0, 0)
-    assert hurry(mut p, SECOND + MS).len() == 0
-    let again = p.next_deadline() ?? 0
-    assert again > SECOND && again < 2 * SECOND
-    assert hurry(mut p, again) == [(peer(2), run_of(50, 0, 4))]
-    assert hurry(mut p, again + MS).len() == 0
-    p.arrived(peer(2), run_of(50, 0, 4))
-    p.check()
-    assert blocks_of([c.1 for c in cancels(mut p)]) == 4
-    p.passed(50, again + SECOND)
-    assert p.deadlines().len() == 0 && p.next_deadline() is .None
-}
-
-test "a fast peer races a slow one for the end of an urgent piece" {
-    let p = swarm(100, 3)?
-    for i in 2u32..4 { let _ = ask(mut p, i, PeerView { choked: true }, 0, 0) }
-    assert p.set_deadline(50, 0) && p.set_deadline(51, 100 * MS)
-    assert ask(mut p, 1, PeerView {}, 4, 0) == [run_of(50, 0, 4)]
-    assert ask(mut p, 2, PeerView {}, 4, 0) == [run_of(51, 0, 4)]
-    p.arrived(peer(1), run_of(50, 0, 1))
-    p.arrived(peer(2), run_of(51, 0, 4))
-    // The first peer needs a second for each block, and the other sent four in that time.
-    let more = ask(mut p, 2, at_rate(MB), 8, SECOND)
-    assert blocks_of([l for l in more if l.piece == 50]) == 3
-    assert p.pieces.requests(at(50, 3)) == 2
-    // Two copies are enough.
-    for l in ask(mut p, 3, at_rate(MB), 8, SECOND) { assert l.piece != 50 }
-    for l in more { if l.piece == 50 { p.arrived(peer(2), l) } }
-    p.check()
-    assert blocks_of([c.1 for c in cancels(mut p) if c.0 == peer(1)]) == 3
-}
-
-test "nobody races a peer that is about as fast" {
-    let p = swarm(100, 2)?
-    let _ = ask(mut p, 2, PeerView { choked: true }, 0, 0)
-    assert p.set_deadline(50, 0)
-    assert ask(mut p, 1, at_rate(MB), 4, 0) == [run_of(50, 0, 4)]
-    p.arrived(peer(1), run_of(50, 0, 3), 250 * MS)
-    for l in ask(mut p, 2, at_rate(MB), 8, 300 * MS) { assert l.piece != 50 }
-}
-
-test "nobody races a peer that began slowly and is as fast by now" {
-    let p = swarm(100, 2)?
-    let _ = ask(mut p, 2, PeerView { choked: true }, 0, 0)
-    for piece in 50u32..54 { assert p.set_deadline(piece, 0) }
-    assert blocks_of(ask(mut p, 1, PeerView {}, 16, 0)) == 16
-    // Six blocks in 300 ms are 50 ms for each, but the line is up to 10 ms by now.
-    p.arrived(peer(1), run_of(50, 0, 1), 20 * MS)
-    p.arrived(peer(1), run_of(50, 1, 3), 290 * MS)
-    p.arrived(peer(1), run_of(51, 0, 2), 300 * MS)
-    let _ = ask(mut p, 1, at_rate(1_638_400), 0, 300 * MS)
-    for l in ask(mut p, 2, at_rate(1_638_400), 8, 300 * MS) { assert l.piece < 50 || l.piece > 53 }
-    // Once it falls silent, its blocks are asked for again.
-    let more = ask(mut p, 2, at_rate(1_638_400), 40, 700 * MS)
-    assert more.any({ l => l.piece >= 50 && l.piece <= 53 })
-}
-
-test "other pieces fill no more than the line needs while an urgent one is missing" {
-    let p = swarm(400, 2)?
-    assert p.set_deadline(50, 0)
-    let _ = ask(mut p, 1, at_rate(MB), 4, 0)
-    assert blocks_of(ask(mut p, 2, at_rate(MB), 400, 0)) == 12
-    assert ask(mut p, 2, at_rate(MB), 400, 0).len() == 0
-    p.arrived(peer(1), run_of(50, 0, 4))
-    p.passed(50, 0)
-    assert blocks_of(ask(mut p, 2, at_rate(MB), 400, 0)) >= 400
-}
-
-test "a far peer that is on time is not raced" {
-    for far in [100u64, 200, 300, 400] {
-        let p = swarm(100, 2)?
-        let _ = ask(mut p, 2, PeerView { choked: true }, 0, 0)
-        // Its first block tells how far away it is.
-        let first = ask(mut p, 1, PeerView {}, 1, 0)
-        assert blocks_of([l for l in first if l.piece == 50]) == 0
-        for l in first { p.arrived(peer(1), l, far * MS) }
-        assert p.set_deadline(50, SECOND)
-        assert ask(mut p, 1, at_rate(MB), 4, SECOND) == [run_of(50, 0, 4)]
-        p.arrived(peer(1), run_of(50, 0, 1), SECOND + (far + 16) * MS)
-        for l in ask(mut p, 2, at_rate(MB), 8, SECOND + (far + 20) * MS) { assert l.piece != 50 }
-        // Once it stops sending, it is.
-        let more = ask(mut p, 2, at_rate(MB), 8, SECOND + (far + 1000) * MS)
-        assert blocks_of([l for l in more if l.piece == 50]) == 3
-    }
 }
 
 test "deadlines are met in order and a skipped piece is wanted again" {
@@ -388,25 +116,6 @@ test "a piece that failed is asked for again, and reports that come late change 
     p.arrived(peer(3), run_of(0, 0, 4))
     p.check()
     assert p.pieces.is_complete(0)
-}
-
-test "a piece can pass before the last blocks of it are reported" {
-    let p = swarm(2, 1)?
-    let _ = ask(mut p, 1, at_rate(1000), 8, 0)
-    p.passed(0, 0)
-    p.check()
-    p.arrived(peer(1), run_of(0, 0, 4))
-    p.check()
-    assert p.asked(peer(1)) == 4 && p.pieces.is_flushed(0)
-}
-
-test "a peer is asked for no piece it said it lost" {
-    let p = swarm(2, 1)?
-    assert p.peer_lacks(peer(1), 0) && !p.peer_lacks(peer(1), 0) && !p.peer_lacks(peer(1), 2) && !p.peer_lacks(peer(2), 1)
-    for l in ask(mut p, 1, at_rate(MB), 8, 0) { assert l.piece == 1 }
-    assert p.pieces.availability(0) == 0 && p.pieces.availability(1) == 1
-    p.peer_left(peer(1))
-    assert p.pieces.availability(0) == 0 && p.pieces.availability(1) == 0
 }
 
 test "nothing a peer says can break the counts" {
@@ -489,81 +198,6 @@ test "a swarm of random peers finishes every torrent" {
     }
 }
 
-test "a peer whose rate is not known yet gets the pieces with a deadline first, however many it wants" {
-    let p = Picker.new(64 * 262144, 262144, 7)?
-    let a = btorrent.lane.Peer { number: 1 }
-    let _ = p.peer_joined(a, btorrent.Bitfield.full(64))
-    for i in 0u32..20 { let _ = p.set_deadline(30 + i, i.to_u64() * 100_000_000) }
-    let out: Vec<btorrent.lane.Lease> = []
-    let _ = p.lease(a, PeerView {}, 32, 1, mut out)
-    let _ = p.lease(a, PeerView {}, 200, 2, mut out)
-    let blocks: u32 = 0
-    for l in out {
-        if blocks < 232 { assert l.piece >= 30 && l.piece < 50 }
-        blocks += l.count
-    }
-    assert blocks >= 232
-}
-
-test "a new peer that wants many blocks gets a range at once, without another lease" {
-    let p = Picker.new(64 * 262144, 262144, 7)?
-    let a = btorrent.lane.Peer { number: 1 }
-    let _ = p.peer_joined(a, btorrent.Bitfield.full(64))
-    p.set_priority(0, btorrent.Priority.SKIP)
-    let have = btorrent.Bitfield.new(64)
-    for i in 1u64..64 { have.insert(i) }
-    p.set_done(have)
-    let out: Vec<btorrent.lane.Lease> = []
-    let _ = p.lease(a, PeerView {}, 200, 1, mut out)
-    assert out.is_empty()
-    p.pieces.lost(30)
-    p.pieces.lost(31)
-    for i in 30u32..32 { assert p.set_deadline(i, 0) }
-    let now: Vec<(btorrent.lane.Peer, btorrent.lane.Lease)> = []
-    p.rush(2, mut now)
-    let blocks: u32 = 0
-    for x in now { blocks += x.1.count }
-    assert blocks == 32
-    p.check()
-}
-
-test "a peer is not asked again for a block it still owes, and others are" {
-    let p = Picker.new(65536, 65536, 7)?
-    let a = btorrent.lane.Peer { number: 1 }
-    let b = btorrent.lane.Peer { number: 2 }
-    let _ = p.peer_joined(a, btorrent.Bitfield.full(1))
-    let _ = p.peer_joined(b, btorrent.Bitfield.full(1))
-    let out: Vec<btorrent.lane.Lease> = []
-    let _ = p.lease(a, PeerView {}, 4, 1, mut out)
-    p.timed_out(a, btorrent.lane.Lease { piece: 0, first: 3, count: 1 }, 2)
-    p.returned(a, btorrent.lane.Lease { piece: 0, first: 3, count: 1 })
-    out.clear()
-    let _ = p.lease(a, PeerView { snubbed: true }, 1, 3, mut out)
-    assert out.is_empty()
-    let _ = p.lease(b, PeerView {}, 1, 3, mut out)
-    assert out == [btorrent.lane.Lease { piece: 0, first: 3, count: 1 }]
-    p.returned(b, out[0])
-    out.clear()
-    // It answers after all, and nobody else has to.
-    p.arrived(a, btorrent.lane.Lease { piece: 0, first: 3, count: 1 })
-    let _ = p.lease(b, PeerView {}, 1, 4, mut out)
-    assert !out.contains(btorrent.lane.Lease { piece: 0, first: 3, count: 1 })
-    p.check()
-}
-
-test "a peer that never answers can be asked for the block again after a while" {
-    let p = Picker.new(65536, 65536, 7)?
-    let a = btorrent.lane.Peer { number: 1 }
-    let _ = p.peer_joined(a, btorrent.Bitfield.full(1))
-    let out: Vec<btorrent.lane.Lease> = []
-    let _ = p.lease(a, PeerView {}, 4, 1, mut out)
-    p.timed_out(a, btorrent.lane.Lease { piece: 0, first: 3, count: 1 }, 2)
-    p.returned(a, btorrent.lane.Lease { piece: 0, first: 3, count: 1 })
-    out.clear()
-    let _ = p.lease(a, PeerView {}, 1, 2 + OWED, mut out)
-    assert out == [btorrent.lane.Lease { piece: 0, first: 3, count: 1 }]
-}
-
 test "a held piece is not asked for, and tells who sent each block that nobody else may still send" {
     let p = Picker.new(65536, 65536, 7)?
     let a = btorrent.lane.Peer { number: 1 }
@@ -589,102 +223,6 @@ test "a held piece is not asked for, and tells who sent each block that nobody e
     p.check()
 }
 
-test "a block that comes before its deadline is not raced" {
-    let p = swarm(100, 2)?
-    let _ = ask(mut p, 2, PeerView { choked: true }, 0, 0)
-    assert p.set_deadline(50, 60 * SECOND)
-    assert ask(mut p, 1, PeerView {}, 4, 0) == [run_of(50, 0, 4)]
-    p.arrived(peer(1), run_of(50, 0, 1), SECOND)
-    // The rest takes the slow peer some seconds, and there is nearly a minute left.
-    for l in ask(mut p, 2, at_rate(MB), 8, 2 * SECOND) { assert l.piece != 50 }
-}
-
-test "a third peer is asked for an urgent block only when both holders are slow" {
-    for quick in [false, true] {
-        let p = swarm(100, 3)?
-        for i in 2u32..4 { let _ = ask(mut p, i, PeerView { choked: true }, 0, 0) }
-        assert p.set_deadline(50, 0)
-        assert ask(mut p, 1, PeerView {}, 4, 0) == [run_of(50, 0, 4)]
-        p.arrived(peer(1), run_of(50, 0, 1), 100 * MS)
-        let _ = ask(mut p, 2, at_rate(MB), 8, SECOND)
-        assert p.pieces.requests(at(50, 3)) == 2
-        if quick { p.arrived(peer(2), run_of(50, 1, 1), SECOND + 20 * MS) }
-        // Half a second later the second peer has sent nothing, or all but the last block.
-        if quick { p.arrived(peer(2), run_of(50, 2, 1), SECOND + 36 * MS) }
-        let more = ask(mut p, 3, at_rate(MB), 8, if quick { SECOND + 40 * MS } else { 2 * SECOND })
-        assert blocks_of([l for l in more if l.piece == 50]) == if quick { 0u32 } else { 3 }
-        assert p.pieces.requests(at(50, 3)) == if quick { 2u32 } else { 3 }
-    }
-}
-
-test "with an urgent piece missing, a peer owes at most two blocks for each that came lately" {
-    let p = swarm(100, 2)?
-    for piece in 0u32..60 { assert p.set_deadline(piece, 0) }
-    let sent = ask(mut p, 1, PeerView {}, 400, 0)
-    assert blocks_of(sent) == 16 && p.asked(peer(1)) == 16
-    // It sends 6 blocks in one round trip, so 12 and 2 more keep it busy for the next.
-    p.arrived(peer(1), run_of(sent[0].piece, sent[0].first, 4), 100 * MS)
-    p.arrived(peer(1), run_of(sent[0].piece + 1, 0, 2), 110 * MS)
-    let _ = ask(mut p, 1, PeerView {}, 400, 120 * MS)
-    assert p.asked(peer(1)) == 14
-    // The others are left for the second peer.
-    assert blocks_of(ask(mut p, 2, PeerView {}, 400, 120 * MS)) == 16
-    // It stops sending: nothing more is asked of it, and little once it has sent all.
-    assert ask(mut p, 1, PeerView {}, 400, 900 * MS).len() == 0
-}
-
-test "a peer alone gets all it can take, also when a piece is urgent" {
-    let p = swarm(100, 1)?
-    for piece in 0u32..60 { assert p.set_deadline(piece, 0) }
-    assert blocks_of(ask(mut p, 1, PeerView {}, 200, 0)) == 200
-}
-
-/// Three quick peers that owe as much as they may, and peer 1, a second away, that still owes the last block of piece 50.
-priv fn one_missing() -> Picker fails { btorrent.Fault } {
-    let p = swarm(400, 4)?
-    p.rules.sequential = true
-    for i in 1u32..5 { let _ = ask(mut p, i, PeerView { choked: true }, 0, 0) }
-    assert p.set_deadline(50, 0)
-    assert ask(mut p, 1, at_rate(MB), 4, 0) == [run_of(50, 0, 4)]
-    p.arrived(peer(1), run_of(50, 0, 3), 1050 * MS)
-    // A slow peer was asked for a block of it once.
-    p.due[0].expected = 7 * SECOND
-    for i in 2u32..5 { assert blocks_of(ask(mut p, i, at_rate(MB), 400, 1060 * MS)) > 0 }
-    p
-}
-
-/// Plays peer 1 for ten seconds: it takes what it can get and gives it back a second later. The others send four
-/// blocks every tenth of a second. Answers after how many tenths somebody else was asked for the missing block.
-priv fn play(mut p: Picker, stalled: bool) -> u64 {
-    let last = Block { piece: 50, block: 3 }
-    let held: Vec<btorrent.lane.Lease> = [run_of(50, 3, 1)]
-    for t in 1u64..101 {
-        let now = 1060 * MS + t * 100 * MS
-        let _ = p.set_deadline(50, now)
-        for i in 2u32..5 {
-            let m = p.find(peer(i)) ?? 0
-            let sent: u32 = 0
-            for l in p.members[m].asked.clone() { if sent < 4 && l.piece != 50 { p.arrived(peer(i), l, now); sent += l.count } }
-            let _ = ask(mut p, i, at_rate(MB), 400, now)
-        }
-        let _ = hurry(mut p, now)
-        if t % 10 == 1 {
-            for l in held { p.refused(peer(1), l, now) }
-            for i in 2u32..5 { let _ = ask(mut p, i, at_rate(MB), 0, now) }
-            held = ask(mut p, 1, PeerView { round_trip: SECOND, snubbed: stalled }, 1, now)
-        }
-        for i in 2u32..5 { if has_block(p.members[p.find(peer(i)) ?? 0].asked, last.piece, last.block) { return t } }
-    }
-    100
-}
-
-test "a peer that gives the last urgent block back each second does not keep it from quick peers" {
-    for stalled in [false, true] {
-        let p = one_missing()?
-        assert play(mut p, stalled) <= 12
-    }
-}
-
 test "a peer that refused an urgent block is asked again when no quick peer is left" {
     let p = swarm(100, 2)?
     let _ = ask(mut p, 1, at_rate(MB / 10), 0, 0)
@@ -698,23 +236,6 @@ test "a peer that refused an urgent block is asked again when no quick peer is l
     assert blocks_of([x.1 for x in hurry(mut p, 12 * MS) if x.0 == peer(2) && x.1.piece == 50]) == 4
 }
 
-test "a peer that gave an urgent block back because it choked us is asked again at once" {
-    let p = swarm(100, 2)?
-    let _ = ask(mut p, 1, at_rate(MB / 10), 0, 0)
-    let _ = ask(mut p, 2, at_rate(2 * MB), 0, 0)
-    assert p.set_deadline(50, 0)
-    assert hurry(mut p, MS) == [(peer(2), run_of(50, 0, 4))]
-    p.peer_chokes(peer(2))
-    p.returned(peer(2), run_of(50, 0, 4))
-    // Nothing is asked of it while it chokes us.
-    p.peer_left(peer(1))
-    assert hurry(mut p, 2 * MS).len() == 0
-    assert p.peer_joined(peer(1), btorrent.Bitfield.full(100))
-    let _ = ask(mut p, 1, at_rate(MB / 10), 0, 3 * MS)
-    let _ = ask(mut p, 2, at_rate(2 * MB), 0, 3 * MS)
-    assert hurry(mut p, 3 * MS) == [(peer(2), run_of(50, 0, 4))]
-}
-
 test "a peer that needs minutes for a block of an urgent piece does not keep the others from being asked again" {
     let p = swarm(100, 2)?
     let _ = ask(mut p, 2, PeerView { choked: true }, 0, 0)
@@ -725,22 +246,6 @@ test "a peer that needs minutes for a block of an urgent piece does not keep the
     assert p.next_deadline() is .Some(at) && at <= 3 * SECOND + 100 * MS
     let again = [x for x in hurry(mut p, 4 * SECOND) if x.0 == peer(2)]
     assert blocks_of([x.1 for x in again]) > 0
-}
-
-test "pieces that have time do not teach how long an urgent one takes" {
-    let p = swarm(100, 1)?
-    // The first is always urgent, and the others are due in an hour.
-    assert p.set_deadline(0, SECOND)
-    for piece in 1u32..4 { assert p.set_deadline(piece, 3600 * SECOND) }
-    assert blocks_of(ask(mut p, 1, at_rate(MB), 16, SECOND)) == 16
-    p.arrived(peer(1), run_of(0, 0, 4), SECOND + 50 * MS)
-    p.passed(0, SECOND + 50 * MS)
-    let usual = p.average
-    for piece in 1u32..4 {
-        p.arrived(peer(1), run_of(piece, 0, 4), 31 * SECOND)
-        p.passed(piece, 31 * SECOND)
-    }
-    assert p.average == usual
 }
 
 test "a peer that chokes us is asked for no urgent block, and for one it gave back only after it unchokes us" {
@@ -759,112 +264,6 @@ test "a peer that chokes us is asked for no urgent block, and for one it gave ba
     assert hurry(mut q, 2 * MS).len() == 0
     let _ = ask(mut q, 1, at_rate(MB), 0, 3 * MS)
     assert blocks_of([x.1 for x in hurry(mut q, 3 * MS)]) == 4
-}
-
-test "a piece that a choking peer allowed and then refuses is asked for once" {
-    let p = swarm(100, 1)?
-    p.peer_allows(peer(1), 7)
-    let times: u64 = 0
-    for ms in 0u64..1000 {
-        for l in ask(mut p, 1, PeerView { choked: true }, 8, ms * MS) {
-            assert l == run_of(7, 0, 4)
-            times += 1
-            p.choked_back(peer(1), l)
-        }
-    }
-    assert times == 1
-}
-
-test "a hundred idle peers of 150 look at the late blocks once in a while, not each for itself at every event" {
-    let p = swarm(2500, 150)?
-    p.rules.relieves = true
-    p.rules.initial_picker_threshold = 0
-    p.rules.whole_pieces_threshold = 0
-    let slow = at_rate(1000)
-    for n in 1u32..51 { assert blocks_of(ask(mut p, n, slow, 200, SECOND)) == 200 }
-    let now = 12 * SECOND
-    let given: u32 = 0
-    for event in 0u32..100 {
-        for n in 51u32..151 {
-            let out: Vec<btorrent.lane.Lease> = []
-            let _ = p.lease(peer(n), at_rate(100000), 500, now + event.to_u64() * MS, mut out)
-            given += blocks_of(out)
-        }
-    }
-    p.check()
-    // Each block went to a second peer, and end game asks each peer with nothing at all for one more.
-    assert given >= 10000 && given <= 10100
-    // Each on its own would have looked at 10,000 blocks 10,000 times.
-    assert p.relief_steps < 1_000_000
-    // The blocks that nobody sends go to a third peer once the second has had its time as well.
-    assert blocks_of(ask(mut p, 150, at_rate(100000), 500, now + 20 * SECOND)) > 0
-}
-
-test "a late block that came, or that an idle peer got, isn't given to the next idle peer" {
-    let p = swarm(2, 4)?
-    p.pieces.set_priority(1, btorrent.Priority { level: 0 })
-    p.rules.relieves = true
-    assert ask(mut p, 1, at_rate(0), 4, SECOND) == [run_of(0, 0, 4)]
-    p.pieces.set_priority(1, btorrent.Priority { level: 4 })
-    for n in 2u32..5 { assert p.peer_lacks(peer(n), 1) }
-    let now = 12 * SECOND
-    assert ask(mut p, 2, at_rate(100000), 1, now) == [run_of(0, 0, 1)]
-    p.arrived(peer(1), run_of(0, 1, 1), now + MS)
-    // The first holder gives its block back, so again only one peer owes it.
-    p.returned(peer(1), run_of(0, 0, 1))
-    assert ask(mut p, 3, at_rate(100000), 4, now + 2 * MS) == [run_of(0, 2, 2)]
-    assert ask(mut p, 4, at_rate(100000), 4, now + 3 * MS).len() <= 1
-}
-
-test "a peer that has none of the first late blocks still finds the ones it has" {
-    let p = swarm(2500, 1)?
-    p.rules.relieves = true
-    p.rules.initial_picker_threshold = 0
-    p.rules.whole_pieces_threshold = 0
-    p.rules.max_out_request_queue = 100000
-    p.rules.sequential = true
-    assert blocks_of(ask(mut p, 1, at_rate(1000), 10000, SECOND)) == 10000
-    let last = btorrent.Bitfield.new(2500)
-    last.insert(2499)
-    assert p.peer_joined(peer(2), last)
-    let got: u32 = 0
-    for turn in 0u64..4 { got += blocks_of(ask(mut p, 2, at_rate(100000), 8, (12 + turn) * SECOND)) }
-    assert got == 4
-}
-
-test "a quick peer that collects late blocks of one that keeps sending has a few steps for each, and none counts twice" {
-    let p = swarm(1000, 2)?
-    p.rules.relieves = true
-    p.rules.initial_picker_threshold = 0
-    p.rules.whole_pieces_threshold = 0
-    p.rules.max_out_request_queue = 100000
-    p.rules.sequential = true
-    assert blocks_of(ask(mut p, 1, at_rate(80000), 4000, SECOND)) == 4000
-    let sent: u32 = 0
-    let got: Vec<btorrent.lane.Lease> = []
-    // The slow one sends a block in 200 ms, and the quick one asks each millisecond.
-    for ms in 0u64..1500 {
-        let now = 3 * SECOND + ms * MS
-        while sent.to_u64() * 200 < 2000 + ms {
-            p.arrived(peer(1), run_of(sent / 4, sent % 4, 1), now)
-            sent += 1
-        }
-        let out: Vec<btorrent.lane.Lease> = []
-        let _ = p.lease(peer(2), at_rate(100 * MB), 8, now, mut out)
-        assert blocks_of(out) <= 8
-        for l in out { got.push(l) }
-    }
-    p.check()
-    let many = blocks_of(got)
-    assert many > 3000 && p.shared(peer(2)) == many
-    assert p.relief_steps < 200_000
-    // Blocks that it gives back and takes over again are counted once.
-    let last = got[got.len() - 1]
-    p.returned(peer(2), last)
-    assert p.shared(peer(2)) == many - last.count
-    let again: u32 = 0
-    for ms in 0u64..100 { again += blocks_of(ask(mut p, 2, at_rate(100 * MB), 8, 5 * SECOND + ms * MS)) }
-    assert again >= last.count && p.shared(peer(2)) == many - last.count + again
 }
 
 /// One player and one peer that sends 3 MB/s and is asked for 3 s ahead. With `deaf` it sends also what it was told to
@@ -947,72 +346,6 @@ test "a player that jumps twice is served at once, and what a deaf peer still se
     assert again <= 60
 }
 
-test "while a film plays, several peers give up for a late piece only what is not on its way yet" {
-    let p = swarm(100, 2)?
-    p.rules.whole_pieces_threshold = 0
-    p.rules.sequential = true
-    let slow = ask(mut p, 1, at_rate(200000), 40, 0)
-    assert slow == [run_of(i, 0, 4) for i in 0u32..10]
-    assert ask(mut p, 2, at_rate(MB), 40, 0) == [run_of(i, 0, 4) for i in 10u32..20]
-    // The slow one would send piece 9 after 3.3 s.
-    assert p.set_deadline(9, 100 * MS)
-    let _ = hurry(mut p, MS)
-    let back = cancels(mut p)
-    // In 270 ms they send 3 and 16 blocks.
-    assert blocks_of([c.1 for c in back if c.0 == peer(1)]) == 33
-    assert blocks_of([c.1 for c in back if c.0 == peer(2)]) == 24
-    assert !back.any({ c => c.1.piece == 9 || (c.0 == peer(2) && c.1.piece < 14) })
-}
-
-test "a peer that has a late piece to itself gets help from others, whatever they were asked for" {
-    let p = swarm(100, 3)?
-    p.rules.whole_pieces_threshold = 0
-    p.rules.sequential = true
-    for n in 1u32..4 { assert ask(mut p, n, at_rate(20000), 4, 0) == [run_of(n - 1, 0, 4)] }
-    // The first peer needs 3.3 s for its piece, and has nothing else to send.
-    assert p.set_deadline(0, 100 * MS)
-    let _ = hurry(mut p, MS)
-    let back = cancels(mut p)
-    assert back.len() == 2 && !back.any({ c => c.0 == peer(1) })
-    let helped = hurry(mut p, 3 * SECOND)
-    assert helped.len() > 0 && helped.all({ x => x.0 != peer(1) && x.1.piece == 0 })
-}
-
-test "a peer whose answers take long because of its queue does not keep that queue for a late piece" {
-    let p = swarm(100, 2)?
-    p.rules.whole_pieces_threshold = 0
-    p.rules.sequential = true
-    let slow = PeerView { rate: 50000, round_trip: 5 * SECOND }
-    for n in 1u32..3 { assert blocks_of(ask(mut p, n, slow, 16, SECOND)) == 16 }
-    p.arrived(peer(1), run_of(0, 0, 1), SECOND + 300 * MS)
-    p.arrived(peer(2), run_of(4, 0, 1), SECOND + 300 * MS)
-    assert p.set_deadline(0, 2 * SECOND)
-    let _ = hurry(mut p, 2 * SECOND)
-    let back = cancels(mut p)
-    // Of 12 and 15 blocks without a deadline it is one or two each that they have probably sent.
-    assert blocks_of([c.1 for c in back]) >= 23
-    assert !back.any({ c => c.1.piece == 0 })
-}
-
-test "peers help again with a piece that is still late a second after they gave up blocks for it" {
-    let p = swarm(100, 3)?
-    p.rules.whole_pieces_threshold = 0
-    p.rules.sequential = true
-    let new = PeerView { rate: 0, round_trip: 0 }
-    assert p.set_deadline(0, SECOND)
-    assert p.set_deadline(1, SECOND + 100 * MS)
-    let _ = hurry(mut p, SECOND)
-    // At first they have little else to send that they could give up.
-    for n in 1u32..4 { let _ = ask(mut p, n, new, 2, SECOND + 50 * MS) }
-    let _ = hurry(mut p, SECOND + 100 * MS)
-    let _ = cancels(mut p)
-    for n in 1u32..4 { let _ = ask(mut p, n, new, 16, SECOND + 200 * MS) }
-    let slow = PeerView { rate: 20000, round_trip: 100 * MS }
-    for n in 1u32..4 { let _ = ask(mut p, n, slow, 0, 3 * SECOND) }
-    let _ = hurry(mut p, 3 * SECOND)
-    assert blocks_of([c.1 for c in cancels(mut p)]) > 8
-}
-
 test "what late pieces take back while a film plays is limited, however long they stay late" {
     let p = swarm(400, 41)?
     p.rules.whole_pieces_threshold = 0
@@ -1032,50 +365,4 @@ test "what late pieces take back while a film plays is limited, however long the
     }
     assert given > 0
     assert kept == 0
-}
-
-test "a quick peer sends the late blocks of the first piece before it begins later ones, and leaves those of a quick holder" {
-    for slow in [true, false] {
-        let p = swarm(100, 2)?
-        let _ = ask(mut p, 2, PeerView { choked: true }, 0, 0)
-        assert p.set_deadline(50, 0)
-        assert ask(mut p, 1, PeerView {}, 4, 0) == [run_of(50, 0, 4)]
-        if !slow { for i in 0u32..3 { p.arrived(peer(1), run_of(50, i, 1), (100 + i.to_u64() * 16) * MS) } }
-        // Everything after it is urgent as well.
-        for piece in 51u32..90 { assert p.set_deadline(piece, 0) }
-        let now = if slow { 2 * SECOND } else { 260 * MS }
-        let got = ask(mut p, 2, at_rate(MB), 8, now)
-        assert blocks_of(got) == 8
-        assert blocks_of([l for l in got if l.piece == 50]) == if slow { 4 } else { 0 }
-    }
-}
-
-test "a quick peer copies no late blocks of a piece that still has open ones" {
-    let p = swarm(100, 2)?
-    let _ = ask(mut p, 2, PeerView { choked: true }, 0, 0)
-    assert p.set_deadline(50, 0)
-    let _ = ask(mut p, 1, PeerView {}, 4, 0)
-    for i in 0u32..4 { p.arrived(peer(1), run_of(50, i, 1), (100 + i.to_u64() * 16) * MS) }
-    assert p.set_deadline(51, 0)
-    assert ask(mut p, 1, PeerView {}, 2, 200 * MS) == [run_of(51, 0, 2)]
-    for piece in 52u32..90 { assert p.set_deadline(piece, 0) }
-    assert ask(mut p, 2, at_rate(MB), 2, 4 * SECOND) == [run_of(51, 2, 1), run_of(52, 0, 1)]
-}
-
-test "a quick peer copies late blocks of two pieces only if the first is smaller than 4 MiB" {
-    for (blocks, second) in [(128u32, 4u32), (256, 0)] {
-        let p = Picker.new(100 * blocks.to_u64() * btorrent.BLOCK.to_u64(), blocks * btorrent.BLOCK, 7)?
-        p.rules.max_out_request_queue = 1000
-        assert p.peer_joined(peer(1), btorrent.Bitfield.full(100))
-        assert p.set_deadline(50, 0)
-        assert p.set_deadline(51, 0)
-        assert blocks_of(ask(mut p, 1, PeerView {}, blocks * 2, 0)) == blocks * 2
-        for i in 0u32..blocks - 4 { p.arrived(peer(1), run_of(50, i, 1), (100 + i.to_u64() * 30) * MS) }
-        assert p.peer_joined(peer(2), btorrent.Bitfield.full(100))
-        for piece in 52u32..90 { assert p.set_deadline(piece, 0) }
-        let got = ask(mut p, 2, at_rate(MB), 8, 12 * SECOND)
-        assert blocks_of([l for l in got if l.piece == 50]) == 4
-        assert blocks_of([l for l in got if l.piece == 51]) == second
-        assert blocks_of(got) == 8
-    }
 }

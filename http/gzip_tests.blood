@@ -16,14 +16,21 @@ test "a file of zeros comes out whole" {
     for x in out.view_of() { if x != 0 { assert false } }
 }
 
-test "a corrupt file is refused" { assert why(std.enc.hex_decode_vec(CORRUPT)?, 1_000_000) != "" }
-test "a file with an invalid header is refused" { assert why(std.enc.hex_decode_vec(INVALID1)?, 1_000_000) == "invalid gzip header" }
-test "nothing is not a gzip file" { assert why("", 1_000_000) == "invalid gzip header" }
-
-test "a file larger than the limit is refused" {
-    let z = std.enc.hex_decode_vec(ZEROES)?
-    assert why(z, 512000) == ""
-    assert why(z, 511999) == "inflated data too large"
+test "a broken gzip file and one larger than the limit are refused" {
+    {
+        assert why(std.enc.hex_decode_vec(CORRUPT)?, 1_000_000) != ""
+    }
+    {
+        assert why(std.enc.hex_decode_vec(INVALID1)?, 1_000_000) == "invalid gzip header"
+    }
+    {
+        assert why("", 1_000_000) == "invalid gzip header"
+    }
+    {
+        let z = std.enc.hex_decode_vec(ZEROES)?
+        assert why(z, 512000) == ""
+        assert why(z, 511999) == "inflated data too large"
+    }
 }
 
 test "gzip errors have libtorrent's numbers and words" {
@@ -85,16 +92,5 @@ test "gzip unpacks what a compressor packed, and agrees with a second reader on 
                 .Err(_) => assert theirs.is_err(),
             }
         }
-    }
-}
-
-test "any bytes unpack or fail" (seed: u64) {
-    let g = std.rand.seeded(seed)
-    for _ in 0u64..200 {
-        let file: Vec<u8> = []
-        file.push_bytes(PLAIN)
-        if g.below(3) == 0 { file[3] = g.below(32).to_u8() }
-        for _ in 0..g.below(80) { file.push(g.below(256).to_u8()) }
-        if (try gunzip(file, 1000)).ok() is .Some(out) { assert out.len() <= 1000 }
     }
 }

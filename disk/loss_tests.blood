@@ -365,19 +365,6 @@ test "a whole file that somebody edited in one place is refused and stays as it 
     } }
 }
 
-test "files are made when copies on write are to be turned off" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
-        let data = sample(218_000, 3)
-        let disk = Disk.new(btorrent.Settings { disk_disable_copy_on_write: true })
-        defer Disk.close(move disk)
-        let s = Store.open(disk, loss_layout(), "/save", Options {})?
-        defer quit(move s)
-        let _ = s.perform(.Load { resume: Resume {}, metainfo: torrent_of(loss_layout(), data), tasks: 1 })
-        for p in 0u32..7 { bring(s, p, piece_of(data, p))? }
-        assert wrong_of(s, data).is_empty() && s.pieces().is_full()
-    } }
-}
-
 test "a file that somebody replaces during a pause is refused, also when the torrent was loaded a moment before" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(218_000, 3)

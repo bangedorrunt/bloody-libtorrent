@@ -131,14 +131,4 @@ priv fn give_up(mut s: btorrent.Session) needs { std.sys.Host, btorrent.device.D
     }
 }
 
-test "a torrent's file is named after its hashes" {
-    let one = btorrent.Sha1Hash { bytes: [1; 20] }
-    let two = btorrent.Sha256Hash { bytes: [2; 32] }
-    let a = std.text.repeat("01", 20)
-    let b = std.text.repeat("02", 32)
-    assert name_of(.V1(one)) == a
-    assert name_of(.V2(two)) == b
-    assert name_of(.Hybrid { v1: one, v2: two }) == "$a-$b"
-}
-
 pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

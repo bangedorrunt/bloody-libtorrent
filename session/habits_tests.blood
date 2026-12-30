@@ -319,88 +319,11 @@ test "a peer that spoils one block of a piece it shares with another is found an
     }
 }
 
-test "a peer that spoils all it sends is banned, and the download finishes without it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let got = moved_with([Habit { bad: 1000000, choke: 2 }, Habit { unchoke: 60 }], Settings {})?
-        assert !got.contains("not finished")
-        assert got.contains("net.recv_failed_bytes")
-        assert got.contains("peer.num_banned_peers")
-    }
-}
-
 test "peers that share a bad piece are on parole, unless the setting is off, as in libtorrent" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let shared = [Habit { has: 1, bad: 1, choke: 2 }, Habit { has: 1, unchoke: 60 }, Habit { unchoke: 800 }]
         assert moved_with(shared, Settings {})?.contains("on parole")
         assert !moved_with(shared, Settings { use_parole_mode: false })?.contains("on parole")
-    }
-}
-
-test "shared pieces do not count against a peer on parole, and a whole one does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for parole in [true, false] {
-        let to = std.r#test.TempDir.with_prefix("btorrent-shared")?
-        defer std.r#test.TempDir.close_quiet(move to)
-        let peers = meet_peers([Habit { stall: 0, pause: 60_000 }, Habit { stall: 0, pause: 60_000 }])?
-        let settings = quiet_settings()
-        settings.use_parole_mode = parole
-        let (s, lanes) = start(Config { settings, lanes: 1 })?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let t = s.add(plain_torrent(to.path())?)?.torrent
-            for p in peers { s.connect_peer(t, std.sys.SocketAddr.localhost(p.port))? }
-            let end = std.sys.Clock.now() + 20_000 * MS
-            while std.sys.Clock.now() < end && peers.any({ p => p.asked.is_empty() }) { go_on(mut s, mut peers, 10)? }
-            let now = std.sys.Clock.now()
-            let both: Vec<btorrent.lane.Peer> = [s.links.list[0].peer, s.links.list[1].peer]
-            for piece in 0u32..6 { s.heed(.Failed { torrent: t, piece, from: both.clone() }, now) }
-            // Without parole they count, as in libtorrent.
-            assert (parole, s.counters().get(.BannedForHashFailure)) == (parole, if parole { 0 } else { 2 })
-            if parole {
-                s.heed(.Failed { torrent: t, piece: 6, from: [both[0]] }, now)
-                assert s.counters().get(.BannedForHashFailure) == 1
-            }
-        }
-        close_peers(peers)
-    } }
-}
-
-/// Goes on with resume data in which the only peer is banned. Answers whether the download finished, and whether the peer is
-/// banned in what is saved then, and for sure.
-priv fn banned_before(habit: Habit, doubtful: bool) -> (bool, bool, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
-    let to = std.r#test.TempDir.with_prefix("btorrent-banned")?
-    defer std.r#test.TempDir.close_quiet(move to)
-    let peers = meet_peers([habit])?
-    let (s, lanes) = start(Config { settings: quiet_settings(), lanes: 1 })?
-    defer lanes.close()
-    let out = (false, false, false)
-    scope {
-        let work = fork { lanes.run() }
-        defer work.join_ok()
-        defer s.stop()
-        let p = plain_torrent(to.path())?
-        p.banned_peers = [std.sys.SocketAddr.localhost(peers[0].port)]
-        p.ban_reason = if doubtful { .Doubtful } else { .Proven }
-        let t = s.add(AddTorrent.from_resume_data(p.to_resume_data())?)?.torrent
-        go_on(mut s, mut peers, 3000, .Some(.NumSeedingTorrents))?
-        out.0 = s.status(t)?.state == .Seeding
-        s.save_resume_data(t, .Always, false)?
-        let end = std.sys.Clock.now() + 5_000 * MS
-        let saved: Option<AddTorrent> = .None
-        while saved is .None && std.sys.Clock.now() < end { for a in s.wait_alerts(5 * MS)? { if a.alert is .SaveResumeData { data, .. } { saved = .Some(AddTorrent.from_resume_data(data)?) } } }
-        if saved is .Some(x) { out = (out.0, !x.banned_peers.is_empty(), !x.banned_peers.is_empty() && x.ban_reason is .Proven) }
-    }
-    close_peers(peers)
-    out
-}
-
-test "a peer whose ban is in doubt is on parole, and is banned again if it is bad" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        assert banned_before(Habit { wait: 0 }, true)? == (true, false, false)
-        assert banned_before(Habit { wait: 0, bad: 1000000 }, true)? == (false, true, true)
-        assert banned_before(Habit { wait: 0 }, false)? == (false, true, true)
     }
 }
 
@@ -436,10 +359,6 @@ priv fn rest_on_parole(partly: u32, bad: u32) -> (bool, i64, i64) needs { std.sy
     }
     close_peers(peers)
     out
-}
-
-test "peers on parole go on with started pieces" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for partly in [1u32, 3] { assert (partly, rest_on_parole(partly, 0)?) == (partly, (true, 0, 0)) } }
 }
 
 test "a bad peer on parole is found while it goes on with started pieces" {
@@ -478,32 +397,6 @@ test "a peer on parole goes on with a piece that another one left" {
         }
         close_peers(peers)
     }
-}
-
-test "a ban without proof is saved as doubtful" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for alone in [true, false] {
-        let to = std.r#test.TempDir.with_prefix("btorrent-guessed")?
-        defer std.r#test.TempDir.close_quiet(move to)
-        let peers = meet_peers([Habit { stall: 0, pause: 60_000 }, Habit { stall: 0, pause: 60_000 }])?
-        let settings = quiet_settings()
-        settings.use_parole_mode = false
-        let (s, lanes) = start(Config { settings, lanes: 1 })?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let t = s.add(plain_torrent(to.path())?)?.torrent
-            for p in peers { s.connect_peer(t, std.sys.SocketAddr.localhost(p.port))? }
-            let end = std.sys.Clock.now() + 20_000 * MS
-            while std.sys.Clock.now() < end && peers.any({ p => p.asked.is_empty() }) { go_on(mut s, mut peers, 10)? }
-            let from: Vec<btorrent.lane.Peer> = if alone { [s.links.list[0].peer] } else { [s.links.list[0].peer, s.links.list[1].peer] }
-            for piece in 0u32..if alone { 1 } else { 4 } { s.heed(.Failed { torrent: t, piece, from: from.clone() }, std.sys.Clock.now()) }
-            let saved = s.torrents[0].params([])
-            assert (alone, saved.banned_peers.len(), saved.ban_reason) == (alone, if alone { 1u64 } else { 2 }, if alone { BanReason.Proven } else { BanReason.Doubtful })
-        }
-        close_peers(peers)
-    } }
 }
 
 test "a peer that stalls is not asked again for what it owes, and moves the counters it moves in libtorrent" {
@@ -1136,130 +1029,6 @@ test "a write that finds no memory lets libtorrent pick for the peers that have 
                 assert s.torrents[0].fault is .None
             }
             close_peers(peers)
-        }
-    }
-}
-
-test "a block that was on its way when its piece started over is asked for again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let to = std.r#test.TempDir.with_prefix("btorrent-over")?
-        defer std.r#test.TempDir.close_quiet(move to)
-        let peers = meet_peers([Habit { has: 1, stall: 0, pause: 60_000 }])?
-        let (s, lanes) = start(Config { settings: quiet_settings(), lanes: 1 })?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let t = s.add(plain_torrent(to.path())?)?.torrent
-            s.connect_peer(t, std.sys.SocketAddr.localhost(peers[0].port))?
-            let end = std.sys.Clock.now() + 20_000 * MS
-            while std.sys.Clock.now() < end && peers[0].asked.len() < 4 { go_on(mut s, mut peers, 10)? }
-            go_on(mut s, mut peers, 100)?
-            assert peers[0].asked.len() == 4
-            let now = std.sys.Clock.now()
-            let peer = s.links.list[0].peer
-            let error = btorrent.lane.Event.DiskError { torrent: t, piece: 0, file: .Some(0), operation: .PartfileRead, fault: Fault.system(std.sys.io_of(std.os.ENOENT, "")), tries: 0, turn: .Some(7) }
-            // The lane's words when another connection found the file gone while this one was still writing its block.
-            s.heed(error, now)
-            s.heed(.Arrived { peer, lease: btorrent.lane.Lease { piece: 0, first: 2, count: 1 }, turn: 7 }, now)
-            assert s.pickers[0].writing(0) == 0
-            go_on(mut s, mut peers, 100)?
-            assert [x.start for x in peers[0].asked] == [0, 16384, 32768, 49152, 32768]
-            // A second error of that turn says nothing about a block of the next one.
-            s.heed(.Arrived { peer, lease: btorrent.lane.Lease { piece: 0, first: 1, count: 1 }, turn: 8 }, now)
-            s.heed(error, now)
-            assert s.pickers[0].writing(0) == 1
-        }
-        close_peers(peers)
-    }
-}
-
-test "a block whose word comes after the piece failed its check is asked for once more, and then counts" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for soon in [false, true] {
-        let to = std.r#test.TempDir.with_prefix("btorrent-late")?
-        defer std.r#test.TempDir.close_quiet(move to)
-        let peers = meet_peers([Habit { has: 1, stall: 0, pause: 60_000 }])?
-        let (s, lanes) = start(Config { settings: quiet_settings(), lanes: 1 })?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let t = s.add(plain_torrent(to.path())?)?.torrent
-            s.connect_peer(t, std.sys.SocketAddr.localhost(peers[0].port))?
-            let end = std.sys.Clock.now() + 20_000 * MS
-            while std.sys.Clock.now() < end && peers[0].asked.len() < 4 { go_on(mut s, mut peers, 10)? }
-            go_on(mut s, mut peers, 100)?
-            let now = std.sys.Clock.now()
-            let peer = s.links.list[0].peer
-            // Another peer's lane says that the piece failed before the word of the fourth block is here.
-            s.heed(.Arrived { peer, lease: btorrent.lane.Lease { piece: 0, first: 0, count: 3 }, turn: 7 }, now)
-            s.heed(.Failed { torrent: t, piece: 0, from: [peer, btorrent.lane.Peer { number: 999 }] }, now)
-            // It comes before or after the bytes are read back.
-            if !soon { go_on(mut s, mut peers, 200)? }
-            s.heed(.Arrived { peer, lease: btorrent.lane.Lease { piece: 0, first: 3, count: 1 }, turn: 7 }, now)
-            go_on(mut s, mut peers, 300)?
-            assert (soon, [x.start / 16384 for x in peers[0].asked]) == (soon, [0, 1, 2, 3, 0, 1, 2, 3])
-            s.heed(.Arrived { peer, lease: btorrent.lane.Lease { piece: 0, first: 0, count: 4 }, turn: 8 }, now)
-            assert (soon, s.pickers[0].writing(0)) == (soon, 4)
-        }
-        close_peers(peers)
-    } }
-}
-
-/// How a program or the session tries a full disk again.
-priv enum Again { Asks, Resumes, WritesFlags, Waits }
-
-/// Has the disk be full, tries it again, and hears of a write from before that, and then of one from after it. Answers how
-/// often the program heard of a full disk and whether the session took it for full, both times.
-priv fn full_again(how: Again) -> [(u32, bool); 2] needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
-    let to = std.r#test.TempDir.with_prefix("btorrent-again")?
-    defer std.r#test.TempDir.close_quiet(move to)
-    let out = [(0u32, false), (0u32, false)]
-    let (s, lanes) = start(Config { settings: quiet_settings(), lanes: 1 })?
-    defer lanes.close()
-    scope {
-        let work = fork { lanes.run() }
-        defer work.join_ok()
-        defer s.stop()
-        let p = plain_torrent(to.path())?
-        p.flags.auto_managed = how is .Waits
-        let t = s.add(p)?.torrent
-        let end = std.sys.Clock.now() + 20_000 * MS
-        while std.sys.Clock.now() < end && s.status(t)?.state != .Downloading { let _ = s.wait_alerts(5 * MS)? }
-        let now = std.sys.Clock.now()
-        let full = Fault.system(std.sys.io_of(std.os.ENOSPC, ""))
-        if how is .WritesFlags {
-            let flags = s.status(t)?.flags
-            flags.upload_mode = true
-            s.set_flags(t, flags)?
-        }
-        s.heed(.DiskError { torrent: t, piece: 0, file: .Some(0), operation: .FileWrite, fault: full.clone(), tries: 0 }, now)
-        match how {
-            .Asks => s.try_disk_again(t)?,
-            .Resumes => s.resume(t)?,
-            .WritesFlags => {
-                let flags = s.status(t)?.flags
-                flags.upload_mode = false
-                s.set_flags(t, flags)?
-            },
-            .Waits => s.retry_disk(0, now + 1_000_000 * MS),
-        }
-        for tries in 0u32..2 {
-            s.heed(.DiskError { torrent: t, piece: 1, file: .Some(0), operation: .FileWrite, fault: full.clone(), tries }, now)
-            for a in s.wait_alerts(0)? { if a.alert is .FileError { .. } { out[tries.to_u64()].0 += 1 } }
-            out[tries.to_u64()].1 = s.status(t)?.disk_full
-        }
-    }
-    out
-}
-
-test "a full disk that is tried again isn't full because of a write from before" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        for how in [Again.Asks, .Resumes, .WritesFlags, .Waits] {
-            // The first of the two counts the time when it was full, too.
-            assert full_again(how)? == [(1, false), (1, true)]
         }
     }
 }

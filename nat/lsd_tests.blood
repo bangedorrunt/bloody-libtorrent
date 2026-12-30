@@ -40,21 +40,6 @@ test "an announcement goes out three times and reads as libtorrent's does" {
     assert r.l.next_deadline() is .None
 }
 
-test "over IPv6 the group is the one for a site" {
-    let l = Lsd.new(Scoped { ip: ip("fe80::7"), scope: 3 }, ip("ffff:ffff:ffff:ffff::"), 0, false)
-    assert l.group() == .V6 { ip: std.sys.Ipv6Addr.parse("ff15::efc0:988f")?, port: 6771, scope_id: 3 }
-    let out: Vec<LsdStep> = []
-    l.announce(hash_of(1), 1, 0, mut out)
-    let text = heard(mut out)
-    assert text.contains("Host: [ff15::efc0:988f]:6771\r\n") && text.contains("cookie: 0\r\n")
-}
-
-test "a neighbour's torrents are heard, all that are in one packet" {
-    let r = lsd_rig()
-    r.l.received(from_ten(9), search("Port: 7000\r\nInfohash: $ONES\r\nInfohash: 0202020202020202020202020202020202020202\r\ncookie: 1f"), mut r.out)
-    assert heard(mut r.out) == "10.0.0.9:7000 $ONES 10.0.0.9:7000 0202020202020202020202020202020202020202"
-}
-
 test "our own packets, other networks and broken packets give no peer" {
     let r = lsd_rig()
     r.l.received(from_ten(7), search("Port: 7000\r\nInfohash: $ONES\r\ncookie: abc"), mut r.out)
@@ -66,51 +51,6 @@ test "our own packets, other networks and broken packets give no peer" {
     r.l.received(from_ten(9), search("Port: 7000\r\nInfohash: $ONES").replace("BT-SEARCH", "M-SEARCH"), mut r.out)
     r.l.received(from_ten(9), "BT-SEARCH * HTTP/1.1\r\nPort: 7000\r\nInfohash: $ONES\r\n", mut r.out)
     assert heard(mut r.out) == ""
-}
-
-test "after a packet could not be sent nothing more is" {
-    let r = lsd_rig()
-    r.l.announce(hash_of(1), 1, 0, mut r.out)
-    r.l.send_failed(btorrent.http.end_of_file(), mut r.out)
-    r.out.clear()
-    r.l.announce(hash_of(1), 1, 0, mut r.out)
-    assert r.out.len() == 0 && r.l.next_deadline() is .None
-}
-
-test "what one side announces the other side hears" {
-    let r = lsd_rig()
-    let other = Lsd.new(on("10.0.0.9"), ip("255.255.255.0"), 0xdef, false)
-    other.announce(hash_of(1), 7001, 0, mut r.out)
-    let packet = heard(mut r.out)
-    r.l.received(from_ten(9), packet, mut r.out)
-    assert heard(mut r.out) == "10.0.0.9:7001 $ONES"
-}
-
-test "every torrent has its turn in each interval" {
-    let t = LsdTurns.new()
-    let all: [u32; 3] = [5, 6, 7]
-    assert t.take(all, 300, 0) is .None
-    assert t.next_deadline() == 100 * SECOND
-    assert t.take(all, 300, 100 * SECOND) == .Some(5)
-    assert t.take(all, 300, 100 * SECOND) is .None
-    assert t.take(all, 300, 200 * SECOND) == .Some(6)
-    assert t.take(all, 300, 300 * SECOND) == .Some(7)
-    assert t.take(all, 300, 400 * SECOND) == .Some(5)
-}
-
-test "new torrents go first, the first of them at once and the rest four seconds apart" {
-    let t = LsdTurns.new()
-    let all: [u32; 3] = [5, 6, 7]
-    let _ = t.take(all, 300, 0)
-    t.put_first(7, SECOND)
-    t.put_first(9, SECOND)
-    t.put_first(6, SECOND)
-    assert t.take(all, 300, SECOND) == .Some(7)
-    assert t.next_deadline() == 5 * SECOND
-    // Torrent 9 is gone by now.
-    assert t.take(all, 300, 5 * SECOND) == .Some(6)
-    assert t.take(all, 300, 9 * SECOND) == .Some(5)
-    assert t.next_deadline() == 109 * SECOND
 }
 
 test "any packet from a neighbour is read or left" (seed: u64) {

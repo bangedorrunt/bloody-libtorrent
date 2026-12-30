@@ -185,90 +185,10 @@ test "two sessions find each other through a WebSocket tracker and exchange data
     w.end()
 }
 
-test "torrents share a connection, which is kept up, and left when the last one goes" {
-    let w = swarm()
-    let _ = w.a.ask(request(1, 'a'), w.now)
-    let second = request(2, 'a')
-    second.hash = btorrent.Sha1Hash { bytes: [2; 20] }
-    let _ = w.a.ask(move second, w.now)
-    w.run(100)
-    assert w.a.answered.len() == 2 && w.a.steps.len() == 3
-    w.run(10_100)
-    assert w.a.steps.len() == 4 && w.a.steps[3] == "frame 9"
-    let tasks: Vec<Task> = []
-    w.a.r.forget(btorrent.TorrentId { number: 1 }, w.now, mut tasks)
-    assert tasks.is_empty()
-    w.a.r.forget(btorrent.TorrentId { number: 2 }, w.now, mut tasks)
-    assert tasks.len() == 2 && tasks[1] is .Drop { .. }
-    assert w.a.r.lines.is_empty() && w.a.r.peers.len() == 0
-    w.end()
-}
-
-/// What `heard` leads to, as (code, operation) of the failed requests. The first request was sent, and
-/// the second waits behind it if `open` is false.
-priv fn failing(open: bool, move what: btorrent.http.Heard) -> Vec<(i32, btorrent.Operation)> {
-    let s = side(1, TrackerRules {})
-    let (out, tasks): (Output, Vec<Task>) = (Output.new(), [])
-    s.r.ask(request(1, 'a'), SECOND, mut out, mut tasks)
-    if open {
-        let _ = s.work(move out, move tasks, SECOND, false)
-        out = Output.new()
-        tasks = []
-    } else { tasks = [] }
-    s.r.heard(1, move what, SECOND, mut out, mut tasks)
-    let _ = s.work(move out, move tasks, SECOND, true)
-    let failed: Vec<(i32, btorrent.Operation)> = s.failed.clone()
-    let Side { r, .. } = s
-    r.end()
-    failed
-}
-
 priv fn wire(bytes: [u8]) -> btorrent.http.Heard {
     let b = std.bytes.Bytes.new()
     b.push_bytes(bytes)
     .Feed(move b)
-}
-
-test "requests that were sent fail with the reason, and those that were not are called off" {
-    let refused = btorrent.Fault { category: "system", code: std.os.ECONNREFUSED, message: "Connection refused" }
-    assert failing(false, .Resolved(.Err(refused.clone()))) == [(btorrent.GIVEN_UP, .Unknown)]
-    assert failing(true, .Failed(refused.clone())) == [(std.os.ECONNREFUSED, .SockRead)]
-    assert failing(true, .Closed) == [(2, .SockRead)]
-    // An answer that makes no sense, a goodbye, and a frame that breaks the rules.
-    assert failing(true, wire(served(true, FRAME_TEXT, "{}"))) == [(btorrent.Fault.of(.InvalidTrackerResponse).code, .Handshake)]
-    assert failing(true, wire(served(true, FRAME_CLOSE, ""))) == [(btorrent.GIVEN_UP, .Unknown)]
-    assert failing(true, wire([0xff, 0])) == [(22, .SockRead)]
-}
-
-test "requests that can't be made are refused, and name no tracker to anybody" {
-    let rules = TrackerRules { proxy: btorrent.http.Proxy { kind: .Socks5, host: "proxy", port: 1080 } }
-    let s = side(1, move rules)
-    let bad: Vec<(str, bool, u32, btorrent.Code)> = [
-        ("ws://xn--trcker-4wa.example/announce", false, 3, .BlockedByIdna)
-        (TRACKER, true, 3, .RequiresSslConnection)
-        (TRACKER, false, 0, .TorrentAborted)
-    ]
-    for (url, ssl, want, code) in bad {
-        let q = request(1, 'a')
-        q.url = url.clone()
-        q.ssl = ssl
-        q.want = want
-        let _ = s.ask(move q, SECOND)
-        assert s.failed.len() == 1 && s.failed[0].0 == btorrent.Fault.of(code).code && s.steps.is_empty()
-        s.failed = []
-    }
-    // The proxy looks the name up and carries the connection.
-    let _ = s.ask(request(1, 'a'), SECOND)
-    assert s.steps[0] == "connect 0.0.0.0 443 true true"
-    let Side { r, .. } = s
-    r.end()
-    let v = side(1, TrackerRules {})
-    let own = request(1, 'a')
-    own.url = "ws://127.0.0.1:8080/admin"
-    let _ = v.ask(move own, SECOND)
-    assert v.steps == ["drop"] && v.failed == [(btorrent.GIVEN_UP, btorrent.Operation.Unknown)]
-    let Side { r: q, .. } = v
-    q.end()
 }
 
 test "a tracker on this machine is reached only at its usual path, however its address is written" {

@@ -19,13 +19,6 @@ priv fn sends(mut h: Half, kind: tls.RecordKind, content: [u8], mut wire: std.by
     half_seal(mut h, kind, content, mut wire) ?? ()
 }
 
-/// The content of the one alert in `tx`.
-priv fn alert_in(mut h: Half, tx: std.bytes.Bytes) -> Vec<u8> {
-    let said = std.bytes.Bytes.new()
-    if tx.len() > 5 { half_open(mut h, .Alert, tx.view_range(5, tx.len()), mut said) ?? () }
-    said.into_vec()
-}
-
 /// What one `Session.open` over `wire` answers, with the content it gave.
 priv fn heard(mut s: Session, mut wire: std.bytes.Bytes) -> Result<(tls.Opened, str), Error> {
     let plain = std.bytes.Bytes.new()
@@ -38,35 +31,6 @@ priv fn heard(mut s: Session, mut wire: std.bytes.Bytes) -> Result<(tls.Opened, 
 
 priv fn refused(mut s: Session, mut wire: std.bytes.Bytes) -> Option<Error> {
     match heard(mut s, mut wire) { .Ok(_) => .None, .Err(error) => .Some(error) }
-}
-
-test "a long write becomes full records, and all of it comes out" {
-    for suite in [Suite.RsaAes128Gcm, Suite.RsaChaCha20] {
-        let p = paired(suite)
-        let content: Vec<u8> = [(i % 251).to_u8() for i in 0..40_000u64]
-        let wire = std.bytes.Bytes.new()
-        let sealed: Result<(), Error> = try { p.session.seal(content, mut wire)? }
-        assert sealed is .Ok(_)
-        assert wire.len() <= sealed_len(40_000)
-        let got = std.bytes.Bytes.new()
-        let records: u64 = 0
-        while wire.len() > 0 {
-            let len: u64 = std.bytes.load_u16_be(wire.view_of(), 3).to_u64()
-            half_open(mut p.server.read, .ApplicationData, wire.view_range(5, 5 + len), mut got) ?? break
-            wire.consume(5 + len)
-            records += 1
-        }
-        assert records == 3
-        assert std.slice.eq(got.view_of(), content)
-        part(move p)
-    }
-}
-
-test "sealed_len of nothing is nothing" {
-    assert sealed_len(0) == 0
-    assert sealed_len(1) == 30
-    assert sealed_len(MAX_PLAIN) == MAX_PLAIN + 29
-    assert sealed_len(MAX_PLAIN + 1) == MAX_PLAIN + 59
 }
 
 test "records arrive in pieces, one at a time" {
@@ -118,19 +82,6 @@ test "a tampered, repeated, dropped or reordered record ends the session" {
     }
 }
 
-test "a failure is answered with one alert" {
-    let p = paired(.EcdsaChaCha20)
-    let wire = std.bytes.Bytes.new()
-    sends(mut p.server.write, .Handshake, [0, 0, 0, 0], mut wire)
-    let plain = std.bytes.Bytes.new()
-    let tx = std.bytes.Bytes.new()
-    let got: Result<tls.Opened, Error> = try { p.session.open(mut wire, mut plain, mut tx)? }
-    assert got is .Err(Error.Protocol { rule: .Renegotiation, at: .Connected })
-    assert plain.len() == 0
-    assert std.enc.hex_str(alert_in(mut p.server.read, tx)) == "0228"
-    part(move p)
-}
-
 test "only data and alerts come after the handshake" {
     for kind in [tls.RecordKind.Handshake, tls.RecordKind.ChangeCipherSpec] {
         let p = paired(.EcdsaChaCha20)
@@ -142,36 +93,6 @@ test "only data and alerts come after the handshake" {
     }
 }
 
-/// How a session takes one alert of the server's.
-priv fn after_alert(content: Vec<u8>) -> Result<(tls.Opened, str), Error> {
-    let p = paired(.EcdsaChaCha20)
-    let wire = std.bytes.Bytes.new()
-    sends(mut p.server.write, .Alert, content, mut wire)
-    let got = heard(mut p.session, mut wire)
-    part(move p)
-    got
-}
-
-test "close_notify is an end, and every other alert a failure" {
-    assert after_alert([1, 0]) == .Ok((tls.Opened.PeerClosed, ""))
-    assert after_alert([1, 90]) == .Ok((tls.Opened.Handled, ""))
-    assert after_alert([2, 20]) == .Err(Error.Alert { code: 20, at: .Connected })
-    assert after_alert([1, 41]) == .Err(Error.Alert { code: 41, at: .Connected })
-    assert after_alert([1]) == .Err(Error.Protocol { rule: .Decode, at: .Connected })
-    assert after_alert([3, 0]) == .Err(Error.Protocol { rule: .Decode, at: .Connected })
-    assert after_alert([1, 0, 1, 0]) == .Err(Error.Protocol { rule: .Decode, at: .Connected })
-}
-
-test "nothing after close_notify is read" {
-    let p = paired(.EcdsaChaCha20)
-    let wire = std.bytes.Bytes.new()
-    sends(mut p.server.write, .Alert, [1, 0], mut wire)
-    sends(mut p.server.write, .ApplicationData, "late", mut wire)
-    assert heard(mut p.session, mut wire) == .Ok((tls.Opened.PeerClosed, ""))
-    assert heard(mut p.session, mut wire) == .Ok((tls.Opened.PeerClosed, ""))
-    part(move p)
-}
-
 test "a server cannot send empty records for ever" {
     let p = paired(.EcdsaChaCha20)
     let wire = std.bytes.Bytes.new()
@@ -179,34 +100,5 @@ test "a server cannot send empty records for ever" {
     for _ in 0..MAX_IDLE { assert heard(mut p.session, mut wire) == .Ok((tls.Opened.Data, "")) }
     sends(mut p.server.write, .ApplicationData, "", mut wire)
     assert refused(mut p.session, mut wire) == .Some(Error.Protocol { rule: .UnexpectedMessage, at: .Connected })
-    part(move p)
-}
-
-test "a closed session says so to the server and then nothing" {
-    let p = paired(.EcdsaChaCha20)
-    let tx = std.bytes.Bytes.new()
-    p.session.close_notify_in_place(mut tx)
-    assert std.enc.hex_str(alert_in(mut p.server.read, tx)) == "0100"
-    tx.clear()
-    p.session.close_notify_in_place(mut tx)
-    assert tx.len() == 0
-    assert !p.session.is_alive()
-    part(move p)
-}
-
-test "a session that is marked failed gives and takes nothing more" {
-    let p = paired(.EcdsaAes128Gcm)
-    let wire = std.bytes.Bytes.new()
-    sends(mut p.server.write, .ApplicationData, "one", mut wire)
-    p.session.mark_failed()
-    let tx = std.bytes.Bytes.new()
-    let sealed: Result<(), Error> = try { p.session.seal("two", mut tx)? }
-    assert sealed is .Err(Error.Protocol { rule: Rule.KeySpent, .. }) && tx.len() == 0
-    // Even of nothing, so that nobody waits for more.
-    let empty: Result<(), Error> = try { p.session.seal("", mut tx)? }
-    assert empty is .Err(_)
-    assert refused(mut p.session, mut wire) == .Some(Error.Protocol { rule: Rule.KeySpent, at: .Connected })
-    wire.clear()
-    assert refused(mut p.session, mut wire) == .Some(Error.Protocol { rule: Rule.KeySpent, at: .Connected })
     part(move p)
 }

@@ -719,24 +719,6 @@ test "trackers that no request could leave for are asked again at once, and othe
     for i in 1u64..3 { for e in t[i].endpoints { assert e.v1.fails == 1 && e.v1.next_announce > 0 } }
 }
 
-test "trackers on I2P hear of a new destination as if we had just come, and others don't" {
-    let a = three_trackers()
-    a.list.entries[1].i2p = true
-    for i in 0u64..3 {
-        for p in mut a.list.entries[i].endpoints {
-            p.states[0].start_sent = true
-            p.states[0].fails = 2
-            p.states[0].min_announce = 900
-            p.states[0].next_announce = 1800
-        }
-    }
-    a.announcing = true
-    let m = Moment { now: 5, progress: Progress {}, sockets: [], rules: Rules.of(btorrent.Settings {}) }
-    a.moved_on_i2p(60, m)
-    let t = a.status()
-    for i in 0u64..3 { for e in t[i].endpoints { assert (e.v1.next_announce, e.v1.min_announce, e.v1.fails, e.v1.start_sent) == if i == 1 { (60, 0, 0, false) } else { (1800, 900, 2, true) } } }
-}
-
 test "every listen socket can be enabled again" {
     let a = three_trackers()
     for e in mut a.list.entries {

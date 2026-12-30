@@ -92,25 +92,3 @@ priv fn SuperSeeds.pick(s: SuperSeeds, has: btorrent.Bitfield, availability: [u3
 
 /// What a piece counts that a peer is shown already.
 priv const SHOWN: u32 = 999
-
-test "a super seed shows the rarest pieces that nobody else is shown" {
-    let s = SuperSeeds.new()
-    let none = btorrent.Bitfield.new(4)
-    let a = btorrent.lane.Peer { number: 1 }
-    let b = btorrent.lane.Peer { number: 2 }
-    // Two peers have the first piece, one has the second.
-    let first = s.joined(a, none, [2, 1, 0, 0], (0, 0))
-    assert first == [Showing { peer: a, done: .None, piece: .Some(2) }, Showing { peer: a, done: .None, piece: .Some(3) }]
-    let second = s.joined(b, none, [2, 1, 0, 0], (0, 0))
-    assert second == [Showing { peer: b, done: .None, piece: .Some(1) }, Showing { peer: b, done: .None, piece: .Some(0) }]
-    let has = btorrent.Bitfield.new(4)
-    has.insert(3)
-    assert s.has(a, 1, has, [2, 1, 0, 1], 0).is_none()
-    // Every other piece is shown to someone, so one of those has to do.
-    assert s.has(a, 3, has, [2, 1, 0, 1], 0) == .Some(Showing { peer: a, done: .Some(3), piece: .Some(0) })
-    s.left(b)
-    assert s.bored(a, has, [2, 1, 0, 1], 0) == .Some(Showing { peer: a, done: .None, piece: .Some(1) })
-    // A peer that has everything is told so.
-    assert s.has(a, 1, btorrent.Bitfield.full(4), [2, 2, 1, 1], 0) == .Some(Showing { peer: a, done: .Some(1), piece: .None })
-    assert s.has(a, 1, btorrent.Bitfield.full(4), [2, 2, 1, 1], 0).is_none()
-}

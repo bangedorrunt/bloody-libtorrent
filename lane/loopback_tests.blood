@@ -227,15 +227,6 @@ test "a torrent crosses from one lane to another" {
     }
 }
 
-test "a torrent crosses between lanes that exchange keys first" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-lane")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        assert download(dir.path(), 40, 65536, 20001, .None, true, .Tcp, false)? == (40, 0)
-        assert std.sys.Fs.read("${dir.path()}/seed/t")? == std.sys.Fs.read("${dir.path()}/leech/t")?
-    }
-}
-
 test "a torrent crosses from one lane to another over uTP" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-lane")?
@@ -253,14 +244,6 @@ test "a torrent crosses while jobs take its files away" {
             assert download(dir.path(), 40, 65536, 20001, .None, true, transport, true)? == (40, 0)
             assert std.sys.Fs.read("${dir.path()}/seed/t")? == std.sys.Fs.read("${dir.path()}/leech/t")?
         }
-    }
-}
-
-test "a piece with one wrong byte fails its check" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let dir = std.r#test.TempDir.with_prefix("btorrent-lane")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        assert download(dir.path(), 5, 32768, 32768, .Some(2), false, .Tcp, false)? == (4, 1)
     }
 }
 

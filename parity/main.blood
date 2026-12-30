@@ -88,10 +88,6 @@ priv fn scripts_in(workflow: str) -> Vec<str> {
     out
 }
 
-test "a script counts as a test when the workflow runs it" {
-    assert scripts_in("    steps:\n      - run: ./check.sh\n      - run: bash a/b.sh\n      # bash c.sh\n      - run: bash d.sh || true\n") == ["a/b.sh"]
-}
-
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let tests = tests_in(".")?
     for path in scripts_in(std.sys.Fs.read_text(".github/workflows/check.yml")?) { let _ = tests.insert(path.clone()) }

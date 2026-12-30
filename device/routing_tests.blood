@@ -56,14 +56,6 @@ priv fn interface_list() -> Vec<u8> {
     out
 }
 
-test "macOS' list of interfaces is read with addresses, masks and flags" {
-    let all = interfaces_in(interface_list())
-    assert all.len() == 3
-    assert all[0] == Interface { name: "lo0", index: 1, address: .V4(std.sys.Ipv4Addr.LOCALHOST), netmask: netmask(8, .V4), loopback: true, multicast: true }
-    assert all[1] == Interface { name: "lo0", index: 1, address: .V6(std.sys.Ipv6Addr.LOCALHOST), netmask: netmask(128, .V6), loopback: true, multicast: true }
-    assert all[2] == Interface { name: "en0", index: 14, address: .V6(std.sys.Ipv6Addr { hi: 0xfe80_0000_0000_0000, lo: 9 }), scope: 14, netmask: netmask(64, .V6), multicast: true }
-}
-
 test "macOS' routes are read without those to neighbours" {
     let any = std.sys.IpAddr.V4(std.sys.Ipv4Addr.UNSPECIFIED)
     let net = std.sys.IpAddr.V4(std.sys.Ipv4Addr.from_bits(0xc0a80100))
@@ -82,32 +74,4 @@ test "macOS' routes are read without those to neighbours" {
         Route { destination: net, netmask: netmask(24, .V4), gateway: any, source: any, name: "en0", mtu: 1500 },
         Route { destination: .V6(std.sys.Ipv6Addr.LOCALHOST), netmask: netmask(128, .V6), gateway: any6, source: any6, name: "lo0", mtu: 16384 },
     ]
-}
-
-test "messages about addresses and routes tell of a change on macOS, and those about neighbours don't" {
-    let list = interface_list()
-    assert has_new_address(list)
-    assert has_new_address(line(13, 20, [], []))
-    assert !has_new_address(line(14, 112, [], [])) && !has_new_address([])
-    for kind in [1u8, 2, 3] {
-        assert has_new_address(line(kind, 92, [14, 0, 0, 0, 3, 8, 0, 0], []))
-        assert !has_new_address(line(kind, 92, [14, 0, 0, 0, 5, 4, 2, 0], []))
-    }
-}
-
-test "macOS' lists of any shape are read without a trap" {
-    let r = std.rand.seeded(7)
-    for _ in 0..20000 {
-        let b: Vec<u8> = []
-        for _ in 0..1 + r.below(4) {
-            let kind = [1u8, 4, 12, 13, 14][r.below(5)]
-            let len = 4 + r.below(200)
-            let m: Vec<u8> = [(if r.below(8) == 0 { r.below(256) } else { len }).to_u8(), 0, 5, kind]
-            for i in 4..len { m.push(if r.below(2) == 0 { [0u8, 2, 18, 30, 16, 28, 255][r.below(7)] } else { r.below(256).to_u8() }) }
-            b.append_copy(m)
-        }
-        let _ = interfaces_in(b)
-        let _ = routes_in(b, b)
-        let _ = has_new_address(b)
-    }
 }

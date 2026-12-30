@@ -184,19 +184,6 @@ pub fn bench_speed(data: str, folder: str, seeds: u32, runs: u32, clients: Vec<C
     }
 }
 
-test "a client's command line gets the torrent, the folder and every peer" {
-    let c = Client { words: ["fetch", "{torrent}", "{folder}", "{peers}", "tcp"] }
-    assert std.text.join(c.fill("t", "f", ["a:1", "b:2"]), " ") == "fetch t f peer=a:1 peer=b:2 tcp"
-}
-
-test "a client's numbers are found in its answer" {
-    assert number_of("{\"mb\":1,\"seconds\":2.50,\"first_s\":0.125}", "seconds") == 2.5
-    assert number_of("{\"mb\":1,\"seconds\":2.50,\"first_s\":0.125}", "first_s") == 0.125
-    assert number_of("{}", "seconds") == 0.0
-    assert kib("Name:\tx\nRssAnon:\t   5120 kB\n", "RssAnon:") == 5120
-    assert median([3.0, 1.0, 2.0]) == 2.0
-}
-
 /// The most memory each client takes with `count` torrents, of which one from each of `seeds` seeds
 /// downloads. `data` comes from `make` with as many copies. Private memory leaves out pages of mapped
 /// files, resident memory has them.

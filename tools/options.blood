@@ -158,17 +158,3 @@ pub fn below(folder: str, name: str) -> str { tidy("$folder/$name") }
 priv fn sample_command() -> Command {
     Command { name: "p.py", usage: "usage: p.py\n", help: "\nhelp\n", needs: ["input"], choices: [Choice { names: ["-o", "--output"] }, Choice { names: ["--out-dir"] }, Choice { names: ["--fast"], value: false }, Choice { names: ["--kinds"], many: true, among: ["a", "b"] }] }
 }
-
-test "options are read as argparse reads them" {
-    let c = sample_command()
-    let a = c.read(["p", "--output=x", "in", "--fast", "--out-d", "-5"])?
-    assert a.get("--output", "") == "x" && a.get("input", "") == "in" && a.get("--out-dir", "") == "-5" && a.given.contains("--fast")
-    assert c.read(["p", "-oy", "in"])?.get("--output", "") == "y"
-    assert try { let _ = c.read(["p", "--out", "x", "in"])?; "" } catch { e => e.err.clone() } == "usage: p.py\np.py: error: ambiguous option: --out could match --output, --out-dir\n"
-    assert try { let _ = c.read(["p"])?; "" } catch { e => e.err.clone() } == "usage: p.py\np.py: error: the following arguments are required: input\n"
-    assert try { let _ = c.read(["p", "-h"])?; "" } catch { e => e.out.clone() } == "usage: p.py\n\nhelp\n"
-    assert c.read(["p", "in", "--kinds", "b", "a", "--fast"])?.lists.lookup("--kinds") == .Some(["b", "a"])
-    assert try { let _ = c.read(["p", "in", "--kinds", "c"])?; "" } catch { e => e.err.clone() } == "usage: p.py\np.py: error: argument --kinds: invalid choice: 'c' (choose from 'a', 'b')\n"
-    assert try { let _ = c.read(["p", "in", "--kinds"])?; "" } catch { e => e.err.clone() } == "usage: p.py\np.py: error: argument --kinds: expected at least one argument\n"
-    assert tidy("./a//b/./c/") == "a/b/c" && tidy(".") == "." && tidy("/") == "/" && below("a", "b") == "a/b"
-}

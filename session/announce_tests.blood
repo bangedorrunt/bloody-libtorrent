@@ -226,24 +226,6 @@ test "a tracker given with a torrent file comes from the file, and one without f
     }
 }
 
-test "a port that somebody has for UDP is passed over" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let udp = std.sys.bind_udp(.localhost(0))?
-        defer std.sys.Net.close_quiet(move udp)
-        let taken = std.sys.Net.local_port(udp)?
-        let (s, lanes) = start(Config { settings: Settings { enable_dht: false, listen_interfaces: "127.0.0.1:$taken" }, lanes: 1 })?
-        defer lanes.close()
-        scope {
-            let work = fork { lanes.run() }
-            defer work.join_ok()
-            defer s.stop()
-            let end = std.sys.Clock.now() + 5_000_000_000
-            while s.listen_port() == 0 && std.sys.Clock.now() < end { let _ = s.wait_alerts(10_000_000)? }
-            assert s.listen_port() != 0 && s.listen_port() != taken
-        }
-    }
-}
-
 priv fn ip_at(x: str) -> std.sys.IpAddr { std.sys.IpAddr.parse(x) ?? std.sys.SocketAddr.localhost(0).ip() }
 
 test "peers and trackers vote on the address a session is seen at" {

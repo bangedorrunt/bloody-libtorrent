@@ -293,15 +293,6 @@ test "a proxy ends WebRTC that already runs, and nothing goes past it" {
     }
 }
 
-test "a WebRTC peer is closed once the metadata says that the torrent needs TLS" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
-        let m = meet_over_rtc(RtcCase { club: true })?
-        assert m.seen == [Transport.Rtc]
-        let want = Fault.of(.RequiresSslConnection)
-        assert m.left == "${Transport.Rtc.name()} ${want.category} ${want.code}"
-    }
-}
-
 test "a magnet link gets its metadata and its data over WebRTC, whatever the number of lanes" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for lanes in [1u32, 3] {

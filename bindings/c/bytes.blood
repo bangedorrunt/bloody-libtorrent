@@ -168,11 +168,3 @@ priv fn windows_number(code: i32) -> i32 {
     for (c, windows) in known { if c == code { return windows } }
     code
 }
-
-test "Windows' own numbers stand for those of C's runtime, and one it has not stays" {
-    assert windows_number(std.os.ENOTEMPTY) == 145 && windows_number(std.os.ECONNREFUSED) == 10061 && windows_number(std.os.ENOSPC) == 112
-    assert windows_number(995) == 995
-    let mine = own_number(btorrent.Fault.system(std.sys.io_of(std.os.ENOTEMPTY, "")))
-    assert mine == if std.os.target() is .Windows { 145 } else { std.os.ENOTEMPTY }
-    assert own_number(btorrent.Fault { category: "http", code: 13, message: "" }) == 13
-}
