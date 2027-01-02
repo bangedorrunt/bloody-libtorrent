@@ -158,7 +158,7 @@ priv fn checking_bytes(s: btorrent.Settings) -> u64 { std.num.clamp(s.checking_m
 
 /// Takes over changed settings. A lower `file_pool_size` closes files at once. `ascii_names` counts for
 /// the stores opened from then on.
-pub fn Disk.apply(d: Disk, settings: btorrent.Settings) needs { std.sys.Fs } {
+pub fn Disk.apply(d: Disk, settings: btorrent.Settings) needs { std.os.Libc, std.sys.Fs } {
     d.files.with { f => {
         f.limit.store(pool_size(settings), .Relaxed)
         f.ascii.store(settings.ascii_names, .Relaxed)
@@ -175,7 +175,7 @@ pub fn Disk.apply(d: Disk, settings: btorrent.Settings) needs { std.sys.Fs } {
 
 /// Tells the disk the time, for `last_use`, and closes files unused for `idle` nanoseconds.
 /// 0 keeps them open. Folders close once they were kept for their second.
-pub fn Disk.tick(d: Disk, now: u64, idle: u64) needs { std.sys.Fs } {
+pub fn Disk.tick(d: Disk, now: u64, idle: u64) needs { std.os.Libc, std.sys.Fs } {
     d.files.with { f => {
         f.now.store(now, .Relaxed)
         if idle > 0 { let _ = files_drop_some(f, 0..STRIPES, std.u64.MAX) { o => now.saturating_sub(o.used) >= idle } }
@@ -243,14 +243,14 @@ priv fn files_slot(f: Files, slot: u64) -> u64 {
 }
 
 /// Closes every file still open. Call it after the last [[Store.finish]].
-pub fn Disk.close(move d: Disk) needs { std.sys.Fs } {
+pub fn Disk.close(move d: Disk) needs { std.os.Libc, std.sys.Fs } {
     let Disk { files } = move d
     files.with { f => files_drop_where(f) { _ => true } }
     files_release(move files)
 }
 
 /// Lets go of the table. The last one to do so finds it empty: a store closes its files first.
-priv fn files_release(move files: Shared<Files>) needs { std.sys.Fs } {
+priv fn files_release(move files: Shared<Files>) needs { std.os.Libc, std.sys.Fs } {
     files.release_with { move f => {
         let Files { stripes, oldest: _, limit: _, open: _, turn: _, now: _, stores: _, ascii: _, keep_times: _, in_place: _, trusts: _, drops: _, writes_out: _, tallies: _, latency: _, folders } = move f
         for x in move folders { drop_kept(Mutex.into_inner(move x)) }
@@ -261,18 +261,18 @@ priv fn files_release(move files: Shared<Files>) needs { std.sys.Fs } {
     } }
 }
 
-priv fn Open.release(move o: Open) needs { std.sys.Fs } {
+priv fn Open.release(move o: Open) needs { std.os.Libc, std.sys.Fs } {
     let Open { store: _, file: _, write: _, turn: _, used: _, handle } = move o
     let_go(move handle)
 }
 
-priv fn let_go(move h: Shared<Handle>) needs { std.sys.Fs } {
+priv fn let_go(move h: Shared<Handle>) needs { std.os.Libc, std.sys.Fs } {
     h.release_with { move last => shut(std.os.from_raw(last.raw)) }
 }
 
 /// Keeps the calls that follow from changing when the file was last read, if the settings ask for it.
 /// Only the file's owner may, and only on Linux; elsewhere the time changes as usual.
-priv fn files_tell(f: Files, h: Shared<Handle>) needs { btorrent.device.Device } {
+priv fn files_tell(f: Files, h: Shared<Handle>) needs { std.os.Libc, btorrent.device.Device } {
     if !f.keep_times.load(.Relaxed) { return }
     let told = h.with { x => x.told.swap(true, .Relaxed) }
     if told { return }
@@ -283,7 +283,7 @@ priv fn files_tell(f: Files, h: Shared<Handle>) needs { btorrent.device.Device }
 priv fn files_untold(f: Files, h: Shared<Handle>) -> bool { f.keep_times.load(.Relaxed) && !h.with { x => x.told.load(.Relaxed) } }
 
 /// Lends the descriptor for one call.
-priv fn with_fd<R>(h: Shared<Handle>, f: (std.os.Fd) -> R from { f } fails E) -> R fails E {
+priv fn with_fd<R>(h: Shared<Handle>, f: (std.os.Fd) -> R from { f } fails E) -> R needs { std.os.Libc } fails E {
     let fd = std.os.from_raw(h.with { x => x.raw })
     defer forget(move fd)
     f(fd)?
@@ -294,7 +294,7 @@ priv fn forget(move fd: std.os.Fd) { let _ = std.os.into_raw(move fd) }
 priv fn stripe_of(store: u64, file: u32) -> u64 { (store * 31 + file.to_u64()) % STRIPES }
 
 /// A file of a store, which stays open for as long as the caller holds it.
-priv fn files_take(f: Files, of: Store, file: u32, write: bool) -> Shared<Handle> needs { std.sys.Fs } fails { Failure } {
+priv fn files_take(f: Files, of: Store, file: u32, write: bool) -> Shared<Handle> needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let i = stripe_of(of.id, file)
     let taken = f.stripes[i].is_locked()
     let (found, known) = f.stripes[i].with { mut s =>
@@ -358,7 +358,7 @@ priv fn Stripe.find(s: Stripe, store: u64, file: u32) -> u64 {
 }
 
 /// Closes the files used longest ago until no more than `limit` are open.
-priv fn files_trim(f: Files) needs { std.sys.Fs } {
+priv fn files_trim(f: Files) needs { std.os.Libc, std.sys.Fs } {
     while f.open.load(.Relaxed) > f.limit.load(.Relaxed) {
         let at: u64 = 0
         let oldest: u64 = std.u64.MAX
@@ -376,20 +376,20 @@ priv fn files_trim(f: Files) needs { std.sys.Fs } {
 }
 
 /// Closes the files `which` picks, and all kept folders.
-priv fn files_drop_where(f: Files, which: (Open) -> bool) needs { std.sys.Fs } {
+priv fn files_drop_where(f: Files, which: (Open) -> bool) needs { std.os.Libc, std.sys.Fs } {
     let _ = files_drop_some(f, 0..STRIPES, std.u64.MAX) { o => which(o) }
     files_drop_folders(f, 0)
 }
 
 /// Closes one file of a store.
-priv fn files_drop(f: Files, store: u64, file: u32) needs { std.sys.Fs } {
+priv fn files_drop(f: Files, store: u64, file: u32) needs { std.os.Libc, std.sys.Fs } {
     let i = stripe_of(store, file)
     let _ = files_drop_some(f, i..i + 1, 1) { o => o.store == store && o.file == file }
 }
 
 /// Whether somebody deleted a file that is open here. It stays open: what else is written has to go into that one, and not
 /// into a file that gets its name meanwhile.
-priv fn files_lost(f: Files, store: u64, file: u32) -> bool needs { btorrent.device.Device } {
+priv fn files_lost(f: Files, store: u64, file: u32) -> bool needs { std.os.Libc, btorrent.device.Device } {
     f.stripes[stripe_of(store, file)].with { mut s =>
         let at = s.find(store, file)
         at < s.open.len() && s.open[at].handle.with { h =>
@@ -401,7 +401,7 @@ priv fn files_lost(f: Files, store: u64, file: u32) -> bool needs { btorrent.dev
 }
 
 /// Closes the folders kept for at least `age` nanoseconds.
-priv fn files_drop_folders(f: Files, age: u64) needs { std.sys.Fs } {
+priv fn files_drop_folders(f: Files, age: u64) needs { std.os.Libc, std.sys.Fs } {
     let now = std.perf.now_ns()
     for i in 0..KEPT {
         drop_kept(f.folders[i].with { mut k =>
@@ -411,7 +411,7 @@ priv fn files_drop_folders(f: Files, age: u64) needs { std.sys.Fs } {
     }
 }
 
-priv fn drop_kept(move k: Option<Kept>) needs { std.sys.Fs } {
+priv fn drop_kept(move k: Option<Kept>) needs { std.os.Libc, std.sys.Fs } {
     if move k is .Some(x) {
         let Kept { store: _, path: _, since: _, handle } = move x
         let_go(move handle)
@@ -441,7 +441,7 @@ priv fn files_folder(f: Files, store: u64, path: str) -> Option<Shared<Handle>> 
 }
 
 /// Keeps a folder open in place of the one kept longest. Its descriptor is ours from here on.
-priv fn files_keep(f: Files, store: u64, path: str, raw: i32) needs { std.sys.Fs } {
+priv fn files_keep(f: Files, store: u64, path: str, raw: i32) needs { std.os.Libc, std.sys.Fs } {
     let at = kept_at(path)
     let place = at
     let oldest: u64 = std.u64.MAX
@@ -466,7 +466,7 @@ priv fn files_age(f: Files, i: u64, s: Stripe) {
 }
 
 /// Closes up to `most` of the files `which` picks in those stripes. One in use closes once its call is done.
-priv fn files_drop_some(f: Files, stripes: std.Range, most: u64, which: (Open) -> bool) -> u64 needs { std.sys.Fs } {
+priv fn files_drop_some(f: Files, stripes: std.Range, most: u64, which: (Open) -> bool) -> u64 needs { std.os.Libc, std.sys.Fs } {
     let gone: u64 = 0
     for i in stripes {
         f.stripes[i].with { mut s => {

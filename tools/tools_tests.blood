@@ -146,7 +146,7 @@ test "each program prints what libtorrent's prints" {
         for r in Recorded.read_all("check_files")? {
             let p = Place.open(r)?
             defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.check_files.run(p.args))? == r.line_as_kept() }
+            provide { std.os.Libc, std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.check_files.run(p.args))? == r.line_as_kept() }
         }
     }
 }
@@ -158,7 +158,7 @@ test "make_torrent prints what libtorrent's prints" {
             if std.os.windows() && r.args.any({ a => a == "tree" || a == "tree/" || a == "./tree" || a == "tree/run.sh" }) { continue }
             let p = Place.open(r)?
             defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.make_torrent.run(p.args))? == r.line_as_kept() }
+            provide { std.os.Libc, std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.make_torrent.run(p.args))? == r.line_as_kept() }
         }
     }
 }
@@ -170,7 +170,7 @@ test "make_torrent lists a folder once whose link leads back to itself" {
         std.sys.Fs.make_dir_all(dir.join("top/sub")?)?
         std.sys.Fs.write(dir.join("top/sub/file")?, std.bytes.of_str("abc"))?
         btorrent.disk.link_to(dir.join("top")?, dir.join("top/sub/back")?)?
-        provide { std.sys.Stdio.Capture } { assert btorrent.tools.make_torrent.run(["make_torrent", dir.join("top")?, "-o", dir.join("out")?]) == 0 }
+        provide { std.os.Libc, std.sys.Stdio.Capture } { assert btorrent.tools.make_torrent.run(["make_torrent", dir.join("top")?, "-o", dir.join("out")?]) == 0 }
         let made = btorrent.AddTorrent.from_torrent(std.sys.Fs.read(dir.join("out")?)?, dir.path())?
         let names: Vec<str> = []
         if made.metainfo is .Some(m) { for f in m.layout.files { if !f.pad { names.push(f.path.clone()) } } }
@@ -298,7 +298,7 @@ test "checking_benchmark checks a v1, a v2 and a hybrid torrent" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-checking")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        provide { std.sys.Stdio.Capture } {
+        provide { std.os.Libc, std.sys.Stdio.Capture } {
             assert btorrent.tools.checking_benchmark.run(["checking_benchmark", dir.path()], 3) == 0
             let runs = std.text.split(undated(std.sys.Stdio.Capture.stdout_text()?), "disk I/O\n\n")
             assert runs.len() == 7 && runs[0].starts_with("writing test file\n\rleft: 3048084 B  ") && runs[6] == ""
@@ -310,7 +310,7 @@ test "checking_benchmark checks a v1, a v2 and a hybrid torrent" {
             let left = std.sys.Fs.read("${dir.path()}/test_checking_file")?
             assert left.len() == 3148084 && sha1(left) == "4638349cf88adb336061dd0d68773cc745aae9cb"
         }
-        provide { std.sys.Stdio.Capture } {
+        provide { std.os.Libc, std.sys.Stdio.Capture } {
             assert btorrent.tools.checking_benchmark.run(["checking_benchmark", "/no/such/folder"], 3) == 0
             assert std.sys.Stdio.Capture.stdout_text()? == "writing test file\n\nhashing torrent\n" && std.sys.Stdio.Capture.stderr_text()? == "Failed: Operation canceled\n"
         }
@@ -327,7 +327,7 @@ priv layer LateEnd: std.sys.Stdio needs { std.sys.Stdio, std.sys.Clock } {
 }
 
 /// One run of a program that has a session or connects to one.
-priv fn ran(r: Recorded) -> Done needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn ran(r: Recorded) -> Done needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError } {
     let p = Place.open(r)?
     defer p.close()
     provide { std.sys.Stdio.Capture, InFolder(p.base()) } {
@@ -342,7 +342,7 @@ priv fn ran(r: Recorded) -> Done needs { std.sys.Host, std.tasks.Tasks, btorrent
 
 /// Whether a run is libtorrent's. If not, it runs once more and says which lines differ between the two, since only
 /// hashes of libtorrent's output are kept.
-priv fn as_recorded(r: Recorded) -> bool needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn as_recorded(r: Recorded) -> bool needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError } {
     let one = ran(r)?
     if r.line(one) == r.line_as_kept() { return true }
     let two = ran(r)?
@@ -372,7 +372,7 @@ priv fn tell_apart(what: str, one: [u8], two: [u8]) needs { std.sys.Stdio } {
 priv fn line_at(lines: Vec<str>, i: u64) -> str { if i < lines.len() { lines[i].replace("\u{1b}", "^[") } else { "nothing" } }
 
 test "connection_tester prints what libtorrent's prints" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for r in Recorded.read_all("connection_tester")? { assert as_recorded(r)? }
     }
 }

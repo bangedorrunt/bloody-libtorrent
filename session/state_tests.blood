@@ -71,7 +71,7 @@ test "only the parts asked for are written and read" {
 }
 
 test "a second session has the settings the first one saved, whatever became of them there" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let given = Settings {
             alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0", user_agent: "test", peer_fingerprint: "AAA", tracker_receive_timeout: 1234, file_pool_size: 543
             urlseed_wait_retry: 74, initial_picker_threshold: 351, close_redundant_connections: false, auto_scrape_interval: 235, auto_scrape_min_interval: 62, dht_max_peers_reply: 70

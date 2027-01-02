@@ -9,7 +9,7 @@ priv fn local_only() -> btorrent.policy.IpFilter {
     f
 }
 
-priv fn hear_out(mut s: Session, time: u64) -> Vec<Alert> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn hear_out(mut s: Session, time: u64) -> Vec<Alert> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let said: Vec<Alert> = []
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end { for a in s.wait_alerts(10_000_000)? { said.push(a.alert.clone()) } }
@@ -17,14 +17,14 @@ priv fn hear_out(mut s: Session, time: u64) -> Vec<Alert> needs { std.sys.Net, s
 }
 
 /// What it says until that is `enough`, for ten seconds at most, and in the tenth of a second after it.
-priv fn hear_all(mut s: Session, enough: |[Alert]| -> bool) -> Vec<Alert> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn hear_all(mut s: Session, enough: |[Alert]| -> bool) -> Vec<Alert> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let said = hear_until(mut s, enough)?
     said.append_move(hear_out(mut s, 100_000_000)?)
     said
 }
 
 /// Whether the torrent gets to `n` connections, within ten seconds.
-priv fn gets_to(mut s: Session, t: TorrentId, n: u32) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn gets_to(mut s: Session, t: TorrentId, n: u32) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 10_000_000_000
     while s.status(t)?.connections != n && std.sys.Clock.now() < end { let _ = s.wait_alerts(5_000_000)? }
     s.status(t)?.connections == n
@@ -57,7 +57,7 @@ priv fn both_doors() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std
 }
 
 test "a blocked address is not called over TCP or uTP, whoever names it and however it is written" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (peer, udp) = both_doors()?
         defer std.sys.Net.close_quiet(move peer)
         defer std.sys.Net.close_quiet(move udp)
@@ -96,7 +96,7 @@ test "a blocked address is not called over TCP or uTP, whoever names it and howe
 }
 
 test "a blocked address is not let in, and loses its connection when it is blocked later" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(Config { settings: direct(), lanes: 1 })?
         defer lanes.close()
         scope {
@@ -142,7 +142,7 @@ test "a blocked address is not let in, and loses its connection when it is block
 }
 
 test "blocked and privileged ports are not called, and peers there are forgotten" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let peer = door()?
         defer std.sys.Net.close_quiet(move peer)
         let at = std.sys.SocketAddr.localhost(std.sys.Net.local_port(peer)?)
@@ -184,7 +184,7 @@ test "blocked and privileged ports are not called, and peers there are forgotten
 }
 
 test "whoever asks for a hash that our DHT node made up is banned" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(Config { settings: direct(), lanes: 1 })?
         defer lanes.close()
         scope {
@@ -212,7 +212,7 @@ priv fn loop_address(n: u32) -> std.sys.Ipv4Addr { std.sys.Ipv4Addr { addr: 0x7f
 
 /// `test_ip_filter.cpp`: five peers, and a filter over the first three. `before` sets the filter before the torrent is
 /// added, and `applies` is the torrent's own switch. Answers who was called.
-priv fn called(before: bool, applies: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn called(before: bool, applies: bool) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let doors: Vec<std.os.Fd> = []
     defer doors.drain_with({ move fd => std.sys.Net.close_quiet(move fd) })
     let peers: Vec<std.sys.SocketAddr> = []
@@ -244,13 +244,13 @@ priv fn called(before: bool, applies: bool) -> str needs { std.sys.Net, std.sys.
 }
 
 test "a filter set before or after a torrent keeps its peers away, and leaves a torrent alone that does not follow it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert called(true, true)? == "00011" && called(false, true)? == "00011" && called(true, false)? == "11111"
     }
 }
 
 test "a seed whose only peer is blocked has nobody left to connect to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-candidate")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let set = direct()

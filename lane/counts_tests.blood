@@ -82,7 +82,7 @@ priv fn sum(mut total: Vec<i64>, c: btorrent.Counters) {
 }
 
 /// Runs a lane with one peer. Answers what it counted while the peer was there, and once all was closed.
-priv fn counted(play: Play, incoming: bool, dir: str) -> (str, str) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
+priv fn counted(play: Play, incoming: bool, dir: str) -> (str, str) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
     let disk = btorrent.disk.Disk.new(btorrent.Settings {})
     defer btorrent.disk.Disk.close(move disk)
     let side = Side.new()?
@@ -148,7 +148,7 @@ priv fn counted(play: Play, incoming: bool, dir: str) -> (str, str) needs { std.
 
 /// Whether the lane counts what libtorrent did. libtorrent counts the bytes of a read up to the one that
 /// broke the protocol, and we count them all, so `recv_bytes` is left out of the two plays where that differs.
-priv fn same(play: Play, incoming: bool, want: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
+priv fn same(play: Play, incoming: bool, want: str) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-counts")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (live, all) = counted(play, incoming, dir.path())?
@@ -164,7 +164,7 @@ priv fn same(play: Play, incoming: bool, want: str) -> bool needs { std.sys.Net,
 }
 
 test "connections we open are counted as libtorrent counts them, however they end" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert same(.NotThere, false, "connect_timeouts=1 connrefused_peers=1 disconnected_peers=1 error_outgoing_peers=1 error_tcp_peers=1 sent_ip_overhead_bytes=40")?
         assert same(.HangsUp, false, "disconnected_peers=1 eof_peers=1 on_read_counter=2 on_write_counter=2 recv_bytes=68 recv_ip_overhead_bytes=160 sent_bytes=73 sent_ip_overhead_bytes=200 socket_recv_size6=1 socket_send_size3=1 socket_send_size6=1")?
         assert same(.Resets, false, "connreset_peers=1 disconnected_peers=1 on_read_counter=2 on_write_counter=2 recv_bytes=68 recv_ip_overhead_bytes=160 sent_bytes=73 sent_ip_overhead_bytes=200 socket_recv_size6=1 socket_send_size3=1 socket_send_size6=1")?
@@ -178,7 +178,7 @@ test "connections we open are counted as libtorrent counts them, however they en
 }
 
 test "a read that breaks the protocol is counted to its end" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-counts")?
         defer std.r#test.TempDir.close_quiet(move dir)
         // libtorrent stops at the byte that breaks it: at 48 of these, and at 73 when nothing but the long choke follows.
@@ -188,7 +188,7 @@ test "a read that breaks the protocol is counted to its end" {
 }
 
 test "connections that peers open are counted as libtorrent counts them, however they end" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert same(.HangsUp, true, "disconnected_peers=1 eof_peers=1 incoming_connections=1 on_accept_counter=1 on_read_counter=2 on_write_counter=1 recv_bytes=20 recv_ip_overhead_bytes=40 sent_bytes=73 sent_ip_overhead_bytes=40 socket_recv_size6=1 socket_send_size6=1")?
         assert same(.Resets, true, "connreset_peers=1 disconnected_peers=1 incoming_connections=1 on_accept_counter=1 on_read_counter=2 on_write_counter=1 recv_bytes=20 recv_ip_overhead_bytes=40 sent_bytes=73 sent_ip_overhead_bytes=40 socket_recv_size6=1 socket_send_size6=1")?
         assert same(.SaysNothing, true, "disconnected_peers=1 eof_peers=1 incoming_connections=1 on_accept_counter=1 on_read_counter=1")?
@@ -201,7 +201,7 @@ test "connections that peers open are counted as libtorrent counts them, however
 }
 
 test "a uTP connection that fails and goes on over TCP counts as the two connections it is in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-counts")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let (live, all) = counted(.NowhereAtAll, false, dir.path())?
@@ -211,7 +211,7 @@ test "a uTP connection that fails and goes on over TCP counts as the two connect
 }
 
 test "every byte of a download is counted on both sides" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for transport in [btorrent.Transport.Tcp, .Utp] {
             let dir = std.r#test.TempDir.with_prefix("btorrent-counts")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -230,7 +230,7 @@ test "every byte of a download is counted on both sides" {
 }
 
 /// The largest class of `SocketRecvSize...` that a download moved, with this for `max_peer_recv_buffer_size`.
-priv fn largest_read(limit: i64) -> u64 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
+priv fn largest_read(limit: i64) -> u64 needs { std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-reads")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let sums: (Vec<i64>, Vec<i64>) = ([], [])
@@ -242,7 +242,7 @@ priv fn largest_read(limit: i64) -> u64 needs { std.sys.Env, std.sys.Net, std.sy
 }
 
 test "no read from a peer is larger than its receive buffer may be, but a whole block always fits" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert largest_read(32968)? <= size_class(32968)
         assert largest_read(0)? <= size_class(16397)
         assert largest_read(2097152)? > size_class(32968)
@@ -258,7 +258,7 @@ test "reads and writes are sorted by size as libtorrent sorts them" {
 }
 
 /// Closes an open connection for this reason. Answers what was counted.
-priv fn why(mut s: Scene, fault: btorrent.Fault, operation: btorrent.Operation) -> str needs { std.sys.Net, std.sys.Poll } {
+priv fn why(mut s: Scene, fault: btorrent.Fault, operation: btorrent.Operation) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     let peer = Peer { number: 9 }
     s.meet(peer)
     s.l.b.desk.counters = btorrent.Counters.new()
@@ -267,7 +267,7 @@ priv fn why(mut s: Scene, fault: btorrent.Fault, operation: btorrent.Operation) 
 }
 
 test "each reason to close a connection moves the counter it has in libtorrent" {
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-counts")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let disk = btorrent.disk.Disk.new(btorrent.Settings {})

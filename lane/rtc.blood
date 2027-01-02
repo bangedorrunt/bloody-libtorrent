@@ -92,7 +92,7 @@ fn Lane.signal_heard(mut l: Lane, number: u64, what: btorrent.http.Heard) {
 fn Lane.web_found(mut l: Lane, id: btorrent.rtc.Id, name: str, addresses: Vec<std.sys.SocketAddr>) { if l.web.len_linear() > 0 { l.web[0].rtc.peers.found(id, name, addresses, l.b.now) } }
 
 /// Takes new settings.
-fn Lane.configure_web(mut l: Lane, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+fn Lane.configure_web(mut l: Lane, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if l.web.len_linear() == 0 { return }
     if l.no_web() is .None {
         l.web[0].rtc.set_rules(btorrent.rtc.TrackerRules.of(l.settings))
@@ -133,7 +133,7 @@ fn Lane.web_deadline(l: Lane) -> Option<u64> { if l.web.len_linear() == 0 { .Non
 fn Lane.web_len(l: Lane) -> u64 { if l.web.len_linear() == 0 { 0 } else { l.web[0].rtc.peers.len() } }
 
 /// Runs WebRTC for one turn of the lane: timers, news, and packets, which go into the queues of the ports.
-fn Lane.run_web(mut l: Lane, held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+fn Lane.run_web(mut l: Lane, held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     if l.web.len_linear() == 0 { return }
     if l.web_deadline() is .Some(at) && at <= l.b.now { l.web[0].rtc.tick(l.b.now, mut l.web[0].out, mut l.web[0].tasks) }
     loop {
@@ -154,7 +154,7 @@ fn Lane.run_web(mut l: Lane, held: Vec<Held>, homes: Homes, mut poller: std.sys.
 }
 
 /// Acts on the news of one connection.
-priv fn Lane.heed_web(mut l: Lane, e: btorrent.rtc.Event, held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Lane.heed_web(mut l: Lane, e: btorrent.rtc.Event, held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     match e {
         .Connected { socket, torrent, from, .. } => {
             let peer = l.next_incoming()
@@ -189,7 +189,7 @@ priv fn Lane.web_seat(l: Lane, id: btorrent.rtc.Id) -> Option<u64> {
 }
 
 /// Lets a peer in or turns it away, as the session decided.
-fn Lane.admit_web(mut l: Lane, peer: Peer, yes: bool, mut held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+fn Lane.admit_web(mut l: Lane, peer: Peer, yes: bool, mut held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let guest: Option<Guest> = .None
     if l.web.len_linear() > 0 {
         for g in l.web[0].guests { if g.peer == peer { guest = .Some(g) } }

@@ -126,7 +126,7 @@ pub fn Session.add_to_handshake(mut s: Session, id: TorrentId, more: [u8]) -> bo
 
 /// Whether peers that name a torrent the session does not have wait for the program, instead of being turned away.
 /// They do so for as long as a handshake may take, and at most 64 at a time.
-pub fn Session.hear_strangers(mut s: Session, on: bool) needs { std.sys.Fs } {
+pub fn Session.hear_strangers(mut s: Session, on: bool) needs { std.os.Libc, std.sys.Fs } {
     s.doubts.hears = on
     if !on { for e in s.doubts.strangers.clone() { s.settle_stranger(e.peer, false, 0) } }
 }
@@ -136,9 +136,9 @@ pub fn Session.take_strangers(mut s: Session) -> Vec<Stranger> { std.mem.take(mu
 
 /// Goes on with a stranger after the program added its torrent, or turns it away. A torrent that was added paused,
 /// as is the default, takes no peers yet, so add it with `paused` off. False when the stranger is gone.
-pub fn Session.answer_stranger(mut s: Session, x: Stranger, welcome: bool) -> bool needs { std.sys.Clock, std.sys.Fs } { s.settle_stranger(x.from, welcome, std.sys.Clock.now()) }
+pub fn Session.answer_stranger(mut s: Session, x: Stranger, welcome: bool) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Fs } { s.settle_stranger(x.from, welcome, std.sys.Clock.now()) }
 
-priv fn Session.settle_stranger(mut s: Session, peer: btorrent.lane.Peer, welcome: bool, now: u64) -> bool needs { std.sys.Fs } {
+priv fn Session.settle_stranger(mut s: Session, peer: btorrent.lane.Peer, welcome: bool, now: u64) -> bool needs { std.os.Libc, std.sys.Fs } {
     let .Some(at) = s.doubts.strangers.find_index({ e => e.peer == peer }) else { return false }
     let e = s.doubts.strangers[at].clone()
     s.doubts.forget(peer)

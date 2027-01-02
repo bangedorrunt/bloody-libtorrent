@@ -40,7 +40,7 @@ priv struct Seed {
 }
 
 /// Opens a connection to a web seed. `SeedClosed` answers when that fails too.
-fn Lane.connect_seed(mut l: Lane, peer: Peer, torrent: btorrent.TorrentId, dial: btorrent.http.Dial, source: btorrent.http.SeedSource, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+fn Lane.connect_seed(mut l: Lane, peer: Peer, torrent: btorrent.TorrentId, dial: btorrent.http.Dial, source: btorrent.http.SeedSource, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     match (try l.seed_route(torrent, dial, source, held)) {
         .Err(f) => l.b.events.push(.SeedClosed { peer, fault: f.fault.clone(), operation: f.operation, report: std.Box.new(btorrent.http.SeedReport {}) }),
         .Ok((web, to)) => {
@@ -90,7 +90,7 @@ fn Conn.target(c: Conn) -> btorrent.carrier.Target {
 }
 
 /// The way to a web seed is open. False when TLS could not begin.
-fn Lane.greet_seed(mut l: Lane, slot: u64, held: Vec<Held>, mut poller: std.sys.Poller) -> bool needs { std.sys.Net, std.sys.Poll } {
+fn Lane.greet_seed(mut l: Lane, slot: u64, held: Vec<Held>, mut poller: std.sys.Poller) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if !l.conns[slot].seed[0].dial.tls {
         l.conns[slot].phase = .Fetching
         l.nourish(slot)
@@ -114,7 +114,7 @@ fn Lane.greet_seed(mut l: Lane, slot: u64, held: Vec<Held>, mut poller: std.sys.
 }
 
 /// Uses bytes a web seed sent. `input` may be another buffer afterwards, as in `send_off`.
-fn Lane.hear_seed(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, mut input: std.bytes.Bytes, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+fn Lane.hear_seed(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, mut input: std.bytes.Bytes, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     l.conns[slot].seed[0].web.hear(l.b.now)
     if !l.conns[slot].seed[0].dial.tls {
         l.fetch(slot, held, homes, mut input, mut poller)
@@ -145,7 +145,7 @@ fn Lane.hear_seed(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, mut inp
 }
 
 /// Takes the answers of a web seed apart. Without input it does what needs none, such as padding.
-priv fn Lane.fetch(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, mut input: std.bytes.Bytes, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Lane.fetch(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, mut input: std.bytes.Bytes, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let (peer, torrent) = (l.conns[slot].name, l.conns[slot].torrent)
     let .Some(i) = find(held.view_linear(), torrent) else { return }
     l.b.hands = l.gathers(homes, input.len())
@@ -164,7 +164,7 @@ priv fn Lane.fetch(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, mut in
 }
 
 /// Writes and hashes the blocks in some bytes of a web seed's answers.
-fn Conn.collect(mut c: Conn, input: [u8], home: Home, mut b: Bench) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+fn Conn.collect(mut c: Conn, input: [u8], home: Home, mut b: Bench) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let .Some(content) = home.files() else { return }
     let at: u64 = 0
     let zeros: Vec<u8> = []
@@ -198,7 +198,7 @@ fn Conn.collect(mut c: Conn, input: [u8], home: Home, mut b: Bench) needs { std.
 
 /// Takes a part of a block that starts at `start` in its piece, and at `place` in what the lane read, if it came
 /// from there. True when a job has the files: then the part waits in `stall`.
-priv fn Conn.bring(mut c: Conn, content: Content, home: Home, piece: u32, start: u32, bytes: [u8], place: Option<u32>, done: bool, mut b: Bench) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn Conn.bring(mut c: Conn, content: Content, home: Home, piece: u32, start: u32, bytes: [u8], place: Option<u32>, done: bool, mut b: Bench) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let layout = content.store.layout()
     if done && c.seed[0].owed > 0 {
         c.seed[0].owed -= 1
@@ -227,13 +227,13 @@ fn Lane.read_end(l: Lane, slot: u64, skip: u64, most: u64, held: Vec<Held>) -> u
 }
 
 /// Goes on with a web seed after a stall, or closes it when it ended meanwhile.
-fn Lane.resume_seed(mut l: Lane, slot: u64, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+fn Lane.resume_seed(mut l: Lane, slot: u64, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     l.conns[slot].seed[0].web.hear(l.b.now)
     l.nourish(slot)
     l.end_seed(slot, held, mut poller)
 }
 
-priv fn Lane.end_seed(mut l: Lane, slot: u64, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+priv fn Lane.end_seed(mut l: Lane, slot: u64, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if l.conns[slot].seed[0].ended && l.conns[slot].stall.len() == 0 { l.close(slot, end_of_file(), .SockRead, held, mut poller) }
 }
 
@@ -260,7 +260,7 @@ fn Lane.nourish(mut l: Lane, slot: u64) {
 }
 
 /// Asks a web seed for blocks.
-fn Lane.order(mut l: Lane, slot: u64, leases: Vec<Lease>, held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+fn Lane.order(mut l: Lane, slot: u64, leases: Vec<Lease>, held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     if l.conns[slot].phase != .Fetching { return }
     let .Some(i) = find(held.view_linear(), l.conns[slot].torrent) else { return }
     if l.conns[slot].seed[0].dry > 0 {

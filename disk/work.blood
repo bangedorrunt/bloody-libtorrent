@@ -174,7 +174,7 @@ pub fn Jobs.close(move j: Jobs) {
 }
 
 /// Does jobs until none is left for this task. Each ends in one report, after which `session` is woken.
-pub fn Jobs.serve<S: Stores + ?Discard + std.Shareable>(j: Jobs, stores: S, reports: std.sync.Channel<Report>, session: std.sys.Waker) needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+pub fn Jobs.serve<S: Stores + ?Discard + std.Shareable>(j: Jobs, stores: S, reports: std.sync.Channel<Report>, session: std.sys.Waker) needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     let last: Option<btorrent.TorrentId> = .None
     while j.next(last) is .Some(orders) {
         for o in orders {
@@ -237,7 +237,7 @@ priv fn check_info(info: [u8], hash: btorrent.InfoHash) -> Done { Done.InfoCheck
 pub fn Order.failed(o: Order, f: Failure) -> Report { Report { torrent: o.torrent, kind: o.job.kind(), done: .Failed { failure: f.clone() } } }
 
 /// Does the job with the torrent's store.
-pub fn Order.on(o: Order, s: Store) -> Report needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+pub fn Order.on(o: Order, s: Store) -> Report needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     Report { torrent: o.torrent, kind: o.job.kind(), done: s.perform(o.job) }
 }
 
@@ -305,11 +305,11 @@ pub fn Jobs.count(j: Jobs, mut c: btorrent.Counters) {
 }
 
 /// Does one job here and now.
-pub fn Store.perform(s: Store, job: Job) -> Done needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+pub fn Store.perform(s: Store, job: Job) -> Done needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     match (try work(s, job)) { .Ok(d) => d, .Err(e) => Done.Failed { failure: e.clone() } }
 }
 
-priv fn work(s: Store, job: Job) -> Done needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Failure } {
+priv fn work(s: Store, job: Job) -> Done needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Failure } {
     if !(job is .Load { .. } | .Put { .. }) { s.look_for_skipped()? }
     // Such a file would be left behind under a name that nobody looks for, or have bytes of pieces that fail the check.
     if job is .Move { .. } | .Rename { .. } | .Delete { .. } | .Check { .. } { drop_spares(s) }

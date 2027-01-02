@@ -10,19 +10,19 @@ priv fn tell(r: Outcome) {
 priv fn seeding(s: btorrent.Session, t: btorrent.TorrentId) -> bool { match (try s.status(t)) { .Ok(x) => x.state is .Seeding, .Err(_) => false } }
 
 /// Downloads from one seed with these settings, as `test_settings` does.
-priv fn completes(settings: btorrent.Settings) -> bool needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+priv fn completes(settings: btorrent.Settings) -> bool needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let r = Swarm { nodes: 2, settings: settings.clone() }.run({ mut s, t, _new => seeding(s, t) })?
     tell(r)
     r.ended && r.wrong == ""
 }
 
 test "a session downloads from a seed, with and without a limit on connections" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert completes(quiet())? }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert completes(btorrent.Settings { connections_limit: 2147483647, ..quiet() })? }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert completes(quiet())? }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert completes(btorrent.Settings { connections_limit: 2147483647, ..quiet() })? }
 }
 
 test "a session can stop in the middle of a download" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let whole = false
         let r = Swarm { nodes: 4, pieces: 50, rate: 4_000_000, settings: quiet() }.run({ mut s, t, _new =>
             let .Ok(now) = (try s.status(t)) else { return true }
@@ -38,7 +38,7 @@ test "a session can stop in the middle of a download" {
 /// libtorrent's test reads `session_stats_alert`. The counters are the same. A lane hands its own over
 /// about once a second, so the download has to take longer.
 test "the counters tell of the download and of the peer's extensions" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let downloading = false
         let extended = false
         let r = Swarm { nodes: 2, pieces: 50, rate: 300_000, settings: quiet() }.run({ mut s, t, _new =>
@@ -54,7 +54,7 @@ test "the counters tell of the download and of the peer's extensions" {
 }
 
 test "every block a peer got is told of once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = Swarm { nodes: 2, upload: true, settings: quiet() }.run({ mut _s, _t, _new => false })?
         let sent: Vec<u32> = []
         for a in r.said { if a is .BlockUploaded { piece, .. } { sent.push(piece) } }
@@ -68,7 +68,7 @@ test "every block a peer got is told of once" {
 
 /// `seed_mode`: the session trusts that its files are whole, and two others download from it.
 test "a session that trusts its files seeds them to two others" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let flags = btorrent.TorrentFlags { paused: false, auto_managed: false, seed_mode: true }
         let r = Swarm { nodes: 3, upload: true, flags, settings: quiet() }.run({ mut _s, _t, _new => false })?
         tell(r)
@@ -79,7 +79,7 @@ test "a session that trusts its files seeds them to two others" {
 
 /// `seed_mode_disable_hash_checks`: only that the seed does not look at its files before it gives them away.
 test "a session that trusts its files and has hash checks off seeds" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let flags = btorrent.TorrentFlags { paused: false, auto_managed: false, seed_mode: true }
         let unproven = false
         let r = Swarm { nodes: 2, upload: true, flags, settings: btorrent.Settings { disable_hash_checks: true, suggest_mode: .ReadCache, ..quiet() } }.run({ mut s, t, _new =>
@@ -93,7 +93,7 @@ test "a session that trusts its files and has hash checks off seeds" {
 }
 
 test "a session with a tick of five seconds seeds" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let flags = btorrent.TorrentFlags { paused: false, auto_managed: false, seed_mode: true }
         let r = Swarm { nodes: 2, upload: true, flags, settings: btorrent.Settings { tick_interval: 5000, ..quiet() } }.run({ mut _s, _t, _new => false })?
         tell(r)
@@ -103,7 +103,7 @@ test "a session with a tick of five seconds seeds" {
 }
 
 /// Pauses once in the middle, and resumes as soon as the pause is done. Gives how often it did each.
-priv fn stop_start(upload: bool, gracefully: bool) -> (u32, u32, Outcome) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+priv fn stop_start(upload: bool, gracefully: bool) -> (u32, u32, Outcome) needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let pauses: u32 = 0
     let resumes: u32 = 0
     // With few requests at once, a graceful pause in the middle leaves something to ask for.
@@ -128,13 +128,13 @@ priv fn stop_start(upload: bool, gracefully: bool) -> (u32, u32, Outcome) needs 
 }
 
 test "a download goes on after a pause and after a graceful pause" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (pauses, resumes, r) = stop_start(false, false)?
         tell(r)
         assert r.wrong == ""
         assert r.ended && (pauses, resumes) == (1, 1)
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (pauses, resumes, r) = stop_start(false, true)?
         tell(r)
         assert r.wrong == ""
@@ -143,14 +143,14 @@ test "a download goes on after a pause and after a graceful pause" {
 }
 
 test "seeding goes on after a pause and after a graceful pause" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (pauses, resumes, r) = stop_start(true, false)?
         tell(r)
         assert r.wrong == ""
         assert (pauses, resumes) == (1, 1)
         assert r.complete == 2
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (pauses, resumes, r) = stop_start(true, true)?
         tell(r)
         assert r.wrong == ""
@@ -160,7 +160,7 @@ test "seeding goes on after a pause and after a graceful pause" {
 }
 
 test "a graceful pause without peers is told of at once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let turns: u32 = 0
         let resumes: u32 = 0
         let r = Swarm { nodes: 1, settings: quiet() }.run({ mut s, t, new =>
@@ -181,7 +181,7 @@ test "a graceful pause without peers is told of at once" {
 }
 
 test "removing a torrent with its files leaves nothing behind" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let left = false
         let removed = false
         let place = ""
@@ -204,7 +204,7 @@ test "removing a torrent with its files leaves nothing behind" {
 }
 
 test "a session that is given its own address leaves itself once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let met = false
         let until: u64 = 0
         let r = Swarm { nodes: 1, settings: quiet() }.run({ mut s, t, _new =>
@@ -225,7 +225,7 @@ test "a session that is given its own address leaves itself once" {
 
 /// `settings_stress_test`: two settings take turns with values that make little sense, for every pair
 /// of them. Nothing has to be downloaded, but the session has to live through it.
-priv fn shaken(upload: bool) -> u32 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+priv fn shaken(upload: bool) -> u32 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let flags = ["allow_multiple_connections_per_ip", "send_redundant_have", "rate_limit_ip_overhead", "anonymous_mode", "enable_lsd", "enable_ip_notifier", "piece_extent_affinity"]
     let numbers = ["unchoke_slots_limit", "connections_limit", "predictive_piece_announce"]
     let names = numbers.to_vec()
@@ -255,7 +255,7 @@ priv fn shaken(upload: bool) -> u32 needs { std.sys.Host, std.tasks.Tasks, btorr
     runs
 }
 
-test "a session lives through settings that change all the time" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { provide { std.sys.TlsRoots.Empty } { assert (shaken(false)?, shaken(true)?) == (90, 90) } } }
+test "a session lives through settings that change all the time" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { provide { std.os.Libc, std.sys.TlsRoots.Empty } { assert (shaken(false)?, shaken(true)?) == (90, 90) } } }
 
 /// Listens at `127.0.0.<number>` and never answers: the few connections it has room for are taken.
 priv fn silent(number: u32, mut held: Vec<std.os.Fd>) -> std.sys.SocketAddr needs { std.sys.Net } fails { std.sys.IoError } {
@@ -270,7 +270,7 @@ priv fn silent(number: u32, mut held: Vec<std.os.Fd>) -> std.sys.SocketAddr need
 }
 
 test "peers that never answer time out" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let held = Vec.new_linear<std.os.Fd>()
         defer held.drain_with({ move fd => std.sys.Net.close_quiet(move fd) })
         let peers: Vec<std.sys.SocketAddr> = []
@@ -288,7 +288,7 @@ test "peers that never answer time out" {
 /// A peer gets suggestions when its turn to be served comes. With three turns for nine peers most of them come after
 /// the seed read something.
 test "a seed suggests pieces it just read" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let r = Swarm { nodes: 10, upload: true, remote: true, pieces: 50, rate: 1_000_000, settings: btorrent.Settings { suggest_mode: .ReadCache, max_suggest_pieces: 10, unchoke_slots_limit: 3, ..quiet() } }.run({ mut _s, _t, _new => false })?
         tell(r)
         let _ = dbg(r.suggested)
@@ -299,7 +299,7 @@ test "a seed suggests pieces it just read" {
 
 /// `active_seeds`, `active_limit`, `default_connections_limit` and the others like them in `test_swarm.cpp`.
 test "a session downloads with the largest limits, with none and with negative ones" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for most in [2147483647i64, -1] {
             assert completes(btorrent.Settings { active_downloads: most, ..quiet() })?
             assert completes(btorrent.Settings { active_seeds: most, ..quiet() })?
@@ -313,12 +313,12 @@ test "a session downloads with the largest limits, with none and with negative o
 }
 
 /// `redundant_have` of `test_swarm.cpp`.
-test "a session downloads while it tells no peer of a piece it has" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert completes(btorrent.Settings { send_redundant_have: false, ..quiet() })? } }
+test "a session downloads while it tells no peer of a piece it has" { provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert completes(btorrent.Settings { send_redundant_have: false, ..quiet() })? } }
 
 /// `allow_fast` and `suggest` of `test_transfer.cpp`. libtorrent only looks whether the download completes.
 /// A lone peer gets no suggestion, since what the seed reads is what it just asked for.
 test "a download completes from a seed that allows all pieces fast, and from one that suggests pieces" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (settings, which, expected) in [(btorrent.Settings { allowed_fast_set_size: 2000, ..quiet() }, btorrent.Metric.NumOutgoingAllowedFast, 50i64), (btorrent.Settings { suggest_mode: .ReadCache, ..quiet() }, .NumOutgoingSuggest, 0)] {
             let sent: i64 = 0
             let r = Swarm { nodes: 2, upload: true, pieces: 50, rate: 400_000, settings: settings.clone() }.run({ mut s, _t, _new => { sent = s.counters().get(which); false } })?
@@ -330,7 +330,7 @@ test "a download completes from a seed that allows all pieces fast, and from one
 
 /// `seed_mode_suggest`. libtorrent only makes sure that both together do no harm.
 test "a session in seed mode can suggest pieces" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let flags = btorrent.TorrentFlags { paused: false, auto_managed: false, seed_mode: true }
         let r = Swarm { nodes: 2, upload: true, flags, settings: btorrent.Settings { suggest_mode: .ReadCache, ..quiet() } }.run({ mut _s, _t, _new => false })?
         tell(r)
@@ -340,7 +340,7 @@ test "a session in seed mode can suggest pieces" {
 
 /// `tie_listen_ports`: with port 0 TCP and UDP still get the same port.
 test "TCP and UDP listen on the same port of an address" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = btorrent.start(btorrent.Config { settings: btorrent.Settings { listen_interfaces: "0.0.0.0:0", ..quiet() } })?
         defer lanes.close()
         let at: Vec<std.sys.SocketAddr> = []

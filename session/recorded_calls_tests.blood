@@ -49,7 +49,7 @@ priv fn count_for(web: std.os.Fd, hash: u8, over: std.sync.Atomic<bool>, log: st
 
 priv fn magnet_of(byte: u8) -> AddTorrent { AddTorrent { info_hash: .Some(.V1(Sha1Hash { bytes: [byte; 20] })), save_path: "/tmp", tracker_id: "mine", flags: TorrentFlags { paused: false, auto_managed: false, ..TorrentFlags {} } } }
 
-priv fn note_scrapes(mut s: Session, log: std.sync.Channel<str>, mut heard: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn note_scrapes(mut s: Session, log: std.sync.Channel<str>, mut heard: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let said = s.wait_alerts(5_000_000)?
     // What the tracker answered it heard before.
     let _ = log.drain(mut heard)
@@ -57,7 +57,7 @@ priv fn note_scrapes(mut s: Session, log: std.sync.Channel<str>, mut heard: Vec<
 }
 
 /// Runs the session until the tracker has heard `count` requests, or for 5 seconds.
-priv fn hear_asks(mut s: Session, log: std.sync.Channel<str>, mut heard: Vec<str>, count: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn hear_asks(mut s: Session, log: std.sync.Channel<str>, mut heard: Vec<str>, count: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 5_000_000_000
     while heard.len() < count && std.sys.Clock.now() < end { note_scrapes(mut s, log, mut heard)? }
     // The answer has to be here before the next call.
@@ -66,7 +66,7 @@ priv fn hear_asks(mut s: Session, log: std.sync.Channel<str>, mut heard: Vec<str
 }
 
 /// What the tracker heard and answered, and whether `last_scrape` moved when it should.
-priv fn tracker_calls(web: std.os.Fd, log: std.sync.Channel<str>) -> (Vec<str>, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn tracker_calls(web: std.os.Fd, log: std.sync.Channel<str>) -> (Vec<str>, bool) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let port = std.sys.Net.local_port(web)?
     let heard: Vec<str> = []
     let settings = Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0", min_announce_interval: 1, ssrf_mitigation: false }
@@ -110,7 +110,7 @@ priv fn tracker_calls(web: std.os.Fd, log: std.sync.Channel<str>) -> (Vec<str>, 
 }
 
 test "a program's tracker id, login and scrape reach trackers as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let web = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move web)
         std.sys.Net.set_nonblocking(web, true)?
@@ -151,7 +151,7 @@ priv fn say_announcing(mut out: Vec<str>, name: str, x: TorrentStatus) {
 }
 
 test "a torrent stops announcing with a pause, its own or the session's, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(Config { settings: direct(), lanes: 1 })?
         defer lanes.close()
         let ours: Vec<str> = []
@@ -183,7 +183,7 @@ test "a torrent stops announcing with a pause, its own or the session's, as in l
 }
 
 test "a torrent lists every peer it knows of, with its source and its failures, as libtorrent does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let set = direct()

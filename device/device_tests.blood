@@ -353,7 +353,7 @@ test "with full allocation a file takes its whole space before a byte is written
 priv fn tuned(fd: std.os.Fd) -> (u32, u32, u32, u32) needs { Sys } fails { std.os.Errno } { (option(fd, std.os.SO_RCVBUF)?, option(fd, std.os.SO_SNDBUF)?, if std.os.target() is .Windows { 0u32 } else { option(fd, or_mac(25, 0x201), 6)? }, option(fd, or_other(1, 3), 0)?) }
 
 test "the sizes and the mark in the settings reach every socket for peers" {
-    provide { std.sys.Net.Live, System } {
+    provide { std.os.Libc, std.sys.Net.Live, System } {
         let s = btorrent.Settings { recv_socket_buffer_size: 40000, send_socket_buffer_size: 50000, send_not_sent_low_watermark: 9000, peer_dscp: 46 }
         let door = btorrent.carrier.Post {}.listen(std.sys.SocketAddr.localhost(0), !(std.os.target() is .Windows), btorrent.carrier.backlog(s))?
         defer std.sys.Net.close_quiet(move door)

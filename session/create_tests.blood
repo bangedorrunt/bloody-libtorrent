@@ -18,7 +18,7 @@ priv fn noise(n: u64, seed: u64) -> Vec<u8> {
 }
 
 /// The torrent of the folder `name`, read back from its file: each path, and what it links to.
-priv fn made_of(dir: std.r#test.TempDir, name: str, options: CreateOptions) -> Metainfo needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Error, Fault, std.sys.IoError } {
+priv fn made_of(dir: std.r#test.TempDir, name: str, options: CreateOptions) -> Metainfo needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Error, Fault, std.sys.IoError } {
     let t = create_torrent(dir.join(name)?, options, CreateProgress.new())?
     Metainfo.parse(t.write()?)?
 }
@@ -37,7 +37,7 @@ priv fn paths(files: Vec<FileEntry>) -> Vec<str> {
 }
 
 test "links inside a new torrent's folder stay links" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-create")?
         defer std.r#test.TempDir.close_quiet(move dir)
         put(dir, "test-torrent/a/b/c/file-1", noise(1000, 1))?
@@ -59,7 +59,7 @@ test "links inside a new torrent's folder stay links" {
 }
 
 test "links out of a new torrent's folder are left out" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-create")?
         defer std.r#test.TempDir.close_quiet(move dir)
         put(dir, "escape-torrent/sub/inside-file", noise(1000, 1))?
@@ -92,7 +92,7 @@ test "files and links to files that are not wanted are left out" {
 
 test "a file that can be run is marked in both lists" {
     if std.os.windows() { return btorrent.device.skipped("Windows has no mark for a file that can be run") }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-create")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(dir.join("file-1")?), .ReadWriteCreateNew, 0x1c0)?
@@ -108,7 +108,7 @@ test "a file that can be run is marked in both lists" {
 }
 
 test "a torrent of a folder has the hashes of its files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-create")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let list: Vec<(str, u64)> = [("t/a", 700000), ("t/a-b", 5), ("t/c/d", 0), ("t/c/e", 32768), ("t/c/f", 1048577), ("t/g", 262144)]

@@ -33,7 +33,7 @@ priv fn hear_requests(fd: std.os.Fd, queue: std.sync.Channel<(u64, u64)>, open: 
 }
 
 /// Asks for a range until it is there, as a player does, and answers how many milliseconds that took.
-priv fn read_on(mut s: Session, id: TorrentId, from: u64, length: u64) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn read_on(mut s: Session, id: TorrentId, from: u64, length: u64) -> u64 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let began = std.sys.Clock.now()
     while s.want_range(id, 0, from, length)? < length && std.sys.Clock.now() < began + 20_000_000_000 { let _ = s.wait_alerts(10_000_000)? }
     (std.sys.Clock.now() - began) / 1_000_000

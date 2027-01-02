@@ -10,7 +10,7 @@ pub fn bt_call(request: [u8], mut reply: u64, mut size: u64) -> i32 {
     reply = 0
     size = 0
     let r = Reader { data: request, at: 0 }
-    let a = provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    let a = provide { std.os.Libc, Machine, std.tasks.PoolTasks, btorrent.device.System } {
         try { done(work(mut r)?) } catch {
             Malformed {} => malformed(),
             btorrent.Fault { category, code, message } => refusal(btorrent.Error.native(btorrent.Fault { category: category.clone(), code, message: message.clone() })),
@@ -20,7 +20,7 @@ pub fn bt_call(request: [u8], mut reply: u64, mut size: u64) -> i32 {
     keep(move a, mut reply, mut size)
 }
 
-priv fn work(mut r: Reader) -> btorrent.codec.Writer needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Malformed, btorrent.Fault, btorrent.Error } {
+priv fn work(mut r: Reader) -> btorrent.codec.Writer needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Malformed, btorrent.Fault, btorrent.Error } {
     let w = btorrent.codec.Writer.new()
     r.open()?
     let op = r.words()?

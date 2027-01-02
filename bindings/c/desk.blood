@@ -173,21 +173,21 @@ fn Desk.file(d: Desk, move alerts: Vec<btorrent.Posted>) needs { std.sys.Clock }
 
 /// Lets the session act on a request before the next one. libtorrent announces to a new tracker at once,
 /// and a caller who then asks for the trackers sees when the next announce is due.
-fn Desk.turn(d: Desk, mut s: btorrent.Session) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { btorrent.Error } {
+fn Desk.turn(d: Desk, mut s: btorrent.Session) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { btorrent.Error } {
     d.file(s.wait_alerts(0)?)
     d.owed.store(false, .Release)
 }
 
 /// Waits until the session listens. Sockets open a moment after the settings ask for them, and
 /// libtorrent's callers never see that moment: a port of 0, or trackers with no socket to announce from.
-fn Desk.settle(d: Desk, mut s: btorrent.Session) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { btorrent.Error } {
+fn Desk.settle(d: Desk, mut s: btorrent.Session) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { btorrent.Error } {
     if s.settings().listen_interfaces.is_empty() { return }
     let end = std.sys.Clock.now() + SETTLE
     while s.listen_port() == 0 && std.sys.Clock.now() < end { d.file(s.wait_alerts(5_000_000)?) }
 }
 
 /// Runs the session until its desk closes. Answers why it could not start, or `OK`.
-priv fn Desk.serve(d: Desk, me: std.sync.Shared<Desk>, ready: std.sync.Sink<Answer>) needs { Entry, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
+priv fn Desk.serve(d: Desk, me: std.sync.Shared<Desk>, ready: std.sync.Sink<Answer>) needs { std.os.Libc, Entry, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
     let .Some(config) = d.config.with({ mut c => (try c.pop()).ok() }) else { return }
     d.room.store(std.num.max(config.settings.alert_queue_size, 0).to_u64(), .Release)
     match (try btorrent.start(move config)) {
@@ -218,6 +218,13 @@ priv fn Desk.serve(d: Desk, me: std.sync.Shared<Desk>, ready: std.sync.Sink<Answ
     }
 }
 
+/// What `std.sys.Host` holds. Only `main` and tests may provide `Host` itself, and these calls come from C.
+bundle Machine = {
+    std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Dns.Live,
+    std.sys.Poll.Live, std.sys.Signals.Live, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Tty.Live, std.sys.Random.Live,
+    std.sys.TlsRoots.Live,
+}
+
 priv const SETTLE_IN: i32 = 0
 priv const WORK: i32 = 1
 priv const STOP: i32 = 2
@@ -225,7 +232,7 @@ priv const STOP: i32 = 2
 /// One turn of a session's thread. Answers `OK`, or 0 when it trapped, and then the session is lost.
 @export("bt_turn")
 pub fn turn(desk: u64, session: u64, what: i32) -> i32 {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, Machine, std.tasks.PoolTasks, btorrent.device.System } {
         if what == STOP {
             let .Some(s) = std.hot.try_box_into_inner<btorrent.Session>(session) else { return BAD_HANDLE }
             s.stop()
@@ -238,7 +245,7 @@ pub fn turn(desk: u64, session: u64, what: i32) -> i32 {
     }
 }
 
-priv fn Desk.work_on(d: Desk, session: u64, what: i32) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
+priv fn Desk.work_on(d: Desk, session: u64, what: i32) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
     std.hot.try_with_box_mut<btorrent.Session, bool>(session, { mut s =>
         if what == SETTLE_IN { let _ = try d.settle(mut s) } else { d.work(mut s) }
         true
@@ -246,7 +253,7 @@ priv fn Desk.work_on(d: Desk, session: u64, what: i32) -> bool needs { std.sys.N
 }
 
 /// Lets the session run until something happened, and answers the letters.
-priv fn Desk.work(d: Desk, mut s: btorrent.Session) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
+priv fn Desk.work(d: Desk, mut s: btorrent.Session) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
     match (try s.wait_alerts(NAP)) {
         .Ok(alerts) => { d.file(move alerts); d.owed.store(false, .Release) },
         .Err(e) => { d.file([btorrent.Posted { alert: .SessionError { message: e.message.clone(), error: e.fault ?? btorrent.Fault.of(.NoError) }, at: std.sys.Clock.now() }]) },
@@ -311,7 +318,7 @@ priv struct Start { desk: std.sync.Shared<Desk>, ready: std.sync.Sink<Answer> }
 pub fn serve(start: u64) -> i32 {
     let .Some(s) = std.hot.try_box_into_inner<Start>(start) else { return BAD_HANDLE }
     let Start { desk, ready } = move s
-    provide { Entry, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { desk.with({ d => d.serve(desk, ready) }) }
+    provide { Entry, std.os.Libc, Machine, std.tasks.PoolTasks, btorrent.device.System } { desk.with({ d => d.serve(desk, ready) }) }
     std.sync.Sink.release(move ready)
     Desk.release(move desk)
     OK

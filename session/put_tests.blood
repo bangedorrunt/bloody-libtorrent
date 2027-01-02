@@ -20,7 +20,7 @@ priv fn piece_of(data: Vec<u8>, piece: u32) -> Vec<u8> {
 }
 
 /// Everything a session says until an alert of this name, for 10 seconds at most.
-priv fn said_until(mut s: Session, name: str) -> Vec<Alert> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn said_until(mut s: Session, name: str) -> Vec<Alert> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let all: Vec<Alert> = []
     let end = std.sys.Clock.now() + 10_000_000_000
     while std.sys.Clock.now() < end && !all.any({ a => a.name() == name }) { for a in s.wait_alerts(50_000_000)? { all.push(a.alert.clone()) } }
@@ -30,7 +30,7 @@ priv fn said_until(mut s: Session, name: str) -> Vec<Alert> needs { std.sys.Net,
 priv fn by_itself() -> Config { Config { settings: Settings { alert_mask: -1, listen_interfaces: "127.0.0.1:0", enable_dht: false }, lanes: 1 } }
 
 test "a wrong piece from the program is not taken, and the right one is afterwards" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for format in [TorrentFormat.V1, .Hybrid] {
             let dir = std.r#test.TempDir.with_prefix("btorrent-give")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -65,7 +65,7 @@ test "a wrong piece from the program is not taken, and the right one is afterwar
 }
 
 test "a piece given twice, with a deadline and nothing wanted, does no harm" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-give")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let g = given(.V1, dir.path())?
@@ -88,7 +88,7 @@ test "a piece given twice, with a deadline and nothing wanted, does no harm" {
 }
 
 test "a skipped file appears once it is wanted, though its torrent seeds already" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-give")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let g = given(.V1, dir.path())?

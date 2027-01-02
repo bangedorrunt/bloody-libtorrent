@@ -13,7 +13,7 @@ priv layer Crowded(tries: std.sync.Shared<std.sync.Atomic<u64>>): btorrent.devic
 
 /// Downloads four torrents of 4 MB each over uTP. The two lanes of each session take turns, so each has two of them. Answers
 /// which were whole within `PATIENCE`.
-priv fn crowded() -> Vec<bool> needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn crowded() -> Vec<bool> needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-crowded")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let set = direct()
@@ -60,7 +60,7 @@ test "lanes that share one UDP socket all go on when it is full" {
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let tries = std.sync.Shared.new_atomic<u64>(0)
         defer std.sync.Shared.release_atomic(move tries)
-        provide { Crowded(tries) } { assert crowded()? == [true, true, true, true] }
+        provide { std.os.Libc, Crowded(tries) } { assert crowded()? == [true, true, true, true] }
         assert tries.with({ n => n.load(.Acquire) }) > 100
     }
 }

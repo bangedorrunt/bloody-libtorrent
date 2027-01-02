@@ -83,7 +83,7 @@ fn Lane.await_veil(mut l: Lane, slot: u64) -> bool {
 }
 
 /// Begins TLS on an outgoing connection. False when that failed.
-fn Lane.start_veil(mut l: Lane, slot: u64, torrent: btorrent.TorrentId, held: Vec<Held>, mut poller: std.sys.Poller) -> bool needs { std.sys.Net, std.sys.Poll } {
+fn Lane.start_veil(mut l: Lane, slot: u64, torrent: btorrent.TorrentId, held: Vec<Held>, mut poller: std.sys.Poller) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if !l.armed {
         l.close(slot, btorrent.Fault.of(.NoEntropy), .SslHandshake, held, mut poller)
         return false
@@ -189,7 +189,7 @@ priv fn Veil.open(mut v: Veil, input: [u8], mut plain: std.bytes.Bytes, mut out:
 }
 
 /// Takes bytes of a connection with TLS, and hands on what is in them.
-fn Lane.unveil(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, input: [u8], mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+fn Lane.unveil(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, input: [u8], mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let shaking = l.conns[slot].phase == .Veiling
     let plain = std.mem.take(mut l.plain)
     plain.clear()
@@ -245,7 +245,7 @@ pub fn Lane.encode(mut l: Lane, slot: u64) -> Result<(), btorrent.Fault> {
 }
 
 /// Says goodbye before a connection closes, so that the peer can tell it from one that was cut.
-fn Lane.leave_veil(mut l: Lane, slot: u64) needs { std.sys.Net } {
+fn Lane.leave_veil(mut l: Lane, slot: u64) needs { std.os.Libc, std.sys.Net } {
     let .Some(k) = l.conns[slot].veil else { return }
     if l.veils[k].conn.len_linear() == 0 || !l.veils.view_linear()[k].conn.view_linear()[0].is_alive() { return }
     // It would come in the middle of a record that is only partly sent.

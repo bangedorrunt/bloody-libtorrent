@@ -2,7 +2,7 @@
 namespace btorrent
 
 /// Has two sessions download the sample over uTP. Answers how the leech saw its peer, and what went wrong.
-priv fn over_utp() -> (Vec<PeerInfo>, Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn over_utp() -> (Vec<PeerInfo>, Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -45,7 +45,7 @@ priv fn over_utp() -> (Vec<PeerInfo>, Vec<str>) needs { std.sys.Net, std.sys.Pol
 }
 
 test "sessions download over uTP when TCP is off" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (seen, wrong) = over_utp()?
         assert wrong.is_empty()
         assert seen.len() == 1
@@ -55,7 +55,7 @@ test "sessions download over uTP when TCP is off" {
 }
 
 /// Answers when a peer that hangs up on every call was connected to in `time`, and the status after it.
-priv fn call_on(settings: Settings, time: u64) -> (Vec<u64>, TorrentStatus) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn call_on(settings: Settings, time: u64) -> (Vec<u64>, TorrentStatus) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let peer = door()?
     defer std.sys.Net.close_quiet(move peer)
     let at = std.sys.SocketAddr.localhost(std.sys.Net.local_port(peer)?)
@@ -78,7 +78,7 @@ priv fn call_on(settings: Settings, time: u64) -> (Vec<u64>, TorrentStatus) need
 }
 
 test "a peer that refuses the connection is left alone after max_failcount failures" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = direct()
         // Counts calls over TCP, so uTP would only take time between them.
         set.enable_outgoing_utp = false
@@ -112,7 +112,7 @@ test "a peer that refuses the connection is left alone after max_failcount failu
 }
 
 test "nobody is called while enable_outgoing_tcp and enable_outgoing_utp leave no way" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = direct()
         set.enable_outgoing_tcp = false
         set.enable_outgoing_utp = false
@@ -126,7 +126,7 @@ priv struct Meeting { seed: Settings, leech: Settings, spoil: bool = false }
 
 /// Lets the two run until the leech is done, or until `time` has passed after a connection of it closed, and answers what it
 /// said and its status.
-priv fn meet_for(m: Meeting, time: u64 = PATIENCE) -> (Vec<Alert>, TorrentStatus) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn meet_for(m: Meeting, time: u64 = PATIENCE) -> (Vec<Alert>, TorrentStatus) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -167,7 +167,7 @@ priv fn meet_for(m: Meeting, time: u64 = PATIENCE) -> (Vec<Alert>, TorrentStatus
 }
 
 test "a peer that takes only encrypted connections is reached at the second try" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let seed = direct()
         seed.in_enc_policy = .Forced
         let (said, status) = meet_for(Meeting { seed, leech: direct() })?
@@ -179,7 +179,7 @@ test "a peer that takes only encrypted connections is reached at the second try"
 }
 
 test "a peer that hangs up on a plain hello is called again at once, encrypted, unless quick_encryption is off" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (tcp, utp) in [(true, true), (true, false), (false, true)] {
             for quick in [true, false] {
                 let seed = Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0", in_enc_policy: .Forced }
@@ -195,7 +195,7 @@ test "a peer that hangs up on a plain hello is called again at once, encrypted, 
 /// A seed has a connection from our address already, as after a crash of ours, and loses it once it has turned us away. Answers how
 /// often a second session called the seed within 20 s, which close reasons it heard, and whether it finished. The seed's
 /// address came from a tracker.
-priv fn come_back() -> (u32, Vec<u16>, bool) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn come_back() -> (u32, Vec<u16>, bool) needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -258,13 +258,13 @@ priv fn come_back() -> (u32, Vec<u16>, bool) needs { std.sys.TlsRoots, std.sys.D
 }
 
 test "a peer that still has a connection from before a crash of ours is called again after five seconds, wherever we know it from" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert come_back()? == (2u32, [btorrent.wire.CloseReason.DuplicatePeerId.number()], true)
     }
 }
 
 test "a peer that sends bad pieces is banned and not called again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, status) = meet_for(Meeting { seed: direct(), leech: direct(), spoil: true }, 1_000_000_000)?
         assert said.any({ a => a is .HashFailed { .. } })
         let banned: u32 = 0
@@ -278,7 +278,7 @@ test "a peer that sends bad pieces is banned and not called again" {
 }
 
 test "a peer that cannot be reached is counted under the transport it was called over" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for utp in [true, false] {
             let set = direct()
             set.enable_outgoing_utp = utp
@@ -309,7 +309,7 @@ test "a peer that cannot be reached is counted under the transport it was called
 }
 
 /// Answers how often a seed connects to another seed in a second and a half.
-priv fn seeds_meet(call: bool) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn seeds_meet(call: bool) -> u32 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-seeds")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = sample_torrent(dir.path(), .V1)?
@@ -345,7 +345,7 @@ priv fn seeds_meet(call: bool) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys
 }
 
 /// Downloads one file, and the others once it is here. Answers whether both ended in time.
-priv fn one_then_all() -> (bool, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn one_then_all() -> (bool, bool) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -391,15 +391,15 @@ priv fn one_then_all() -> (bool, bool) needs { std.sys.Net, std.sys.Poll, std.sy
 }
 
 test "files chosen after a torrent finished are downloaded too" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert one_then_all()? == (true, true) }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert one_then_all()? == (true, true) }
 }
 
 test "a seed calls nobody while seeding_outgoing_connections is off" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert seeds_meet(false)? == 0 }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert seeds_meet(false)? == 0 }
 }
 
 /// Has two peers with one id connect to a session, the second after the first is known. Answers which of them are closed as duplicates.
-priv fn same_id(name: u8, allowed: bool) -> Vec<bool> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn same_id(name: u8, allowed: bool) -> Vec<bool> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let hash = Sha1Hash { bytes: [1; 20] }
     let settings = direct()
     settings.allow_multiple_connections_per_ip = true
@@ -426,7 +426,7 @@ priv fn same_id(name: u8, allowed: bool) -> Vec<bool> needs { std.sys.Net, std.s
     closed.to_vec()
 }
 
-priv fn note_doubles(mut s: Session, a: std.sys.SocketAddr, b: std.sys.SocketAddr, mut closed: [bool; 2]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn note_doubles(mut s: Session, a: std.sys.SocketAddr, b: std.sys.SocketAddr, mut closed: [bool; 2]) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     for x in s.wait_alerts(1_000_000)? {
         if x.alert is .PeerDisconnected { peer, error, .. } && error == Fault.of(.DuplicatePeerId) {
             if peer == a { closed[0] = true }
@@ -436,7 +436,7 @@ priv fn note_doubles(mut s: Session, a: std.sys.SocketAddr, b: std.sys.SocketAdd
 }
 
 test "of two connections with one peer id the greater id keeps what it opened" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // Our own id starts with `-`, which is 45. A smaller one closes the connection that just came, a greater one the first.
         assert same_id(9, false)? == [false, true]
         assert same_id(200, false)? == [true, false]
@@ -446,7 +446,7 @@ test "of two connections with one peer id the greater id keeps what it opened" {
 
 /// libtorrent bans the address, and with it everyone else behind the same router.
 test "a session that found its own address still lets others in from there" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let hash = Sha1Hash { bytes: [4; 20] }
         let (s, lanes) = start(Config { settings: direct(), lanes: 2 })?
         defer lanes.close()
@@ -471,7 +471,7 @@ test "a session that found its own address still lets others in from there" {
 
 /// Calls a peer that has a TCP port and hangs up, and a UDP port that never answers. Answers how often
 /// each was tried until each was as often as in `want` and half a second more, or for `time` at most.
-priv fn mute_peer(settings: Settings, time: u64, want: (u32, u32)) -> (u32, u32) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn mute_peer(settings: Settings, time: u64, want: (u32, u32)) -> (u32, u32) needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let peer = door()?
     defer std.sys.Net.close_quiet(move peer)
     let at = std.sys.SocketAddr.localhost(std.sys.Net.local_port(peer)?)
@@ -505,7 +505,7 @@ priv fn mute_peer(settings: Settings, time: u64, want: (u32, u32)) -> (u32, u32)
 /// Calls a peer that takes uTP connections and hangs up on each, as one does that still holds an old connection to us. With
 /// `stray` it also goes on sending on that old one, until it hears that it is gone. Answers how many milliseconds passed until
 /// the second call.
-priv fn turned_away(stray: bool) -> (Option<u64>, u64) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn turned_away(stray: bool) -> (Option<u64>, u64) needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let udp = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
     defer std.sys.Net.close_quiet(move udp)
     std.sys.Net.set_nonblocking(udp, true)?
@@ -559,7 +559,7 @@ priv fn turned_away(stray: bool) -> (Option<u64>, u64) needs { std.sys.TlsRoots,
 }
 
 test "a peer that turns us away over uTP is called again after five seconds, and at once when it lets go of an old connection" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // Without this it would be a minute.
         let (pause, resets) = turned_away(false)?
         assert pause is .Some(ms) && ms > 4000 && resets == 0
@@ -569,7 +569,7 @@ test "a peer that turns us away over uTP is called again after five seconds, and
 }
 
 test "a peer that never answers over uTP is tried over TCP after utp_fallback_delay" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = direct()
         set.peer_transport_order = .UtpFirst
         set.min_reconnect_time = 60
@@ -583,7 +583,7 @@ test "a peer that never answers over uTP is tried over TCP after utp_fallback_de
 }
 
 test "a peer that comes before the torrent's files were looked at is let in after that" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -627,7 +627,7 @@ priv enum Break { Check, Pause, Gracefully, Session, Route }
 
 /// Stops a download halfway and lets it go on. Answers whether it finished within `time` after that. With
 /// `rerouted` it goes another way from then on.
-priv fn goes_on_after(how: Break, utp: bool, time: u64 = 10_000_000_000, rerouted: bool = false) -> bool needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn goes_on_after(how: Break, utp: bool, time: u64 = 10_000_000_000, rerouted: bool = false) -> bool needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -691,7 +691,7 @@ priv fn goes_on_after(how: Break, utp: bool, time: u64 = 10_000_000_000, reroute
 }
 
 /// Lets both work for a moment, and answers whether the download finished in it.
-priv fn hears_end(mut seed: Session, mut leech: Session) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn hears_end(mut seed: Session, mut leech: Session) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let _ = seed.wait_alerts(1_000_000)?
     let done = false
     for a in leech.wait_alerts(1_000_000)? { if a.alert is .TorrentFinished { .. } { done = true } }
@@ -699,13 +699,13 @@ priv fn hears_end(mut seed: Session, mut leech: Session) -> bool needs { std.sys
 }
 
 test "a download goes on at once after a check or a pause, though min_reconnect_time is a minute" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for utp in [false, true] { for how in [Break.Check, .Pause, .Gracefully, .Session] { assert (how, utp, goes_on_after(how, utp)?) == (how, utp, true) } }
     }
 }
 
 test "a peer is called again at once when uTP was what failed, whatever min_reconnect_time says" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = direct()
         set.peer_transport_order = .UtpFirst
         set.min_reconnect_time = 60

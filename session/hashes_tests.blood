@@ -25,7 +25,7 @@ priv fn open_to_all() -> Config {
 
 /// Asks a session for hashes as a v2 peer, all at once, and answers what came back for each request:
 /// nothing at all, or the hashes, of which a refusal has none.
-priv fn asked(mut s: Session, id: TorrentId, asks: Vec<btorrent.wire.HashRequest>) -> Vec<Option<Vec<Sha256Hash>>> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, Error } {
+priv fn asked(mut s: Session, id: TorrentId, asks: Vec<btorrent.wire.HashRequest>) -> Vec<Option<Vec<Sha256Hash>>> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, Error } {
     let got: Vec<Option<Vec<Sha256Hash>>> = [Option<Vec<Sha256Hash>>.None for _ in asks]
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(s.listen_port()), .None)?
     defer std.sys.Net.close_quiet(move fd)
@@ -76,7 +76,7 @@ priv enum Came { Checked, Trusted, Downloaded, Spoiled }
 
 /// Asks for hashes on every level of three files, of a session that came by them in one of these ways, and
 /// answers which came back wrong.
-priv fn wrong_hashes(came: Came, format: TorrentFormat) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn wrong_hashes(came: Came, format: TorrentFormat) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-hashes")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-hashes")?
@@ -149,9 +149,9 @@ priv fn wrong_hashes(came: Came, format: TorrentFormat) -> Vec<str> needs { std.
 }
 
 test "a session that downloaded its files gives peers the hashes of their blocks" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert wrong_hashes(.Downloaded, .V2)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert wrong_hashes(.Downloaded, .V2)? == [] }
 }
 
 test "blocks that changed on the disk give no hashes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert wrong_hashes(.Spoiled, .V2)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert wrong_hashes(.Spoiled, .V2)? == [] }
 }

@@ -16,7 +16,7 @@ priv layer PressedAfter(texts: Vec<str>, end: u64): std.sys.Signals needs { std.
 
 /// A node at an address of its own, since a table takes one node for each network. It shares `torrent`, if
 /// there is one, and runs until `over`. `door` gets its port, or 1 if there is no session.
-priv fn node(address: str, bootstrap: str, torrent: Option<btorrent.AddTorrent>, door: std.sync.Atomic<u32>, over: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
+priv fn node(address: str, bootstrap: str, torrent: Option<btorrent.AddTorrent>, door: std.sync.Atomic<u32>, over: std.sync.Atomic<bool>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
     let ran = try {
         let settings = btorrent.Settings { ..settings(.Here { port: 0 }, 0) }
         settings.listen_interfaces = "$address:0"
@@ -45,7 +45,7 @@ priv fn opened(door: std.sync.Atomic<u32>) -> u32 needs { std.sys.Clock } {
 
 /// Runs a program for each of `runs` in one folder, beside a node that knows another with the film, until it
 /// has printed `until` or ends. Then come the names of the torrents that were saved. The folder has a key and the state of an earlier run, which names the first node.
-priv fn in_dht(torrent: str, runs: Vec<Vec<str>>, until: Vec<str>) -> Vec<Fetched> needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, btorrent.Fault } {
+priv fn in_dht(torrent: str, runs: Vec<Vec<str>>, until: Vec<str>) -> Vec<Fetched> needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, btorrent.Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-dht")?
     defer std.r#test.TempDir.close_quiet(move to)
     let film = btorrent.AddTorrent.from_torrent(std.sys.Fs.read("$GIVEN/$torrent.torrent")?, std.sys.Fs.resolve("$GIVEN/whole")?)?
@@ -101,7 +101,7 @@ priv fn seen(f: Fetched) -> Vec<str> {
 }
 
 test "dht_put puts and gets values as libtorrent's does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         // The key and the hash are those libtorrent's prints.
         let key = "8f1543a1c4eb3b61652685597ecf7b32f43fdb57367de144d99324f0c8aaeb09"
         let hash = "e28910ea0adb94dd45ced75fbff3e135c01bc437"
@@ -127,7 +127,7 @@ test "dht_put puts and gets values as libtorrent's does" {
 }
 
 test "dht_sample prints the hashes that nodes know until Ctrl+C" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let all = in_dht("film", [["dht_sample"]], ["$FILM_HASH\n", "$FILM_HASH_V2\n"])?
         assert all.len() == 1 && all[0].code == 0 && all[0].err == ""
         let out = all[0].out
@@ -136,7 +136,7 @@ test "dht_sample prints the hashes that nodes know until Ctrl+C" {
 }
 
 test "dht_scrape saves the torrents that nodes know until Ctrl+C" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let all = in_dht("film-v1", [["dht_scrape"]], ["saved torrent: "])?
         assert all.len() == 2 && all[0].code == 0 && all[0].err == ""
         let out = all[0].out
@@ -147,7 +147,7 @@ test "dht_scrape saves the torrents that nodes know until Ctrl+C" {
 }
 
 test "session_log_alerts prints the log until there is enough" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { std.os.Libc, std.sys.Stdio.Capture } {
         assert btorrent.tools.session_log_alerts.run(.Here { port: 0 }, 5) == 0
         let lines = std.text.split(std.sys.Stdio.Capture.stdout_text() ?? "", "\n")
         assert lines.len() > 7 && lines[0] == "press Ctrl+C, kill the process or wait for 1000 alerts" && lines[1] == "log_alert - start session"

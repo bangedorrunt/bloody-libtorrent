@@ -2,7 +2,7 @@
 namespace btorrent
 
 test "a program hears of every address a torrent is told of, and whether it was new" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(quiet())?
         defer lanes.close()
         scope {
@@ -38,7 +38,7 @@ test "a program hears of every address a torrent is told of, and whether it was 
 }
 
 test "a peer that was added by hand says where it is from" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let door = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move door)
         let at = std.sys.SocketAddr.localhost(std.sys.Net.local_port(door)?)
@@ -58,7 +58,7 @@ test "a peer that was added by hand says where it is from" {
 }
 
 /// A seed of a hybrid torrent calls a session that only has the v2 hash. Whether that one gets the files.
-priv fn calls_v2(hints: btorrent.policy.Hints) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn calls_v2(hints: btorrent.policy.Hints) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-v2")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-v2")?
@@ -77,7 +77,7 @@ priv fn calls_v2(hints: btorrent.policy.Hints) -> bool needs { std.sys.Net, std.
     }
 }
 
-priv fn called_by(mut seed: Session, t: TorrentId, move p: AddTorrent, hints: btorrent.policy.Hints) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn called_by(mut seed: Session, t: TorrentId, move p: AddTorrent, hints: btorrent.policy.Hints) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let (leech, lanes) = start(quiet())?
     defer lanes.close()
     scope {
@@ -97,7 +97,7 @@ priv fn called_by(mut seed: Session, t: TorrentId, move p: AddTorrent, hints: bt
 }
 
 test "a peer from the v2 swarm of a hybrid torrent is greeted with the v2 hash" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert calls_v2(btorrent.policy.Hints { v2: true })?
         // It does not know the v1 hash yet.
         assert !calls_v2(btorrent.policy.Hints {})?
@@ -105,7 +105,7 @@ test "a peer from the v2 swarm of a hybrid torrent is greeted with the v2 hash" 
 }
 
 test "a peer is turned away when too many wait for their torrent to be checked" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-early")?
         defer std.r#test.TempDir.close_quiet(move from)
         let (s, lanes) = start(quiet())?

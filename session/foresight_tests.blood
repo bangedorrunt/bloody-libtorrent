@@ -6,7 +6,7 @@ priv struct Heard { early: bool = false, served_early: bool = false, answered: b
 
 /// A seed sends some blocks, then the first of the two blocks of one more piece. A listener asks for that piece
 /// as soon as it hears of it. Half a second later the second block comes, with wrong bytes if `lies`.
-priv fn foreseen(ahead: i64, lies: bool) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn foreseen(ahead: i64, lies: bool) -> Heard needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-foresight")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, dir.path())?
@@ -102,7 +102,7 @@ priv fn foreseen(ahead: i64, lies: bool) -> Heard needs { std.sys.Net, std.sys.P
 }
 
 test "a piece that is nearly here is announced, and its requests wait for it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert foreseen(60_000, false)? == Heard { early: true, answered: true }
         assert foreseen(60_000, true)? == Heard { early: true, refused: true, taken_back: true }
         assert foreseen(0, false)? == Heard { answered: true }

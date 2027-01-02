@@ -78,7 +78,7 @@ priv fn relay(mut all: Vec<Caller>, i: u64, message: [u8], desk: Desk, now: u64)
 }
 
 /// Runs the tracker until `over`.
-priv fn run_tracker(door: std.os.Fd, desk: Desk) needs { std.sys.Net, std.sys.Clock } {
+priv fn run_tracker(door: std.os.Fd, desk: Desk) needs { std.os.Libc, std.sys.Net, std.sys.Clock } {
     let all: Vec<Caller> = []
     let pause = std.sync.WaitFlag.new()
     while !desk.over.load(.Acquire) {
@@ -141,7 +141,7 @@ priv struct RtcMeeting { done: bool, right: bool, rtc: u32, others: u32, said: V
 priv struct RtcCase { magnet: bool = false, lanes: u32 = 1, timeout: i64 = 120, hold: u64 = 0, patience: u64 = 15_000_000_000, reroute: bool = false, club: bool = false }
 
 /// Downloads a torrent of 9 pieces from another session over WebRTC.
-priv fn meet_over_rtc(c: RtcCase) -> RtcMeeting needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn meet_over_rtc(c: RtcCase) -> RtcMeeting needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -206,7 +206,7 @@ priv fn meet_over_rtc(c: RtcCase) -> RtcMeeting needs { std.sys.Net, std.sys.Pol
     m
 }
 
-priv fn download_over_rtc(mut seed: Session, mut leech: Session, p: AddTorrent, q: AddTorrent, c: RtcCase, desk: Desk, info: [u8], ways: std.sync.Shared<std.sync.Mutex<Vec<std.sys.SocketAddr>>>, mut m: RtcMeeting) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
+priv fn download_over_rtc(mut seed: Session, mut leech: Session, p: AddTorrent, q: AddTorrent, c: RtcCase, desk: Desk, info: [u8], ways: std.sync.Shared<std.sync.Mutex<Vec<std.sys.SocketAddr>>>, mut m: RtcMeeting) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
     let up = seed.add(p.clone())?.torrent
     let down = leech.add(q.clone())?.torrent
     if c.reroute { leech.set_limits(down, 20_000, 0)? }
@@ -235,7 +235,7 @@ priv fn download_over_rtc(mut seed: Session, mut leech: Session, p: AddTorrent, 
 }
 
 /// Gives a session with a WebRTC peer a proxy that nobody runs. Answers what it still does without it.
-priv fn reroute(mut seed: Session, mut leech: Session, down: TorrentId, desk: Desk, ways: std.sync.Shared<std.sync.Mutex<Vec<std.sys.SocketAddr>>>) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
+priv fn reroute(mut seed: Session, mut leech: Session, down: TorrentId, desk: Desk, ways: std.sync.Shared<std.sync.Mutex<Vec<std.sys.SocketAddr>>>) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
     let set = leech.settings()
     set.proxy_type = .Socks5
     set.proxy_hostname = "127.0.0.1"
@@ -278,7 +278,7 @@ priv fn RtcMeeting.note(mut m: RtcMeeting, a: Alert) {
 }
 
 test "two sessions meet through a WebSocket tracker and one downloads from the other over WebRTC" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let m = meet_over_rtc(RtcCase {})?
         assert m.done && m.right && m.rtc == 2 && m.others == 0
         assert m.seen == [Transport.Rtc]
@@ -286,7 +286,7 @@ test "two sessions meet through a WebSocket tracker and one downloads from the o
 }
 
 test "a proxy ends WebRTC that already runs, and nothing goes past it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let m = meet_over_rtc(RtcCase { reroute: true })?
         assert m.seen == [Transport.Rtc]
         assert m.left == ""
@@ -294,7 +294,7 @@ test "a proxy ends WebRTC that already runs, and nothing goes past it" {
 }
 
 test "a magnet link gets its metadata and its data over WebRTC, whatever the number of lanes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for lanes in [1u32, 3] {
             let m = meet_over_rtc(RtcCase { magnet: true, lanes })?
             assert m.done && m.right && m.rtc == 2 && m.others == 0
@@ -304,7 +304,7 @@ test "a magnet link gets its metadata and its data over WebRTC, whatever the num
 }
 
 test "an answer that comes after webtorrent_connection_timeout connects nobody" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let late = meet_over_rtc(RtcCase { timeout: 1, hold: 2_000_000_000, patience: 4_000_000_000 })?
         assert late.said.contains("answer") && !late.done && late.rtc == 0 && late.others == 0
         let slow = meet_over_rtc(RtcCase { hold: 2_000_000_000 })?
@@ -314,7 +314,7 @@ test "an answer that comes after webtorrent_connection_timeout connects nobody" 
 
 /// Announces a seed to the tracker for `time`. Answers what the tracker was told, and the status's tracker
 /// with whether it is the right one.
-priv fn announce_over_ws(settings: Settings, interval: u32, time: u64) -> (Vec<str>, bool, Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn announce_over_ws(settings: Settings, interval: u32, time: u64) -> (Vec<str>, bool, Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let door = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move door)
     std.sys.Net.set_nonblocking(door, true)?
@@ -349,7 +349,7 @@ priv fn announce_over_ws(settings: Settings, interval: u32, time: u64) -> (Vec<s
 }
 
 test "websocket_tracker: a WebSocket tracker answers and becomes the current one" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, known, alerts) = announce_over_ws(Settings { announce_to_all_trackers: true, max_webtorrent_offers: 3 }, 120, 3_000_000_000)?
         assert said == ["announce 3"]
         assert known && alerts.contains("tracker_reply")
@@ -357,7 +357,7 @@ test "websocket_tracker: a WebSocket tracker answers and becomes the current one
 }
 
 test "min_websocket_announce_interval holds announces back that a tracker wants sooner" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (often, _, _) = announce_over_ws(Settings { min_websocket_announce_interval: 2, min_announce_interval: 1 }, 1, 6_000_000_000)?
         let (seldom, _, _) = announce_over_ws(Settings { min_announce_interval: 1 }, 1, 6_000_000_000)?
         assert often.len() >= 2 && often.len() <= 4

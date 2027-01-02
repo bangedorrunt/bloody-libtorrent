@@ -3,7 +3,7 @@ namespace btorrent
 
 /// The alerts a session posts for a peer that sends `bytes` and hangs up if `leaves`, with their fields and
 /// the first byte of the peer's id.
-priv fn ending(hash: Sha1Hash, bytes: [u8], leaves: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn ending(hash: Sha1Hash, bytes: [u8], leaves: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let out: Vec<str> = []
     let settings = direct()
     settings.in_enc_policy = .Disabled
@@ -43,7 +43,7 @@ priv fn ending(hash: Sha1Hash, bytes: [u8], leaves: bool) -> Vec<str> needs { st
 
 // What libtorrent 2.1.2 posted for the same eight peers.
 test "a session tells how each connection ends, as libtorrent does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let ours = Sha1Hash { bytes: [1; 20] }
         let (nobody, somebody) = (0u8, 97u8)
         let none: Vec<u8> = []
@@ -71,7 +71,7 @@ test "a session tells how each connection ends, as libtorrent does" {
 }
 
 /// What a torrent says of itself, from being added until its files were checked once more.
-priv fn diary(mask: i64) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn diary(mask: i64) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = sample_torrent(dir.path(), .V1)?
@@ -108,7 +108,7 @@ priv fn diary(mask: i64) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.
 }
 
 test "a torrent tells what it does, when asked to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let said = diary(-1)?
         assert said[0].starts_with("creating torrent: t flags: apply-ip-filter ")
         let missing: Vec<str> = []

@@ -366,7 +366,7 @@ priv fn Asked.gen_test_torrents(a: Asked) needs { std.sys.Fs, std.sys.Stdio, std
     }
 }
 
-priv fn Asked.connect(a: Asked, mode: btorrent.tools.tester.Mode) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { Quit } {
+priv fn Asked.connect(a: Asked, mode: btorrent.tools.tester.Mode) needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } fails { Quit } {
     let ip = try { std.sys.Ipv4Addr.parse(a.host)? } catch { _ => fail Quit { code: 1, why: "ERROR RESOLVING ${a.host}: Invalid argument\n" } }
     let t = try { btorrent.tools.load_torrent(a.torrent, btorrent.TorrentLimits {})? } catch { e => fail uncaught(e) }
     let .Some(m) = t.metainfo else { return }
@@ -412,7 +412,7 @@ priv fn report(c: btorrent.tools.tester.Count, t: btorrent.tools.tester.Tally, t
     btorrent.tools.say("hash-requests: sent=${c.asked}   hashes: sent=${c.hashes_sent} received=${c.hashes_received}\nhash-rejects:  sent=${c.refusals} received=${c.refused}\n")
 }
 
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } {
     if args.len() < 2 {
         btorrent.tools.warn("$USAGE\n")
         return 1
@@ -436,4 +436,4 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     } }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

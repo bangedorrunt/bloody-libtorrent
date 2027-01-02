@@ -92,7 +92,7 @@ priv fn visit(mut rng: std.rand.Rng, whole: Vec<bool>, mut theirs: Map<str, Vec<
 }
 
 /// One run of the program, which does this and that until it ends. The last ones load everything. Answers what was wrong.
-priv fn run_of(mut rng: std.rand.Rng, mut saved: Saved, left: Shared<Atomic<u64>>, mode: btorrent.StorageMode, last: bool, data: [u8], visited: bool, mut theirs: Map<str, Vec<u8>>, mut clock: i64) -> str needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Failure } {
+priv fn run_of(mut rng: std.rand.Rng, mut saved: Saved, left: Shared<Atomic<u64>>, mode: btorrent.StorageMode, last: bool, data: [u8], visited: bool, mut theirs: Map<str, Vec<u8>>, mut clock: i64) -> str needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } fails { Failure } {
     let l = layout_of(LIFE_PIECE.to_u32(), LIFE_FILES)
     let m = torrent_of(l.clone(), data)
     let disk = Disk.new(btorrent.Settings {})
@@ -148,7 +148,7 @@ priv fn run_of(mut rng: std.rand.Rng, mut saved: Saved, left: Shared<Atomic<u64>
 }
 
 /// The pieces that count and are wrong.
-priv fn wrong_of(s: Store, data: [u8]) -> Vec<u32> needs { std.sys.Fs, btorrent.device.Device } {
+priv fn wrong_of(s: Store, data: [u8]) -> Vec<u32> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let out: Vec<u32> = []
     for p in 0..s.layout.pieces() {
         let got = std.bytes.Bytes.new()
@@ -182,7 +182,7 @@ priv fn settle_down() needs { std.sys.Fs } fails { std.sys.IoError } {
 
 /// Answers what went wrong in a life. So little can be left of a file after a power cut that nobody can tell whose it is. Then a
 /// person asks for a recheck at the next start.
-priv fn life_of(life: Life, seed: u64) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sim.Disk } fails { Failure, std.sys.IoError } {
+priv fn life_of(life: Life, seed: u64) -> str needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sim.Disk } fails { Failure, std.sys.IoError } {
     let rng = std.rand.seeded(seed)
     let data = sample(218_000, 3)
     let mode: btorrent.StorageMode = if rng.below(4) == 0 { .Allocate } else { .Sparse }
@@ -242,7 +242,7 @@ priv fn data_after(fd: std.os.Fd, offset: u64) -> Option<(u64, u64)> needs { std
     if from is .Some(f) { .Some((offset + f, offset + if zeros >= 16 { end } else { all.len })) } else { .None }
 }
 
-priv fn lives_of(life: Life, count: u64) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks } {
+priv fn lives_of(life: Life, count: u64) -> Vec<str> needs { std.os.Libc, std.sys.Host, std.tasks.Tasks } {
     let out: Vec<str> = []
     for seed in 0..count {
         let said: Option<str> = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { if life == .Holed { provide { Holes } { try life_of(life, seed) } } else { try life_of(life, seed) } }
@@ -252,17 +252,17 @@ priv fn lives_of(life: Life, count: u64) -> Vec<str> needs { std.sys.Host, std.t
 }
 
 test "a torrent that is killed again and again knows its own files, and counts no wrong piece" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Alone, 60) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Alone, 60) == [] }
 }
 
 test "whatever somebody puts in the place of a torrent's files stays as it is, however often it is killed" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Visited, 100) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Visited, 100) == [] }
 }
 
 test "a torrent whose power went counts no wrong piece, and comes to an end" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Unplugged, 60) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Unplugged, 60) == [] }
 }
 
 test "a torrent whose power went knows by the holes in its files what it lost, also after a clean end" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Holed, 60) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } { assert lives_of(.Holed, 60) == [] }
 }

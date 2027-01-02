@@ -19,7 +19,7 @@ fn Stream.owns(l: Stream, token: std.sys.Token) -> bool { l.fd >= 0 && l.token =
 
 /// Connects to `to` from the address `from` of ours, if that is a certain one of the same kind, and only by the
 /// `outgoing_interfaces` in the settings. `token` has to be new each time.
-fn Stream.dial(mut l: Stream, to: std.sys.SocketAddr, from: std.sys.IpAddr, s: btorrent.Settings, token: std.sys.Token, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } fails { std.sys.IoError } {
+fn Stream.dial(mut l: Stream, to: std.sys.SocketAddr, from: std.sys.IpAddr, s: btorrent.Settings, token: std.sys.Token, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } fails { std.sys.IoError } {
     l.hang_up(mut poller)
     let certain = from != std.sys.SocketAddr.unspecified(0).ip() && from != std.sys.SocketAddr.unspecified_v6(0).ip()
     let exits = btorrent.carrier.Exits { names: btorrent.carrier.Exits.of(s).names }
@@ -39,7 +39,7 @@ fn Stream.dial(mut l: Stream, to: std.sys.SocketAddr, from: std.sys.IpAddr, s: b
 }
 
 /// Starts to connect by whatever way the system takes.
-priv fn straight(to: std.sys.SocketAddr, from: Option<std.sys.IpAddr>) -> i32 needs { std.sys.Net } fails { std.sys.IoError } {
+priv fn straight(to: std.sys.SocketAddr, from: Option<std.sys.IpAddr>) -> i32 needs { std.os.Libc, std.sys.Net } fails { std.sys.IoError } {
     let raw = std.os.into_raw(std.sys.Net.socket(to.ip().family(), .Stream)?)
     let own = std.os.from_raw(raw)
     let began: Result<(), std.sys.IoError> = try {
@@ -55,7 +55,7 @@ priv fn straight(to: std.sys.SocketAddr, from: Option<std.sys.IpAddr>) -> i32 ne
     raw
 }
 
-fn Stream.hang_up(mut l: Stream, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+fn Stream.hang_up(mut l: Stream, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if l.fd >= 0 {
         let _ = try { std.sys.Poll.deregister(mut poller, l.fd)? } catch { _ => () }
         std.sys.Net.close_quiet(std.os.from_raw(l.fd))
@@ -66,13 +66,13 @@ fn Stream.hang_up(mut l: Stream, mut poller: std.sys.Poller) needs { std.sys.Net
     l.sent = 0
 }
 
-fn Stream.say(mut l: Stream, bytes: [u8], mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+fn Stream.say(mut l: Stream, bytes: [u8], mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     l.out.push_bytes(bytes)
     l.push(mut poller)?
 }
 
 /// Sends what waits. These are a few short lines, so there is hardly ever a rest.
-priv fn Stream.push(mut l: Stream, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+priv fn Stream.push(mut l: Stream, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     if l.fd < 0 || l.connecting { return }
     while l.sent < l.out.len() {
         let own = std.os.from_raw(l.fd)
@@ -97,7 +97,7 @@ priv fn Stream.push(mut l: Stream, mut poller: std.sys.Poller) needs { std.sys.N
 }
 
 /// Takes an event that it `owns`. Fails when the connection is over.
-fn Stream.ready(mut l: Stream, mut poller: std.sys.Poller) -> StreamNews needs { std.sys.Net, std.sys.Poll } fails { btorrent.Fault } {
+fn Stream.ready(mut l: Stream, mut poller: std.sys.Poller) -> StreamNews needs { std.os.Libc, std.sys.Net, std.sys.Poll } fails { btorrent.Fault } {
     let news: Result<StreamNews, std.sys.IoError> = try {
         if l.connecting {
             let own = std.os.from_raw(l.fd)
@@ -119,7 +119,7 @@ fn Stream.ready(mut l: Stream, mut poller: std.sys.Poller) -> StreamNews needs {
 }
 
 /// Reads once. Nothing at all means that the other side hung up.
-priv fn Stream.hear(l: Stream) -> StreamNews needs { std.sys.Net } fails { std.sys.IoError } {
+priv fn Stream.hear(l: Stream) -> StreamNews needs { std.os.Libc, std.sys.Net } fails { std.sys.IoError } {
     let input = std.bytes.Bytes.new()
     let own = std.os.from_raw(l.fd)
     let got: Result<u64, std.sys.IoError> = try { std.sys.Net.recv_upto(own, mut input, 4096)? }

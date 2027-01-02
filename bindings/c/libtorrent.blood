@@ -596,7 +596,7 @@ fn torrent_setting(s: btorrent.TorrentStatus, tag: i64) -> i64 {
 
 priv fn some_limit(n: i64) -> Option<u32> { if n <= 0 || n >= NO_LIMIT { .None } else { .Some(n.to_u32()) } }
 
-fn set_torrent(mut s: btorrent.Session, id: btorrent.TorrentId, mut r: Reader) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll } fails { Malformed, btorrent.Error } {
+fn set_torrent(mut s: btorrent.Session, id: btorrent.TorrentId, mut r: Reader) needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll } fails { Malformed, btorrent.Error } {
     let now = s.status(id)?
     let flags: Option<u64> = .None
     let mask: u64 = std.u64.MAX

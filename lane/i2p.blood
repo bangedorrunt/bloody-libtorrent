@@ -9,7 +9,7 @@ priv const KNOCK_MOST: u64 = 60_000_000_000
 fn nowhere() -> std.sys.SocketAddr { std.sys.SocketAddr.unspecified(0) }
 
 /// Takes another way to I2P. Peers know us by our destination there, so whoever knows the old one has to go.
-fn Lane.join_i2p(mut l: Lane, router: Option<(std.sys.SocketAddr, str)>, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+fn Lane.join_i2p(mut l: Lane, router: Option<(std.sys.SocketAddr, str)>, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     l.router = .None
     for slot in 0..l.conns.len() { if l.conns[slot].live && l.conns[slot].transport == .I2p { l.close(slot, btorrent.Fault.of(.NoI2pRouter), .Bittorrent, held, mut poller) } }
     l.knock_at = .None
@@ -20,7 +20,7 @@ fn Lane.join_i2p(mut l: Lane, router: Option<(std.sys.SocketAddr, str)>, held: V
 }
 
 /// Asks the bridge for the next peer that connects to us.
-fn Lane.await_i2p(mut l: Lane, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+fn Lane.await_i2p(mut l: Lane, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     l.knock_at = .None
     if l.index != 0 { return }
     let .Some((at, session)) = l.router.clone() else { return }
@@ -31,7 +31,7 @@ fn Lane.await_i2p(mut l: Lane, mut poller: std.sys.Poller) needs { std.sys.Net, 
 }
 
 /// Waits for peers again, once a pause is over.
-fn Lane.knock_again(mut l: Lane, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } { if l.knock_at is .Some(at) && l.b.now >= at { l.await_i2p(mut poller) } }
+fn Lane.knock_again(mut l: Lane, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } { if l.knock_at is .Some(at) && l.b.now >= at { l.await_i2p(mut poller) } }
 
 /// No peer came, and none can until lane 0 asks again. That is never at once, or a bridge that refuses would
 /// be asked all the time.
@@ -46,7 +46,7 @@ fn Lane.knock_later(mut l: Lane, fault: btorrent.Fault) {
 /// Whether the bridge has only to name a peer, which may take for ever.
 fn Lane.awaits_i2p(l: Lane, slot: u64) -> bool { l.conns[slot].sam.len() > 0 && l.conns[slot].sam[0].is_waiting() }
 
-fn Lane.connect_i2p(mut l: Lane, peer: Peer, torrent: btorrent.TorrentId, destination: str, encrypt: bool, patience: u64, v2: bool, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+fn Lane.connect_i2p(mut l: Lane, peer: Peer, torrent: btorrent.TorrentId, destination: str, encrypt: bool, patience: u64, v2: bool, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     let slot = l.place(peer, nowhere(), .I2p, true)
     l.conns[slot].torrent = .Some(torrent)
     l.conns[slot].encrypt = encrypt
@@ -68,7 +68,7 @@ fn Lane.connect_i2p(mut l: Lane, peer: Peer, torrent: btorrent.TorrentId, destin
 }
 
 /// The bridge took the connection, and hears what we want of it.
-fn Lane.ask_i2p(mut l: Lane, slot: u64) -> bool needs { btorrent.device.Device } {
+fn Lane.ask_i2p(mut l: Lane, slot: u64) -> bool needs { std.os.Libc, btorrent.device.Device } {
     l.conns[slot].phase = .Tunneling
     if !l.conns[slot].p.outgoing {
         // Nothing is said until a peer comes, so this is how the end of the bridge is noticed.
@@ -80,7 +80,7 @@ fn Lane.ask_i2p(mut l: Lane, slot: u64) -> bool needs { btorrent.device.Device }
 }
 
 /// Takes what the bridge says, until the peer is at the other end. From then on it is a connection like others.
-fn Lane.dig_i2p(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, input: [u8], mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+fn Lane.dig_i2p(mut l: Lane, slot: u64, held: Vec<Held>, homes: Homes, input: [u8], mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let plain = std.bytes.Bytes.new()
     let step = try { l.conns[slot].sam[0].feed(input, mut l.conns[slot].out, mut plain)? }
     match step {

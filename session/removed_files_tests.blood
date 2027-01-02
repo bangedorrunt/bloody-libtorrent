@@ -24,7 +24,7 @@ priv enum Removal {
 }
 
 /// Lets both sessions work until `done` or for `time`, and adds the names of the second one's alerts to `said`.
-priv fn work_both(mut seed: Session, mut leech: Session, time: u64, done: str, mut said: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn work_both(mut seed: Session, mut leech: Session, time: u64, done: str, mut said: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end {
         let _ = seed.wait_alerts(1_000_000)?
@@ -36,7 +36,7 @@ priv fn work_both(mut seed: Session, mut leech: Session, time: u64, done: str, m
 
 /// Downloads two files that share a piece while one is removed. Answers which errors came, how often it was finished, and
 /// what became of the files.
-priv fn removed(when: Removal) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn removed(when: Removal) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-removed-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-removed")?
@@ -119,17 +119,17 @@ priv fn removed(when: Removal) -> str needs { std.sys.Net, std.sys.Poll, std.sys
 }
 
 test "a file that is removed while it is downloaded is an error, and comes again once the torrent is resumed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for when in [Removal.Loading, .Paused] { assert (when, removed(when)?) == (when, "errors 1, finished 1, State.Seeding, one right, two right") }
     }
 }
 
 test "a half finished file that is skipped and then removed is no error, and comes whole once it is wanted again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert removed(.Skipped)? == "errors 0, finished 2, State.Seeding, one right, two right" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert removed(.Skipped)? == "errors 0, finished 2, State.Seeding, one right, two right" }
 }
 
 test "a finished file that is removed before the next one is wanted is no error" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (when, ends) in [(Removal.Watched, "State.Seeding, one gone"), (.WatchedBoth, "State.Seeding, one gone"), (.Restarted, "State.Finished, one gone"), (.RestartedBoth, "State.Seeding, one right"), (.Meanwhile, "State.Seeding, one gone")] {
             assert (when, removed(when)?) == (when, "errors 0, finished 2, $ends, two right")
         }
@@ -137,7 +137,7 @@ test "a finished file that is removed before the next one is wanted is no error"
 }
 
 /// Like [[work_both]], with a second peer.
-priv fn work_all(mut seed: Session, mut more: Session, mut leech: Session, time: u64, done: str, mut said: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn work_all(mut seed: Session, mut more: Session, mut leech: Session, time: u64, done: str, mut said: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end && !said.contains(done) {
         work_both(mut seed, mut leech, 1_000_000, done, mut said)?
@@ -156,7 +156,7 @@ priv enum Incoming {
 
 /// Loads two files from one slow peer or from two, skips the first one half loaded and removes it. Answers what kept the
 /// second from coming at once.
-priv fn goes_on(peers: u32, what: Incoming) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn goes_on(peers: u32, what: Incoming) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-stays-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-stays")?
@@ -224,5 +224,5 @@ priv fn goes_on(peers: u32, what: Incoming) -> str needs { std.sys.Net, std.sys.
 }
 
 test "two peers stay when a skipped file is removed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Incoming.Alone, .Among] { assert (what, goes_on(2, what)?) == (what, "") } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Incoming.Alone, .Among] { assert (what, goes_on(2, what)?) == (what, "") } }
 }

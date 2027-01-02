@@ -89,7 +89,7 @@ priv fn add_stats(mut sums: Vec<i64>, posted: Vec<Posted>) {
 }
 
 /// Lets both sessions run until `ready` likes the status of the first one's torrent, or for 5 seconds.
-priv fn watch(mut a: Session, mut b: Session, id: TorrentId, mut sums: Vec<i64>, ready: |TorrentStatus| -> bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn watch(mut a: Session, mut b: Session, id: TorrentId, mut sums: Vec<i64>, ready: |TorrentStatus| -> bool) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 5_000_000_000
     while std.sys.Clock.now() < end {
         if ready(a.status(id)?) { return true }
@@ -100,7 +100,7 @@ priv fn watch(mut a: Session, mut b: Session, id: TorrentId, mut sums: Vec<i64>,
 }
 
 test "a status follows a download from one session to another" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -176,7 +176,7 @@ test "a status follows a download from one session to another" {
 }
 
 test "a status tells how far the check of the files is" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // A check drops what it read from the system's cache, so on a disk each link would be read anew.
         let dir = if std.sys.Fs.exists("/dev/shm")? { std.r#test.TempDir.new_in("/dev/shm", "btorrent-check")? } else { std.r#test.TempDir.with_prefix("btorrent-check")? }
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -287,7 +287,7 @@ priv fn is_meant(name: str, key: str) -> bool {
 }
 
 test "a torrent's status is what libtorrent says about the same torrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let all = codec.repair(std.sys.Fs.read("session/testdata/status/expected.txt")?)
         let wrong: u64 = 0
         let names: Vec<str> = []

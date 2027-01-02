@@ -7,7 +7,7 @@ priv fn long() -> Sha256Hash { Sha256Hash.read("xb".repeat(16)) ?? Sha256Hash.ze
 priv fn bare(hash: InfoHash) -> AddTorrent { AddTorrent { info_hash: .Some(hash), save_path: "/tmp" } }
 
 test "a session finds its torrents by either hash, in the order they came" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -42,7 +42,7 @@ test "a session finds its torrents by either hash, in the order they came" {
 }
 
 test "a hybrid torrent is the same as its v1 and its v2 half" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -79,7 +79,7 @@ test "a hybrid torrent is the same as its v1 and its v2 half" {
 
 /// Tries one switch: given when the torrent is added, turned on later, and turned off later. Without
 /// `set`, turning it on later does nothing, as for libtorrent's seed mode.
-priv fn try_switch(mut s: Session, name: str, unset: bool, set: bool, get: |TorrentFlags| -> bool, put: |mut TorrentFlags, bool| -> ()) needs { std.sys.Clock, std.sys.Fs } fails { Error, Fault } {
+priv fn try_switch(mut s: Session, name: str, unset: bool, set: bool, get: |TorrentFlags| -> bool, put: |mut TorrentFlags, bool| -> ()) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } fails { Error, Fault } {
     let given = AddTorrent.from_torrent(std.sys.Fs.read("codec/testdata/base.torrent") catch { _ => fail Error.no_metadata() }, "/tmp/btorrent-switches")?
     for (first, later) in [(true, true), (true, false), (false, true)] {
         if first == later && !unset { continue }
@@ -96,7 +96,7 @@ priv fn try_switch(mut s: Session, name: str, unset: bool, set: bool, get: |Torr
 }
 
 test "every switch can be given, turned on and turned off" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -128,7 +128,7 @@ test "every switch can be given, turned on and turned off" {
 }
 
 test "adding a torrent twice answers with the first, or with an error when asked to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -180,7 +180,7 @@ test "a torrent file is read from disk up to its limit" {
 priv fn good_torrents() -> Vec<str> { ["base", "empty_path", "parent_path", "hidden_parent_path", "single_multi_file", "slash_path", "slash_path2", "slash_path3", "backslash_path", "long_name", "duplicate_files", "pad_file", "creation_date", "no_creation_date", "url_seed", "url_seed_multi_single_file", "empty_path_multi", "invalid_name2", "invalid_name3", "symlink1", "symlink2", "unordered", "symlink_zero_size", "pad_file_no_path", "large", "absolute_filename", "invalid_filename", "invalid_filename2", "invalid_directory_name", "overlapping_symlinks", "v2", "v2_multipiece_file", "v2_only", "v2_invalid_filename", "v2_multiple_files", "v2_symlinks", "v2_hybrid", "empty-files-1", "empty-files-2", "empty-files-3", "empty-files-4", "empty-files-5", "similar", "collection", "collection2", "similar2", "dht_nodes"] }
 
 test "a torrent file comes out of a session as it went in" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -201,7 +201,7 @@ test "a torrent file comes out of a session as it went in" {
 }
 
 test "metadata from a peer gives files the names a torrent file gives them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -239,7 +239,7 @@ test "an encrypted handshake names a torrent without showing its hash" {
 }
 
 test "metadata can be handed to a torrent that has none, when its hash names it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for name in ["base", "v2_only", "v2_hybrid"] {
             let (s, lanes) = start(local())?
             defer lanes.close()
@@ -271,7 +271,7 @@ test "metadata can be handed to a torrent that has none, when its hash names it"
 }
 
 test "metadata that shows two torrents to be one stops both" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -295,7 +295,7 @@ test "metadata that shows two torrents to be one stops both" {
 }
 
 test "the piece hashes, limits and peers of a torrent can be asked for and changed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -322,7 +322,7 @@ test "the piece hashes, limits and peers of a torrent can be asked for and chang
 }
 
 test "calls for a torrent that was removed fail as libtorrent's do for an invalid handle" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {

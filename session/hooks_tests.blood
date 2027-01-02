@@ -60,7 +60,7 @@ fn Ear.has(e: Ear, id: u8) -> str { yes(e.seen.contains(id)) }
 priv fn yes(on: bool) -> str { if on { "1" } else { "0" } }
 
 /// Runs the session for a while beside the peer. Drops the messages of `drop`, and lets the others count.
-priv fn hook_turn(mut s: Session, fd: std.os.Fd, mut ear: Ear, time: u64, drop: bool, mut said: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
+priv fn hook_turn(mut s: Session, fd: std.os.Fd, mut ear: Ear, time: u64, drop: bool, mut said: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end && !ear.closed {
         for a in s.wait_alerts(2_000_000)? {
@@ -128,7 +128,7 @@ priv fn hook_line(s: Session, t: TorrentId, ear: Ear, kind: str, drop: bool) -> 
 }
 
 /// Plays one scene, and says what the session did as the recording says it.
-priv fn hook_scene(dir: str, kind: str, drop: bool, theirs: str) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn hook_scene(dir: str, kind: str, drop: bool, theirs: str) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let seeds = kind == "request" || kind == "cancel"
     let (p, hash) = hook_torrent(if seeds { .Some("$dir/$kind-$drop") } else { .None })?
     if !seeds { p.save_path = "$dir/none-$kind-$drop" }
@@ -201,7 +201,7 @@ priv fn hook_lines(start: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.
 }
 
 /// What one scene has different from the recording.
-priv fn hook_differs(dir: str, kind: str, drop: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.Malformed } {
+priv fn hook_differs(dir: str, kind: str, drop: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.Malformed } {
     let theirs = hook_lines("$kind drop=${yes(drop)}")?
     if theirs.len() != 1 { return ["$kind is not in the recording"] }
     let ours = hook_scene(dir, kind, drop, theirs[0])?
@@ -214,7 +214,7 @@ priv fn hook_differs(dir: str, kind: str, drop: bool) -> Vec<str> needs { std.sy
 }
 
 /// Plays a scene in a task of its own, and says what went wrong.
-priv fn hook_task(dir: str, whats: Vec<str>, n: u64, on: bool, kept: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
+priv fn hook_task(dir: str, whats: Vec<str>, n: u64, on: bool, kept: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
     let what = whats[n].clone()
     try { if kept { hook_kept_differs(dir, what, on)? } else { hook_differs(dir, what, on)? } } catch {
         btorrent.Error { message, .. } => [message.clone()],
@@ -225,7 +225,7 @@ priv fn hook_task(dir: str, whats: Vec<str>, n: u64, on: bool, kept: bool) -> Ve
 }
 
 /// Plays these scenes side by side, both ways, and says what is different.
-priv fn hook_all(whats: Vec<str>, kept: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns, std.sys.Env } fails { std.sys.IoError } {
+priv fn hook_all(whats: Vec<str>, kept: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns, std.sys.Env } fails { std.sys.IoError } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-hooks")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let base = dir.path().clone()
@@ -245,7 +245,7 @@ priv fn hook_all(whats: Vec<str>, kept: bool) -> Vec<str> needs { std.sys.Net, s
 }
 
 test "a message that the program takes away has the effects it has in libtorrent, and one that it lets through all others" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert hook_all(["choke", "unchoke", "interested", "not_interested", "have", "bitfield", "have_all", "have_none", "dont_have", "suggest", "allowed_fast", "reject", "piece", "request", "cancel", "unknown", "ask"], false)? == []
     }
 }
@@ -259,7 +259,7 @@ priv fn hook_hello(hash: Sha1Hash, name: u8, first: [u8]) -> std.bytes.Bytes {
 }
 
 /// A peer that nothing useful can come of, or that stays silent, and whether its connection lasts.
-priv fn hook_kept(dir: str, what: str, keep: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn hook_kept(dir: str, what: str, keep: bool) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let seeds = what == "both-seed" || what == "choked"
     let (p, hash) = hook_torrent(if seeds { .Some("$dir/$what-$keep") } else { .None })?
     if !seeds { p.save_path = "$dir/none-$what-$keep" }
@@ -307,19 +307,19 @@ priv fn hook_kept(dir: str, what: str, keep: bool) -> str needs { std.sys.Net, s
     if said.len() > 0 { said[0].clone() } else { "open" }
 }
 
-priv fn hook_kept_differs(dir: str, what: str, keep: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.Malformed } {
+priv fn hook_kept_differs(dir: str, what: str, keep: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.Malformed } {
     let ours = "keep=${yes(keep)} $what ${hook_kept(dir, what, keep)?}"
     if hook_lines("$ours asked:")?.len() == 1 { [] } else { [ours] }
 }
 
 test "a connection ends for the reasons libtorrent asks a plugin about, and lasts when the program says so" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert hook_all(["both-seed", "uninteresting", "choked", "silent", "unused"], true)? == []
     }
 }
 
 /// Two peers each send one block of piece 3. Says what the program hears of it, as a plugin hears it.
-priv fn hook_pair(wrong: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn hook_pair(wrong: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-pair")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (p, hash) = hook_torrent(.None)?
@@ -398,7 +398,7 @@ priv fn hook_pair(wrong: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, st
 priv fn name_byte(b: u8) -> str { if b == 'a' { "a" } else if b == 'b' { "b" } else { "?" } }
 
 test "the peers that sent a piece are known when it passes and when it fails, and no answer makes a wrong block pass" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let all = std.sys.Fs.read("session/testdata/hooks.txt")?.into_str()?
         for wrong in [false, true] {
             let title = if wrong { "two peers, one block wrong\n" } else { "two peers, all right\n" }
@@ -409,7 +409,7 @@ test "the peers that sent a piece are known when it passes and when it fails, an
 }
 
 test "keys that the program adds to the handshake go out as those of a libtorrent plugin do" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-keys")?
         defer std.r#test.TempDir.close_quiet(move dir)
         for mode in ["empty", "seed"] {
@@ -447,7 +447,7 @@ test "keys that the program adds to the handshake go out as those of a libtorren
 }
 
 test "a session tells whether a peer has the metadata as libtorrent does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (p, hash) = hook_torrent(.None)?
         let ours: Vec<str> = []
         let theirs = hook_lines("metadata")?
@@ -484,7 +484,7 @@ test "a session tells whether a peer has the metadata as libtorrent does" {
 }
 
 test "a peer that names an unknown torrent is turned away as in libtorrent, or served once the program added it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-stranger")?
         defer std.r#test.TempDir.close_quiet(move dir)
         for knows in [false, true] {
@@ -535,7 +535,7 @@ test "a peer that names an unknown torrent is turned away as in libtorrent, or s
 }
 
 test "a program can keep one peer from being closed for one reason, and for no broken protocol" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (p, hash) = hook_torrent(.None)?
         let settings = direct()
         settings.peer_timeout = 2

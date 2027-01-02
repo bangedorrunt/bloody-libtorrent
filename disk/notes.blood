@@ -289,7 +289,7 @@ priv fn is_absent(e: std.sys.IoError) -> bool {
 priv const MOST_NOTES: u64 = 1 << 30
 
 /// Writes all notes to a new file, which then takes the place of the old one. With `sync` it waits for the disk.
-priv fn notes_write(s: Store, mut n: Notes, sync: bool) needs { std.sys.Fs } {
+priv fn notes_write(s: Store, mut n: Notes, sync: bool) needs { std.os.Libc, std.sys.Fs } {
     n.broken = true
     n.seen = std.perf.now_ns()
     // What the old ones say may not be lost.
@@ -323,15 +323,15 @@ priv fn notes_write(s: Store, mut n: Notes, sync: bool) needs { std.sys.Fs } {
     n.broken = false
 }
 
-priv fn notes_close(mut n: Notes) needs { std.sys.Fs } {
-    if n.raw >= 0 { shut(std.os.from_raw(n.raw)) }
+priv fn notes_close(mut n: Notes) needs { std.os.Libc, std.sys.Fs } {
+    if n.raw != -1 { shut(std.os.from_raw(n.raw)) }
     n.raw = -1
 }
 
 /// Adds entries at the end. A download goes on without notes where they can't be written: see [[tend_notes]].
-priv fn notes_add(s: Store, mut n: Notes, entries: std.bytes.Bytes) needs { std.sys.Fs } {
+priv fn notes_add(s: Store, mut n: Notes, entries: std.bytes.Bytes) needs { std.os.Libc, std.sys.Fs } {
     if n.broken { return }
-    if n.raw < 0 { notes_write(s, mut n, false); return }
+    if n.raw == -1 { notes_write(s, mut n, false); return }
     let fd = std.os.from_raw(n.raw)
     defer forget(move fd)
     // What is there of an entry that was cut short would hide all that comes after.
@@ -341,11 +341,11 @@ priv fn notes_add(s: Store, mut n: Notes, entries: std.bytes.Bytes) needs { std.
 }
 
 /// Writes the notes anew when that failed before, or when somebody removed them.
-priv fn tend_notes(s: Store) needs { std.sys.Fs } { s.notes.with { mut n => notes_tend(s, mut n) } }
+priv fn tend_notes(s: Store) needs { std.os.Libc, std.sys.Fs } { s.notes.with { mut n => notes_tend(s, mut n) } }
 
-priv fn notes_tend(s: Store, mut n: Notes) needs { std.sys.Fs } {
+priv fn notes_tend(s: Store, mut n: Notes) needs { std.os.Libc, std.sys.Fs } {
     let now = std.perf.now_ns()
-    if now < n.seen + LOOK_PAUSE || (n.raw < 0 && !n.broken) { return }
+    if now < n.seen + LOOK_PAUSE || (n.raw == -1 && !n.broken) { return }
     n.seen = now
     if !n.broken {
         let (base, name) = notes_place(s)
@@ -355,7 +355,7 @@ priv fn notes_tend(s: Store, mut n: Notes) needs { std.sys.Fs } {
 }
 
 /// Removes the notes.
-priv fn drop_notes(s: Store) needs { std.sys.Fs } {
+priv fn drop_notes(s: Store) needs { std.os.Libc, std.sys.Fs } {
     s.notes.with { mut n =>
         notes_close(mut n)
         n.stored = .None
@@ -370,14 +370,14 @@ priv fn drop_notes(s: Store) needs { std.sys.Fs } {
 }
 
 /// Notes that the files are closed and nothing is written to them any more.
-priv fn end_notes(s: Store) needs { std.sys.Fs } {
+priv fn end_notes(s: Store) needs { std.os.Libc, std.sys.Fs } {
     s.notes.with { mut n =>
         if n.told && !n.ended {
             n.turn += 1
             n.marked = n.turn
             n.ended = true
             s.closed.store(true, .Relaxed)
-            if n.raw >= 0 {
+            if n.raw != -1 {
                 let b = std.bytes.Bytes.new()
                 put_mark(mut b, n)
                 notes_add(s, mut n, b)

@@ -2,7 +2,7 @@ namespace btorrent
 
 /// Asks for 5,000 bytes of each piece once it may, and waits until the session has sent `total` to this peer.
 /// Answers what the session said of the peer before and after.
-priv fn takes(mut s: Session, t: TorrentId, hash: Sha1Hash, pieces: [u32], total: u64) -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, Error } {
+priv fn takes(mut s: Session, t: TorrentId, hash: Sha1Hash, pieces: [u32], total: u64) -> (u64, u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, Error } {
     let (fd, _) = call_in(s.listen_port(), hash, 7, false)?
     defer std.sys.Net.close_quiet(move fd)
     let out = std.bytes.Bytes.new()
@@ -26,7 +26,7 @@ priv fn takes(mut s: Session, t: TorrentId, hash: Sha1Hash, pieces: [u32], total
 }
 
 test "what a peer took counts on when it comes back, in whole KiB, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-return")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, dir.path())?
@@ -55,7 +55,7 @@ test "what a peer took counts on when it comes back, in whole KiB, as in libtorr
 }
 
 /// What the session says of its one peer's failures, once there is a peer.
-priv fn failures_of(mut s: Session, t: TorrentId, named: bool) -> i64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn failures_of(mut s: Session, t: TorrentId, named: bool) -> i64 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + PATIENCE
     while std.sys.Clock.now() < end {
         let _ = s.wait_alerts(5_000_000)?
@@ -65,7 +65,7 @@ priv fn failures_of(mut s: Session, t: TorrentId, named: bool) -> i64 needs { st
 }
 
 /// A peer shakes hands, sends `last` and is gone. Answers its failures before that.
-priv fn visits(mut s: Session, t: TorrentId, hash: Sha1Hash, last: [u8]) -> i64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Error } {
+priv fn visits(mut s: Session, t: TorrentId, hash: Sha1Hash, last: [u8]) -> i64 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Error } {
     let failures = -1i64
     {
         let (fd, _) = call_in(s.listen_port(), hash, 7, false)?
@@ -81,14 +81,14 @@ priv fn visits(mut s: Session, t: TorrentId, hash: Sha1Hash, last: [u8]) -> i64 
 }
 
 /// Waits until the torrent has no peer.
-priv fn leaves(mut s: Session, t: TorrentId) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn leaves(mut s: Session, t: TorrentId) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + PATIENCE
     while !s.peers(t)?.is_empty() && std.sys.Clock.now() < end { let _ = s.wait_alerts(5_000_000)? }
 }
 
 /// A peer shakes hands, sends `last` and leaves. Then it comes back. Answers its failures before it says its id
 /// again, and after.
-priv fn comes_back_after(last: [u8]) -> (i64, i64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.Malformed } {
+priv fn comes_back_after(last: [u8]) -> (i64, i64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.Malformed } {
     let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, "/tmp/nothing-here")?
     let hash = (p.metainfo.clone() ?? Metainfo.parse([])?).info_hash.best()
     let out = (-1i64, -1i64)
@@ -113,7 +113,7 @@ priv fn comes_back_after(last: [u8]) -> (i64, i64) needs { std.sys.Net, std.sys.
 }
 
 test "breaking the protocol counts as a failure until the peer is back, and hanging up doesn't, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let silent: [u8] = []
         assert comes_back_after(silent)? == (0, 0)
         assert comes_back_after(b"\x00\x00\x00\x02\x00x")? == (1, 0)
@@ -126,7 +126,7 @@ test "breaking the protocol counts as a failure until the peer is back, and hang
 
 /// How many peers a seed counts as asking: before one asks for 1,000 blocks, while it doesn't read, and once it
 /// has read them all.
-priv fn asking() -> Vec<i64> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn asking() -> Vec<i64> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-asking")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = sample_torrent(dir.path(), .V1)?
@@ -165,5 +165,5 @@ priv fn asking() -> Vec<i64> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.
 }
 
 test "a seed counts a peer as asking while its requests wait, as libtorrent does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert asking()? == [0, 1, 0] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert asking()? == [0, 1, 0] }
 }

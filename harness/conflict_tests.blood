@@ -6,7 +6,7 @@ namespace btorrent.harness
 /// seed of it. `step` hears what the session said, until it says that all is done, and
 /// gets what adds a torrent that knows the seed.
 priv fn twice(step: |mut btorrent.Session, Vec<btorrent.Alert>, btorrent.AddTorrent| -> bool) -> bool
-    needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+    needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-conflict")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let made = craft(dir.join("full")?, plain())?
@@ -25,7 +25,7 @@ priv fn twice(step: |mut btorrent.Session, Vec<btorrent.Alert>, btorrent.AddTorr
 }
 
 priv fn leech(mut seed: btorrent.Session, made: Crafted, to: str, step: |mut btorrent.Session, Vec<btorrent.Alert>, btorrent.AddTorrent| -> bool) -> bool
-    needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+    needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     // libtorrent waits out the minute before a peer is tried again.
     let c = plain().config()
     c.settings.min_reconnect_time = 1
@@ -54,7 +54,7 @@ priv fn leech(mut seed: btorrent.Session, made: Crafted, to: str, step: |mut bto
 }
 
 test "one of two torrents that are the same can go on without the other" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (errors, finished, removed, wrong) = (0u32, 0u32, 0u32, false)
         let done = twice({ mut s, new, _bare =>
             for a in new {
@@ -81,7 +81,7 @@ test "one of two torrents that are the same can go on without the other" {
 }
 
 test "two torrents that are the same can be replaced by the one they are" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (errors, finished, removed, conflicts, wrong) = (0u32, 0u32, 0u32, 0u32, false)
         let last: Option<btorrent.TorrentId> = .None
         let done = twice({ mut s, new, bare =>

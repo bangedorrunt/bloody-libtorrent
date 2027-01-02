@@ -32,7 +32,7 @@ priv fn Session.age(mut s: Session, i: u64, passed: u64) {
 }
 
 /// Starts the torrents that may run and don't yet.
-priv fn Session.start_all(mut s: Session) needs { std.sys.Clock, std.sys.Fs } {
+priv fn Session.start_all(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     if s.offline { return }
     for i in 0..s.torrents.len() {
         let f = s.torrents[i].flags
@@ -44,7 +44,7 @@ priv fn Session.start_all(mut s: Session) needs { std.sys.Clock, std.sys.Fs } {
 }
 
 /// Hears what the lanes reported and sends them their next commands.
-fn Session.turn(mut s: Session, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } {
+fn Session.turn(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } {
     s.alerts.clock(now)
     s.run_line(now)
     s.start_all()
@@ -108,7 +108,7 @@ fn Session.is_leaving(s: Session, id: TorrentId) -> bool {
 }
 
 /// Readies the torrent's files, or goes on at once when there is nothing to look at.
-fn Session.start(mut s: Session, i: u64) needs { std.sys.Clock, std.sys.Fs } {
+fn Session.start(mut s: Session, i: u64) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     // The disk could not follow the last file priorities or never heard of them, so the files are opened again with those.
     if s.torrents[i].home && (s.torrents[i].stale || s.torrents[i].late > 0) {
         if s.torrents[i].jobs > 0 { return }
@@ -144,7 +144,7 @@ fn Session.start(mut s: Session, i: u64) needs { std.sys.Clock, std.sys.Fs } {
 /// Gives the torrent to the lanes, unless it is paused.
 ///
 /// `blocks` are those the files have of unfinished pieces, after the files were looked at.
-fn Session.begin(mut s: Session, i: u64, blocks: Option<Vec<PartialPiece>>) needs { std.sys.Clock, std.sys.Fs } {
+fn Session.begin(mut s: Session, i: u64, blocks: Option<Vec<PartialPiece>>) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let torrent = s.torrents[i].id
     // Lanes that are leaving still finish their writes. This comes again once they are gone.
     let busy = blocks is .None && s.is_leaving(torrent)
@@ -177,7 +177,7 @@ fn Session.begin(mut s: Session, i: u64, blocks: Option<Vec<PartialPiece>>) need
 
 /// Stops a torrent that was only to be made ready. It happens in the turn that made it ready, before
 /// any tracker or peer hears of it.
-fn Session.stop_ready(mut s: Session, i: u64) needs { std.sys.Fs } {
+fn Session.stop_ready(mut s: Session, i: u64) needs { std.os.Libc, std.sys.Fs } {
     s.torrents[i].flags.stop_when_ready = false
     s.torrents[i].flags.auto_managed = false
     if s.torrents[i].flags.paused { return }
@@ -190,7 +190,7 @@ fn Session.stop_ready(mut s: Session, i: u64) needs { std.sys.Fs } {
 
 /// The blocks that are in the files, of pieces that are not done. A check finds only whole pieces, so while
 /// one goes on or is to come there are none.
-fn Session.blocks_of(s: Session, i: u64) -> Vec<PartialPiece> needs { std.sys.Fs } {
+fn Session.blocks_of(s: Session, i: u64) -> Vec<PartialPiece> needs { std.os.Libc, std.sys.Fs } {
     let t = s.torrents[i]
     if t.recheck || t.waits is .Some(_) || t.checked is .Some(_) || t.flags.seed_mode { return [] }
     if !t.home { return t.origin.partial_pieces.clone() }
@@ -250,7 +250,7 @@ fn Session.peer_id(s: Session, torrent: TorrentId) -> PeerId {
 }
 
 /// Stops the torrent with an error, until it is resumed.
-fn Session.fail_torrent(mut s: Session, i: u64, fault: Fault, file: Option<ErrorFile>) needs { std.sys.Fs } {
+fn Session.fail_torrent(mut s: Session, i: u64, fault: Fault, file: Option<ErrorFile>) needs { std.os.Libc, std.sys.Fs } {
     // libtorrent's words for what is no file.
     let path: Option<str> = match file {
         .Some(.SslContext) => .Some("SSL Context"),
@@ -277,12 +277,12 @@ fn Session.fail_torrent(mut s: Session, i: u64, fault: Fault, file: Option<Error
 }
 
 /// Takes the torrent back from the lanes. False when they did not have it.
-fn Session.detach(mut s: Session, i: u64, removed: bool) -> bool needs { std.sys.Fs } {
+fn Session.detach(mut s: Session, i: u64, removed: bool) -> bool needs { std.os.Libc, std.sys.Fs } {
     s.withdraw(i, Leaving { torrent: s.torrents[i].id, name: s.torrents[i].name.clone(), hash: s.torrents[i].hash, lanes: 0, removed, delete: .Nothing, quiet: false })
 }
 
 /// Takes the torrent back from the lanes and ends the check of its files. False when nobody had it.
-fn Session.withdraw(mut s: Session, i: u64, l: Leaving) -> bool needs { std.sys.Fs } {
+fn Session.withdraw(mut s: Session, i: u64, l: Leaving) -> bool needs { std.os.Libc, std.sys.Fs } {
     let torrent = l.torrent
     let lanes: u32 = 0
     let stays = s.torrents[i].loading && !l.removed && !l.quiet
@@ -325,7 +325,7 @@ fn Session.withdraw(mut s: Session, i: u64, l: Leaving) -> bool needs { std.sys.
 }
 
 /// A lane or the check of its files let go of the torrent.
-fn Session.let_go(mut s: Session, torrent: TorrentId) needs { std.sys.Fs } {
+fn Session.let_go(mut s: Session, torrent: TorrentId) needs { std.os.Libc, std.sys.Fs } {
     for n in 0..s.leaving.len() {
         if s.leaving[n].torrent != torrent { continue }
         s.leaving[n].lanes -= 1
@@ -362,7 +362,7 @@ fn Session.let_go(mut s: Session, torrent: TorrentId) needs { std.sys.Fs } {
     }
 }
 
-fn Session.heed(mut s: Session, e: btorrent.lane.Event, now: u64) needs { std.sys.Net, std.sys.Clock, std.sys.Fs } {
+fn Session.heed(mut s: Session, e: btorrent.lane.Event, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Fs } {
     match e {
         .Listening { address, transport } => {
             let port = s.listen_port()
@@ -947,7 +947,7 @@ priv fn Session.tell_end(mut s: Session, torrent: TorrentId, peer: std.sys.Socke
     } else { s.alerts.post(.PeerDisconnected { torrent, peer, peer_id, transport, operation, error: error.clone(), reason }) }
 }
 
-fn Session.closed(mut s: Session, peer: btorrent.lane.Peer, id: Option<PeerId>, fault: Fault, operation: Operation, reason: u16, now: u64) needs { std.sys.Fs } {
+fn Session.closed(mut s: Session, peer: btorrent.lane.Peer, id: Option<PeerId>, fault: Fault, operation: Operation, reason: u16, now: u64) needs { std.os.Libc, std.sys.Fs } {
     s.log_end(peer, fault, operation)
     if s.links.index(peer) is .Some(k) {
         // It wants nothing, and the connection may have ended before it could say so in another way.
@@ -989,7 +989,7 @@ fn Session.closed(mut s: Session, peer: btorrent.lane.Peer, id: Option<PeerId>, 
 }
 
 /// Notes how far the check of a torrent's files is.
-priv fn Session.watch_check(mut s: Session, i: u64) needs { std.sys.Fs } {
+priv fn Session.watch_check(mut s: Session, i: u64) needs { std.os.Libc, std.sys.Fs } {
     let torrent = s.torrents[i].id
     let seen = s.fabric.with({ f => f.checking(torrent) })
     if seen.is_none() { return }
@@ -1000,7 +1000,7 @@ priv fn Session.watch_check(mut s: Session, i: u64) needs { std.sys.Fs } {
 /// Nanoseconds from one tick to the next.
 fn Session.beat(s: Session) -> u64 { std.num.clamp(s.config.settings.tick_interval, 1, 1_000_000).to_u64() * 1_000_000 }
 
-fn Session.tick(mut s: Session, now: u64) needs { std.sys.Clock, std.sys.Fs } {
+fn Session.tick(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let passed = std.num.max(now - s.ticked, 1)
     s.ticked = now
     // Ticks come late by a little, and never early.

@@ -36,13 +36,13 @@ fn Session.tracker_wait(s: Session, now: u64) -> u64 {
     std.num.clamp(at.saturating_sub(now), 1_000_000, TICK)
 }
 
-fn Session.run_trackers(mut s: Session, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+fn Session.run_trackers(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     s.trackers.scrape_in_turn(s.torrents, s.config.settings, now)
     s.converse(now)
 }
 
 /// Hears and answers trackers.
-priv fn Session.converse(mut s: Session, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+priv fn Session.converse(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     let news: Vec<btorrent.session.TrackerNews> = []
     let way: Vec<btorrent.session.ProxyNews> = []
     let i2p: Vec<btorrent.session.I2pNews> = []
@@ -165,7 +165,7 @@ fn Session.sort_datagrams(mut s: Session, address: std.sys.SocketAddr, relayed: 
 priv fn saved_count(n: Option<u32>) -> i32 { if n is .Some(x) { std.num.min(x, 2147483647).to_i32() } else { -1 } }
 
 /// Closes every connection to a peer and tells the trackers that we stop, for as long as the settings allow.
-fn Session.say_goodbye(mut s: Session) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
+fn Session.say_goodbye(mut s: Session) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
     s.unwatch()
     if s.offline { return }
     let now = std.sys.Clock.now()

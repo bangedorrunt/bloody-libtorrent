@@ -86,7 +86,7 @@ pub fn Together.new(move first: std.sys.Waker) -> Together {
     Together { leaving: std.sync.Channel.unbounded(), coming: std.sync.Channel.unbounded(), calls: std.sync.Channel.unbounded(), away: Atomic.new(0), first: move first, stirred: Atomic.new(0), calm: Atomic.new(CALM), hurried: Atomic.new(false), moves: Atomic.new(0) }
 }
 
-pub fn Together.close(move t: Together) needs { std.sys.Fs } {
+pub fn Together.close(move t: Together) needs { std.os.Libc, std.sys.Fs } {
     let Together { leaving, coming, calls, away: _, first, stirred: _, calm: _, hurried: _, moves: _ } = move t
     leaving.close_drain({ move x => x.drop() })
     coming.close_drain({ move x => x.drop() })
@@ -120,7 +120,7 @@ pub fn Together.called(t: Together) -> Option<Hand> { (try t.calls.recv()).ok() 
 /// Says that all lanes have ended. Nobody starts a task after those already asked for.
 pub fn Together.over(t: Together) { t.calls.close() }
 
-priv fn Berth.drop(move x: Berth) needs { std.sys.Fs } {
+priv fn Berth.drop(move x: Berth) needs { std.os.Libc, std.sys.Fs } {
     let Berth { l, held } = move x
     held.drain_with({ move h => let_go(move h) })
     l.end()
@@ -137,7 +137,7 @@ fn Lane.leave_poller(l: Lane, mut poller: std.sys.Poller) needs { std.sys.Poll }
 }
 
 /// Puts all of the lane's sockets into a poller. Connections that it has no room for are closed.
-fn Lane.enter_poller(mut l: Lane, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, btorrent.device.Device } {
+fn Lane.enter_poller(mut l: Lane, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, btorrent.device.Device } {
     for i in 0..l.listeners.len() {
         if l.listeners[i].fd >= 0 && l.listeners[i].rests is .None { try { std.sys.Poll.register(mut poller, l.listeners[i].fd, l.mark_of(LISTENERS + i), std.sys.Interest.of(.Readable))? } catch { _ => { l.listeners[i].rests = .Some(l.b.now + REPORT) } } }
     }
@@ -159,7 +159,7 @@ priv fn shut(move p: std.sys.Poller) needs { std.sys.Fs, std.sys.Poll } {
 }
 
 /// Has another task take a lane over.
-priv fn pass(c: std.sync.Channel<Berth>, move x: Berth) needs { std.sys.Fs } {
+priv fn pass(c: std.sync.Channel<Berth>, move x: Berth) needs { std.os.Libc, std.sys.Fs } {
     if move c.send(move x) is .Err(e) { match move e { .Full { item } | .Closed { item } => item.drop() } }
 }
 
@@ -244,7 +244,7 @@ priv fn Together.stir(t: Together, now: u64) { if now > t.stirred.load(.Relaxed)
 priv fn sooner(a: Option<u64>, b: Option<u64>) -> Option<u64> { if a is .Some(x) { .Some(std.num.min(x, b ?? x)) } else { b } }
 
 /// Runs all lanes until each got `Command.Stop`, those that are apart aside.
-pub fn Together.run(t: Together, mut poller: std.sys.Poller, commands: [std.sync.Channel<Vec<Command>>], events: std.sync.Channel<Vec<Event>>, session: std.sys.Waker, homes: Homes) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
+pub fn Together.run(t: Together, mut poller: std.sys.Poller, commands: [std.sync.Channel<Vec<Command>>], events: std.sync.Channel<Vec<Event>>, session: std.sys.Waker, homes: Homes) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
     let lanes = commands.len().to_u32()
     let here = Vec.new_linear<Berth>()
     for i in 0..lanes {
@@ -360,7 +360,7 @@ pub fn Together.run(t: Together, mut poller: std.sys.Poller, commands: [std.sync
 }
 
 /// Runs one of the lanes that leave the first task, until it stops or all of them have little to do.
-pub fn Together.apart(t: Together, commands: [std.sync.Channel<Vec<Command>>], events: std.sync.Channel<Vec<Event>>, session: std.sys.Waker, homes: Homes) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
+pub fn Together.apart(t: Together, commands: [std.sync.Channel<Vec<Command>>], events: std.sync.Channel<Vec<Event>>, session: std.sys.Waker, homes: Homes) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
     let .Ok(first) = move t.leaving.try_recv() else { return }
     let x = move first
     let .Ok(own) = move (try std.sys.Poll.open()) else {
@@ -403,7 +403,7 @@ pub fn Together.apart(t: Together, commands: [std.sync.Channel<Vec<Command>>], e
 }
 
 test "lanes that come back after a long download with a web server don't end the program" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let layout = btorrent.FileLayout.new("a", 16384)
         layout.push(btorrent.FileEntry { path: "a", size: 16384, offset: 0 })
         let web = btorrent.http.WebSeed.new(btorrent.http.SeedSource { url: "http://2.2.2.2/a" }, layout)?

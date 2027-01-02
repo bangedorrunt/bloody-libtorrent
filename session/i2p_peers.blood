@@ -8,7 +8,7 @@ struct I2pName { name: str, torrent: TorrentId, source: PeerSource, v2: bool, as
 priv const MOST_I2P_NAMES: u64 = 1000
 
 /// Takes the way to I2P that the settings name. There is none while the session is offline.
-fn Session.follow_i2p(mut s: Session, now: u64) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+fn Session.follow_i2p(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     // The bridge refuses an id it has seen.
     let input = s.secret.clone()
     input.push_bytes(std.bytes.of_str("i2p $now"))
@@ -42,7 +42,7 @@ fn Session.heed_i2p(mut s: Session, move news: Vec<btorrent.session.I2pNews>) {
 }
 
 /// Has the bridge look up the names that wait.
-fn Session.ask_i2p_names(mut s: Session, now: u64, mut news: Vec<btorrent.session.I2pNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+fn Session.ask_i2p_names(mut s: Session, now: u64, mut news: Vec<btorrent.session.I2pNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     for n in 0..s.i2p_names.len() {
         if s.i2p_names[n].asked { continue }
         s.i2p_names[n].asked = true

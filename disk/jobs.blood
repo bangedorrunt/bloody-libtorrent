@@ -35,14 +35,14 @@ pub struct Resume {
 
 /// Makes empty files and the torrent's own links, and says whether what is on disk can hold the
 /// pieces `r` claims. Call it before anything else.
-pub fn Store.prepare(s: Store, r: Resume) -> Ready needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn Store.prepare(s: Store, r: Resume) -> Ready needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let ready = prepare_seen(s, r, Map.new())?
     allocate_all(s)?
     ready
 }
 
 /// Like [[Store.prepare]], with files that somebody just looked at.
-priv fn prepare_seen(s: Store, r: Resume, looks: Map<u32, Option<std.sys.Stat>>) -> Ready needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn prepare_seen(s: Store, r: Resume, looks: Map<u32, Option<std.sys.Stat>>) -> Ready needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
     let (oversized, unsure): (Vec<u32>, Vec<u32>) = ([], [])
@@ -78,7 +78,7 @@ priv fn prepare_seen(s: Store, r: Resume, looks: Map<u32, Option<std.sys.Stat>>)
 }
 
 /// Takes up the space for all wanted files, if the storage mode asks for that. The notes have to name them before.
-priv fn allocate_all(s: Store) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn allocate_all(s: Store) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if s.mode != .Allocate { return }
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
@@ -113,7 +113,7 @@ priv const ZEROS: u64 = 1048576
 
 /// Makes a file with its full size and takes up its space, so that the disk cannot fill up later.
 /// What was in the file stays, and so do the holes in that part. One that was `begun` is not made again.
-priv fn allocate(s: Store, file: u32, begun: bool) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn allocate(s: Store, file: u32, begun: bool) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let f = s.layout.files[file]
     if f.pad || f.symlink is .Some(_) || f.size == 0 { return }
     let had = if look_at(s, file)? is .Some(x) { x.len } else { 0 }
@@ -185,7 +185,7 @@ priv fn look_once(s: Store, file: u32, looks: Map<u32, Option<std.sys.Stat>>) ->
 /// Like [[look_at]] for a file that we may have open. Windows can keep the name of one that somebody deleted until every
 /// program has closed it, and tells of it only what the folder says, without a number. A file that is only held open or that
 /// cannot be looked at is not taken for deleted.
-priv fn look_past_deleted(s: Store, file: u32) -> Option<std.sys.Stat> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn look_past_deleted(s: Store, file: u32) -> Option<std.sys.Stat> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let there = try look_at(s, file)
     let known = there is .Ok(x) && (x.is_none() || x is .Some(st) && st.file_id().is_some())
     if !known && s.files.with({ f => files_lost(f, s.id, file) }) { return .None }
@@ -243,7 +243,7 @@ priv fn claims(s: Store, have: btorrent.Bitfield, file: u32) -> bool {
 }
 
 /// Those of `started` whose files, or the part file for skipped ones, are there and long enough.
-pub fn Store.still_there(s: Store, started: Vec<btorrent.PartialPiece>) -> Vec<btorrent.PartialPiece> needs { std.sys.Fs } fails { Failure } {
+pub fn Store.still_there(s: Store, started: Vec<btorrent.PartialPiece>) -> Vec<btorrent.PartialPiece> needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let sizes: Map<u32, u64> = Map.new()
     let out: Vec<btorrent.PartialPiece> = []
     for x in started {
@@ -252,7 +252,7 @@ pub fn Store.still_there(s: Store, started: Vec<btorrent.PartialPiece>) -> Vec<b
     out
 }
 
-priv fn holds(s: Store, x: btorrent.PartialPiece, mut sizes: Map<u32, u64>) -> bool needs { std.sys.Fs } fails { Failure } {
+priv fn holds(s: Store, x: btorrent.PartialPiece, mut sizes: Map<u32, u64>) -> bool needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let size = s.layout.piece_size(x.piece).to_u64()
     let at = x.piece.to_u64() * s.layout.piece_length.to_u64()
     for i in 0..std.num.min(x.blocks.len(), s.layout.blocks(x.piece).to_u64()) {
@@ -329,7 +329,7 @@ priv fn link_files(s: Store, links: Vec<str>) -> bool needs { std.sys.Fs } fails
 }
 
 /// Cuts files that are longer than the torrent says.
-pub fn Store.truncate(s: Store) needs { std.sys.Fs } fails { Failure } {
+pub fn Store.truncate(s: Store) needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
     for i in 0..s.layout.files.len() {
@@ -349,11 +349,11 @@ pub fn Store.truncate(s: Store) needs { std.sys.Fs } fails { Failure } {
 ///
 /// On failure the files before the one that failed have their new priority, and the others keep
 /// theirs: see [[Store.priorities]].
-pub fn Store.set_priorities(s: Store, priorities: [btorrent.Priority]) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } { let _ = s.choose(priorities)? }
+pub fn Store.set_priorities(s: Store, priorities: [btorrent.Priority]) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } { let _ = s.choose(priorities)? }
 
 /// Like [[Store.set_priorities]], and answers whether the pieces have to be checked again, because
 /// another file is in a wanted one's place or the part file lacks some of its bytes.
-pub fn Store.choose(s: Store, priorities: [btorrent.Priority]) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn Store.choose(s: Store, priorities: [btorrent.Priority]) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let (check, held) = s.choose_most(priorities)?
     if held is .Some(h) { drop_spares(s); fail h.failure.clone() }
     check
@@ -361,7 +361,7 @@ pub fn Store.choose(s: Store, priorities: [btorrent.Priority]) -> bool needs { s
 
 /// Like [[Store.choose]], but goes on without the files that another program holds open. They stay skipped, their bytes stay
 /// in the part file. The same call later tries them again.
-fn Store.choose_most(s: Store, priorities: [btorrent.Priority]) -> (bool, Option<InUse>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+fn Store.choose_most(s: Store, priorities: [btorrent.Priority]) -> (bool, Option<InUse>) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let held: Map<u32, Failure> = Map.new()
     let done = try choose_all(s, priorities, mut held)
     if done.is_err() { drop_spares(s) }
@@ -373,7 +373,7 @@ pub struct InUse { pub files: Vec<u32>, pub failure: Failure }
 
 priv fn all_held(held: Map<u32, Failure>) -> Option<InUse> { for e in held.values() { return .Some(InUse { files: held.keys(), failure: e.clone() }) }; .None }
 
-priv fn choose_all(s: Store, priorities: [btorrent.Priority], mut held: Map<u32, Failure>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn choose_all(s: Store, priorities: [btorrent.Priority], mut held: Map<u32, Failure>) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let (wanted, empty): (Vec<u32>, Vec<u32>) = ([], [])
     for i in 0..std.num.min(priorities.len(), s.layout.files.len()) {
         let file = i.to_u32()
@@ -389,13 +389,13 @@ priv fn choose_all(s: Store, priorities: [btorrent.Priority], mut held: Map<u32,
     (move done)?
 }
 
-priv fn change_shut(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn change_shut(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
     change_priorities(s, priorities, spares, mut moved, mut held)?
 }
 
-priv fn change_priorities(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn change_priorities(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let foreign: Vec<u32> = []
     let done = try { change_each(s, priorities, spares, mut moved, mut foreign, mut held)? }
     drop_all_shared(s, foreign, priorities, held)
@@ -412,7 +412,7 @@ priv fn drop_all_shared(s: Store, foreign: Vec<u32>, priorities: [btorrent.Prior
 }
 
 /// `foreign` are the wanted files that something else is in the place of, or that the part file lacks bytes of.
-priv fn change_each(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut foreign: Vec<u32>, mut held: Map<u32, Failure>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn change_each(s: Store, priorities: [btorrent.Priority], spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut foreign: Vec<u32>, mut held: Map<u32, Failure>) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     for i in 0..std.num.min(priorities.len(), s.layout.files.len()) {
         let file = i.to_u32()
         if s.layout.files[i].pad { continue }
@@ -436,7 +436,7 @@ priv fn change_each(s: Store, priorities: [btorrent.Priority], spares: Map<u32, 
 }
 
 /// Gives a skipped file that is wanted its place on the disk.
-priv fn want(s: Store, file: u32, spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut foreign: Vec<u32>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn want(s: Store, file: u32, spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut foreign: Vec<u32>) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     // One that was here and that somebody removed has to come again, also the blocks of pieces that have not passed.
     let begun = s.layout.files[file].size > 0 && (bit(s.sized, file) || !bit(s.parted, file) && is_begun(s, file))
     let gone = begun && look_past_deleted(s, file)? is .None
@@ -492,7 +492,7 @@ priv fn is_split(s: Store, piece: u32, priorities: [btorrent.Priority]) -> bool 
 
 /// Whether a skipped file can be made from the part file: nothing else is in its place, and every piece
 /// that passed is there.
-priv fn can_take_out(s: Store, file: u32) -> bool needs { std.sys.Fs } fails { Failure } {
+priv fn can_take_out(s: Store, file: u32) -> bool needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let there = match (try look_at(s, file)) { .Ok(x) => x, .Err(e) => { e.operation = .FileOpen; fail e } }
     if there is .Some(x) {
         if !(x.kind is .File) { shut(open_file(s, file, true)?) }
@@ -503,11 +503,11 @@ priv fn can_take_out(s: Store, file: u32) -> bool needs { std.sys.Fs } fails { F
     true
 }
 
-priv fn has_slot(s: Store, piece: u32, file: u32) -> bool needs { std.sys.Fs } fails { Failure } {
+priv fn has_slot(s: Store, piece: u32, file: u32) -> bool needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     match (try slot_of(s, piece, file, false)) { .Ok(_) => true, .Err(e) => if is_missing(e) { false } else { fail e.clone() } }
 }
 
-priv fn has_any_slot(s: Store, file: u32) -> bool needs { std.sys.Fs } fails { Failure } {
+priv fn has_any_slot(s: Store, file: u32) -> bool needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let (first, end) = s.layout.piece_range(file, 0, s.layout.files[file].size)
     for piece in first..end { if has_slot(s, piece, file)? { return true } }
     false
@@ -532,7 +532,7 @@ priv struct Spare { file: u32, pieces: Vec<u32>, made: bool = true, seen: Option
 /// writes them out. Those pieces do not change any more, so the lanes can go on meanwhile, however long the disk takes.
 /// It ends at the first failure, which comes again when the file is taken out. Files that another program holds open go to
 /// `held` instead.
-priv fn make_spares(s: Store, files: Vec<u32>, mut held: Map<u32, Failure>) -> Map<u32, Spare> needs { std.sys.Fs, btorrent.device.Device } {
+priv fn make_spares(s: Store, files: Vec<u32>, mut held: Map<u32, Failure>) -> Map<u32, Spare> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let made: Vec<Spare> = []
     let kept = s.kept.with { mut k => std.mem.replace(mut k, Map.new()) }
     for file in kept.keys() { if !files.contains(file) { let _ = try remove_spare(s, file) } }
@@ -573,7 +573,7 @@ priv fn drop_spares(s: Store) needs { std.sys.Fs } {
     for file in s.kept.with({ mut k => std.mem.replace(mut k, Map.new()) }).keys() { let _ = try remove_spare(s, file) }
 }
 
-priv fn make_spare(s: Store, file: u32) -> Spare needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn make_spare(s: Store, file: u32) -> Spare needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let f = s.layout.files[file]
     remove_spare(s, file)?
     let made = try {
@@ -616,7 +616,7 @@ priv fn fits(s: Store, x: Spare, now: Option<std.sys.Stat>, same: bool, untouche
 }
 
 /// Copies what came since to a new file that was kept, as far as it passed. Fails when that is no longer as we left it.
-priv fn fill_spare(s: Store, x: Spare) -> Spare needs { std.sys.Fs } fails { Failure } {
+priv fn fill_spare(s: Store, x: Spare) -> Spare needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     if !fits(s, x, io(try look_at_spare(s, x.file), .FileStat, .Some(x.file))?, true, true) { fail refused(.FileTooShort, .FileStat, .Some(x.file)) }
     let places = x.places.clone()
     let pieces = fill_rest(s, x, mut places)?
@@ -625,7 +625,7 @@ priv fn fill_spare(s: Store, x: Spare) -> Spare needs { std.sys.Fs } fails { Fai
     Spare { file: x.file, pieces, seen: now, places }
 }
 
-priv fn fill_rest(s: Store, x: Spare, mut places: Vec<Noted>) -> Vec<u32> needs { std.sys.Fs } fails { Failure } {
+priv fn fill_rest(s: Store, x: Spare, mut places: Vec<Noted>) -> Vec<u32> needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let (first, end) = s.layout.piece_range(x.file, 0, s.layout.files[x.file].size)
     // Those of its pieces that were forgotten since are copied again when it is taken out.
     let pieces: Vec<u32> = []
@@ -668,7 +668,7 @@ priv fn write_out_spare(s: Store, x: Spare, same: bool) -> Spare needs { std.sys
 }
 
 /// Copies a piece's bytes of the file from the part file to `to`, and keeps places to know it by. False when they are not there.
-priv fn copy_piece(s: Store, file: u32, piece: u32, to: std.os.Fd, mut places: Vec<Noted>) -> bool needs { std.sys.Fs } fails { Failure } {
+priv fn copy_piece(s: Store, file: u32, piece: u32, to: std.os.Fd, mut places: Vec<Noted>) -> bool needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     if !has_slot(s, piece, file)? { return false }
     let f = s.layout.files[file]
     let size = s.layout.piece_length.to_u64()
@@ -692,7 +692,7 @@ priv fn copy_piece(s: Store, file: u32, piece: u32, to: std.os.Fd, mut places: V
 /// has the files to itself, and calls [[end_moves]] later.
 ///
 /// Whoever finds a file under that name takes it for good, so it gets the name last.
-priv fn take_out(s: Store, file: u32, spares: Map<u32, Spare>) -> Spare needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn take_out(s: Store, file: u32, spares: Map<u32, Spare>) -> Spare needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let ahead = spares.get_cloned(file)
     let x = Spare { file, pieces: [], made: false }
     let done = try {
@@ -715,7 +715,7 @@ priv fn take_out(s: Store, file: u32, spares: Map<u32, Spare>) -> Spare needs { 
     Spare { file, pieces }
 }
 
-priv fn new_spare(s: Store, file: u32, written: bool, same: bool) -> Spare needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn new_spare(s: Store, file: u32, written: bool, same: bool) -> Spare needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let x = make_spare(s, file)?
     if !written { return x }
     let done = try write_out_spare(s, x, same)
@@ -725,7 +725,7 @@ priv fn new_spare(s: Store, file: u32, written: bool, same: bool) -> Spare needs
 
 /// Gives the new file its name once every byte is in it, and answers which pieces they are of. Fails with a file that is
 /// missing or too short when it is no longer the one that we left. Unless `same`, only its size counts.
-priv fn give_name(s: Store, mut x: Spare, same: bool) -> Vec<u32> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn give_name(s: Store, mut x: Spare, same: bool) -> Vec<u32> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let file = x.file
     let (base, name) = place_of(s, file)
     let d = io(try parent_of(base, name, true, s.links), .FileOpen, .Some(file))?
@@ -785,7 +785,7 @@ priv fn name_new(d: Folder, leaf: str, name: str, file: u32) needs { std.sys.Fs,
 
 /// Gives up the slots of files that have their names now, after those names are written out. Slots that stay because
 /// that failed go at the next start: see [[Store.prove_left_over]].
-priv fn end_moves(s: Store, moved: Vec<Spare>) needs { std.sys.Fs } fails { Failure } {
+priv fn end_moves(s: Store, moved: Vec<Spare>) needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let folders: Map<str, bool> = Map.new()
     let done: Vec<u32> = []
     for x in moved {
@@ -825,7 +825,7 @@ priv fn give_up_slots(s: Store, pieces: Vec<u32>) {
 /// Otherwise the file stays missing, which has [[Store.prepare]] ask for a check.
 ///
 /// Files that another program holds open count as skipped until [[Store.choose_most]] wants them again.
-fn Store.finish_moves(s: Store, m: btorrent.Metainfo, r: Resume) -> Option<InUse> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+fn Store.finish_moves(s: Store, m: btorrent.Metainfo, r: Resume) -> Option<InUse> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     drop_spares(s)
     for i in 0..s.layout.files.len() { if s.priority(i.to_u32()) != btorrent.Priority.SKIP { clear_bit(s.parted, i.to_u32()) } }
     match (try look_at(s, PART_FILE)) {
@@ -880,7 +880,7 @@ fn Store.finish_moves(s: Store, m: btorrent.Metainfo, r: Resume) -> Option<InUse
     all_held(held)
 }
 
-priv fn finish_shut(s: Store, files: Vec<u32>, spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn finish_shut(s: Store, files: Vec<u32>, spares: Map<u32, Spare>, mut moved: Vec<Spare>, mut held: Map<u32, Failure>) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
     let foreign: Vec<u32> = []
@@ -902,7 +902,7 @@ priv fn finish_shut(s: Store, files: Vec<u32>, spares: Map<u32, Spare>, mut move
 
 /// Whether the pieces that `r` claims and that reach into the file match their hashes. `proven` has those of the
 /// files before it, so that a piece with many files is hashed once.
-priv fn matches(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, mut proven: Map<u32, bool>) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn matches(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, mut proven: Map<u32, bool>) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let (first, end) = s.layout.piece_range(file, 0, s.layout.files[file].size)
     for piece in first..end {
         if !(r.seed || (if r.have is .Some(b) { b.has(piece.to_u64()) } else { false })) { continue }
@@ -923,7 +923,7 @@ priv fn matches(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, mut proven
 /// share a piece, that is as it should be, and nothing is read. Those of `unsure` files are looked at too, and so are those
 /// of several files that aren't there: the part file may have the bytes of one, while another went with its own.
 /// A piece that should be in the part file and isn't is forgotten.
-fn Store.prove_left_over(s: Store, m: btorrent.Metainfo, unsure: Vec<u32>) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+fn Store.prove_left_over(s: Store, m: btorrent.Metainfo, unsure: Vec<u32>) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let .Ok(part) = try look_at(s, PART_FILE) else { return }
     // The bytes are needed only once a skipped file is wanted, and so is a part file that cannot be read.
     if part is .Some(_) { let _ = try slot_of(s, 0, PART_FILE, false) }
@@ -987,7 +987,7 @@ priv fn is_beside(s: Store, piece: u32, unsure: Vec<u32>) -> bool {
 
 /// Gives a file another name, below the save folder unless `Options.absolute` allows any place. A
 /// file that is there already moves, on to another file system if need be. Nothing is replaced.
-pub fn Store.rename(s: Store, file: u32, name: str) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn Store.rename(s: Store, file: u32, name: str) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if file >= s.layout.files.len() || s.layout.files[file].pad || !is_allowed(name, s.absolute) { fail refused(.TorrentInvalidName, .FileRename, .Some(file)) }
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
@@ -1069,7 +1069,7 @@ pub enum MoveMode {
 /// have to be checked again. On failure everything is back where it was.
 ///
 /// Files renamed to an absolute path stay where they are.
-pub fn Store.move_to(s: Store, to: str, mode: MoveMode) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn Store.move_to(s: Store, to: str, mode: MoveMode) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     gate_shut(s.gate)?
     defer gate_reopen(s.gate)
     flush_slots(s)?
@@ -1185,7 +1185,7 @@ priv fn folders_of(s: Store) -> Vec<str> {
 /// Deletes the disk's notes unless some wanted file isn't whole, with `part` them and the torrent's part file, and with `files` everything it downloaded and the folders
 /// that leaves empty. After it every other call but [[Store.finish]] fails as busy, so that nothing
 /// comes back. The first failure is the answer, after everything that can go is gone.
-pub fn Store.delete(s: Store, files: bool, part: bool = true) needs { std.sys.Fs } fails { Failure } {
+pub fn Store.delete(s: Store, files: bool, part: bool = true) needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     gate_shut(s.gate)?
     if !part { note_written(s) }
     s.files.with { f => files_drop_where(f) { o => o.store == s.id } }

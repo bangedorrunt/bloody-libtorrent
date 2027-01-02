@@ -19,7 +19,7 @@ priv struct Fetched {
 
 /// Downloads the sample from one web server for each of `manners`. `HOST` stands in `address` for a
 /// server and its port.
-priv fn from_web(format: TorrentFormat, address: str, manners: [btorrent.lane.Manner], settings: Settings) -> Fetched needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn from_web(format: TorrentFormat, address: str, manners: [btorrent.lane.Manner], settings: Settings) -> Fetched needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-web")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -85,7 +85,7 @@ priv fn from_web(format: TorrentFormat, address: str, manners: [btorrent.lane.Ma
 priv const HERE: str = "http://127.0.0.1:PORT/pub/"
 
 test "a torrent of any format comes from a web server alone" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for format in [TorrentFormat.V1, .V2, .Hybrid] {
             let got = from_web(format, "http://localhost:PORT/pub/", [btorrent.lane.Manner {}], Settings {})?
             assert got.finished && got.wrong == []
@@ -96,14 +96,14 @@ test "a torrent of any format comes from a web server alone" {
 }
 
 test "a web server that closes after every answer is asked again at once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = from_web(.V1, HERE, [btorrent.lane.Manner { curt: true }], Settings { urlseed_max_request_bytes: 262144 })?
         assert got.finished && got.wrong == [] && got.failed == 0
     }
 }
 
 test "a file that one web server lacks comes from another" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = from_web(.V1, HERE, [btorrent.lane.Manner { lacks: .Some(0) }, btorrent.lane.Manner { lacks: .Some(2) }], Settings {})?
         assert got.finished && got.wrong == []
         assert got.said.any({ a => a is .UrlSeed { message, .. } && message == "404 Not Found" })
@@ -119,14 +119,14 @@ test "a file that one web server lacks comes from another" {
 }
 
 test "a file that comes wrong from one web server comes from another, and the first keeps its other files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = from_web(.V1, HERE, [btorrent.lane.Manner { spoil: .Some(0) }, btorrent.lane.Manner {}], Settings {})?
         assert (got.finished, got.wrong, got.seeds.len()) == (true, [], 2u64)
     }
 }
 
 test "what comes from web servers is left out of the totals when the settings say so" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let counted = from_web(.V1, HERE, [btorrent.lane.Manner {}], Settings {})?
         let hidden = from_web(.V1, HERE, [btorrent.lane.Manner {}], Settings { report_web_seed_downloads: false })?
         assert counted.finished && counted.downloaded == 4_520_001 && counted.carried > 4_520_001

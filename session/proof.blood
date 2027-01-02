@@ -22,7 +22,7 @@ fn Session.check_info(mut s: Session, i: u64) {
 }
 
 /// Hears whether a torrent has the right info dictionary.
-fn Session.heed_info(mut s: Session, torrent: TorrentId, done: btorrent.disk.Done) needs { std.sys.Fs } {
+fn Session.heed_info(mut s: Session, torrent: TorrentId, done: btorrent.disk.Done) needs { std.os.Libc, std.sys.Fs } {
     let .InfoChecked { right, size } = done else { return }
     s.hashing_info -= std.num.min(s.hashing_info, size)
     let .Some(i) = s.spot(torrent) else { return }
@@ -31,7 +31,7 @@ fn Session.heed_info(mut s: Session, torrent: TorrentId, done: btorrent.disk.Don
 }
 
 /// Checks the hash at once, for a call that can't wait. False when it is wrong, and then the torrent has stopped.
-fn Session.prove_info(mut s: Session, i: u64) -> bool needs { std.sys.Fs } {
+fn Session.prove_info(mut s: Session, i: u64) -> bool needs { std.os.Libc, std.sys.Fs } {
     if s.torrents[i].info_state == .Checked { return true }
     let right = s.torrents[i].hash.covers(s.torrents[i].info)
     if right { s.torrents[i].trust_info() } else { s.refuse_info(i) }
@@ -47,7 +47,7 @@ fn Session.right_info(s: Session, i: u64) -> Vec<u8> fails { Error } {
 
 /// Stops a torrent with the wrong info dictionary. The queue leaves it alone, and once it is resumed the hash is
 /// checked again.
-priv fn Session.refuse_info(mut s: Session, i: u64) needs { std.sys.Fs } {
+priv fn Session.refuse_info(mut s: Session, i: u64) needs { std.os.Libc, std.sys.Fs } {
     s.torrents[i].flags.auto_managed = false
     s.fail_torrent(i, Fault.of(.MismatchingInfoHash), .Some(.Metadata))
 }

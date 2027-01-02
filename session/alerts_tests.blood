@@ -2,14 +2,14 @@
 namespace btorrent
 
 /// Whether the session warns of its optimistic slots soon.
-priv fn slots_warned(mut s: Session) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn slots_warned(mut s: Session) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + PATIENCE
     while std.sys.Clock.now() < end { for a in s.wait_alerts(5_000_000)? { if a.alert is .Performance { warning, .. } && warning == .TooManyOptimisticUnchokeSlots { return true } } }
     false
 }
 
 test "a session takes new settings, and warns of too many optimistic slots" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(Config { settings: direct(), lanes: 1 })?
         defer lanes.close()
         scope {
@@ -36,7 +36,7 @@ test "a session takes new settings, and warns of too many optimistic slots" {
 }
 
 test "the names of the metrics come once, and their values each time" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let settings = direct()
         // They answer a call, so no mask holds them back.
         settings.alert_mask = 0
@@ -61,7 +61,7 @@ test "the names of the metrics come once, and their values each time" {
 }
 
 test "a session keeps as many alerts as alert_queue_size, says which it dropped, and follows alert_mask" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let settings = direct()
         settings.alert_queue_size = 3
         settings.alert_mask = 0
@@ -95,7 +95,7 @@ test "a session keeps as many alerts as alert_queue_size, says which it dropped,
 }
 
 test "waiting for alerts ends when one comes, when somebody wakes the session, and when the time is over" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let settings = direct()
         settings.alert_mask = 0
         let (s, lanes) = start(Config { settings, lanes: 1 })?
@@ -137,7 +137,7 @@ test "waiting for alerts ends when one comes, when somebody wakes the session, a
 }
 
 test "a torrent resumes on its own while the whole session is paused" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-paused")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = sample_torrent(dir.path(), .V1)?
@@ -161,7 +161,7 @@ test "a torrent resumes on its own while the whole session is paused" {
 
 /// Hands a torrent over as `add_torrent` in libtorrent's test does, and answers what came of it. `wrong` spoils
 /// one of the hashes that go along, `magnet` leaves the metadata out and hands it over afterwards.
-priv fn adds(name: str, v1: bool, v2: bool, wrong: u8, magnet: bool) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn adds(name: str, v1: bool, v2: bool, wrong: u8, magnet: bool) -> str needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let p = AddTorrent.from_torrent(std.sys.Fs.read("codec/testdata/$name.torrent")?, "/tmp")?
     let .Some(m) = p.metainfo.clone() else { return "no metadata" }
     let one: Option<Sha1Hash> = if wrong == 1 { .Some(Sha1Hash { bytes: [97; 20] }) } else if v1 { m.info_hash.v1() } else { .None }
@@ -187,7 +187,7 @@ priv fn adds(name: str, v1: bool, v2: bool, wrong: u8, magnet: bool) -> str need
 }
 
 test "a torrent is added with any of its hashes, and refused with a wrong one or without any" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let out: Vec<str> = []
         for name in ["v2", "v2_hybrid", "base"] { for magnet in [false, true] {
             let line = "$name $magnet:"
@@ -208,7 +208,7 @@ test "a torrent is added with any of its hashes, and refused with a wrong one or
 }
 
 /// The torrents in the next `Alert.StateUpdate`, by name.
-priv fn changed(mut s: Session) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn changed(mut s: Session) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     s.post_updates()
     let out: Vec<str> = []
     for a in s.wait_alerts(0)? { if a.alert is .StateUpdate { status } { for x in status { out.push(x.name.clone()) } } }
@@ -216,7 +216,7 @@ priv fn changed(mut s: Session) -> Vec<str> needs { std.sys.Net, std.sys.Poll, s
 }
 
 test "only torrents that changed are in an update, and only those that are to be" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let settings = direct()
         settings.alert_mask = 0
         let (s, lanes) = start(Config { settings, lanes: 1 })?

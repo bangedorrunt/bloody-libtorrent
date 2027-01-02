@@ -35,7 +35,7 @@ priv fn layout() -> btorrent.FileLayout {
 priv fn why(e: btorrent.disk.Failure) -> std.sys.IoError { std.sys.io_of(e.fault.code, e.fault.message) }
 
 /// Opens a store in `dir`, gives it to `f` and closes it.
-priv fn with_store<E>(settings: btorrent.Settings, dir: str, f: |btorrent.disk.Store| -> () fails E) needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, E } {
+priv fn with_store<E>(settings: btorrent.Settings, dir: str, f: |btorrent.disk.Store| -> () fails E) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, E } {
     let disk = btorrent.disk.Disk.new(settings)
     defer btorrent.disk.Disk.close(move disk)
     let s = match move (try btorrent.disk.Store.open(disk, layout(), dir, btorrent.disk.Options {})) { .Ok(s) => move s, .Err(e) => fail why(e) }
@@ -43,13 +43,13 @@ priv fn with_store<E>(settings: btorrent.Settings, dir: str, f: |btorrent.disk.S
     f(s)?
 }
 
-priv fn write_all(s: btorrent.disk.Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn write_all(s: btorrent.disk.Store, data: [u8]) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError } {
     for i in 0..s.layout().pieces() {
         try { s.write(i, 0, data[i.to_u64() * PIECE.to_u64()..(i.to_u64() + 1) * PIECE.to_u64()])? } catch { e => fail why(e) }
     }
 }
 
-priv fn read_all(s: btorrent.disk.Store) needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn read_all(s: btorrent.disk.Store) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError } {
     let got = std.bytes.Bytes.new()
     for i in 0..s.layout().pieces() {
         s.passed(i)
@@ -59,7 +59,7 @@ priv fn read_all(s: btorrent.disk.Store) needs { std.sys.Fs, btorrent.device.Dev
 }
 
 /// Writes the file and waits until all of it is on the disk.
-priv fn put(dir: str, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn put(dir: str, data: [u8]) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError } {
     with_store<std.sys.IoError>(btorrent.Settings {}, dir) { s => write_all(s, data)? }?
     let fd = std.sys.Fs.open(std.path.join(dir, "a"), .ReadWrite)?
     let done = try std.sys.Fs.sync(fd, .Stable)
@@ -68,7 +68,7 @@ priv fn put(dir: str, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } f
 }
 
 /// How much a second look at the file reads from the disk.
-priv fn read_twice(dir: str, mode: btorrent.IoMode) -> u64 needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, std.Malformed } {
+priv fn read_twice(dir: str, mode: btorrent.IoMode) -> u64 needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, std.Malformed } {
     let before = Io { read: 0, dropped: 0 }
     let settings = btorrent.Settings { disk_io_read_mode: mode }
     with_store<std.sys.IoError>(settings, dir) { s => read_all(s)? }?
@@ -78,7 +78,7 @@ priv fn read_twice(dir: str, mode: btorrent.IoMode) -> u64 needs { std.sys.Fs, b
 }
 
 /// How much of a file that is deleted half a second after it was written had not begun to go to the disk.
-priv fn written_late(dir: str, mode: btorrent.IoMode, data: [u8]) -> u64 needs { std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, std.Malformed } {
+priv fn written_late(dir: str, mode: btorrent.IoMode, data: [u8]) -> u64 needs { std.os.Libc, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, std.Malformed } {
     with_store<std.sys.IoError>(btorrent.Settings { disk_io_write_mode: mode }, dir) { s => write_all(s, data)? }?
     std.sys.Clock.sleep(std.time.millis(500))
     let before = io_so_far()?
@@ -86,7 +86,7 @@ priv fn written_late(dir: str, mode: btorrent.IoMode, data: [u8]) -> u64 needs {
     io_so_far()?.dropped - before.dropped
 }
 
-priv fn cache(dir: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, std.Malformed, btorrent.Fault } {
+priv fn cache(dir: str) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, std.Malformed, btorrent.Fault } {
     let data = bytes()
     put(dir, data)?
     let kept = read_twice(dir, .OsCache)?
@@ -112,7 +112,7 @@ priv fn cache(dir: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio
 }
 
 /// Writes past the file size this process may make, which `run.sh` set.
-priv fn cut(dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn cut(dir: str) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, btorrent.device.Device } fails { std.sys.IoError } {
     let disk = btorrent.disk.Disk.new(btorrent.Settings {})
     defer btorrent.disk.Disk.close(move disk)
     let l = btorrent.FileLayout.new("t", 32768)
@@ -127,7 +127,7 @@ priv fn cut(dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, btorrent.device
 }
 
 /// Makes a file with and one without `disk_disable_copy_on_write`, for `lsattr`.
-priv fn place(dir: str) needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn place(dir: str) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError } {
     for on in [false, true] {
         let to = std.path.join(dir, if on { "in-place" } else { "copied" })
         std.sys.Fs.make_dir_all(to)?
@@ -135,7 +135,7 @@ priv fn place(dir: str) needs { std.sys.Fs, btorrent.device.Device } fails { std
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, btorrent.Fault } {
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } fails { std.sys.IoError, std.Malformed, btorrent.Fault } {
     let a = std.os.args()
     provide { std.tasks.PoolTasks, btorrent.device.System } {
         let ok = match a[0] { "cache" => cache(a[1])?, "cut" => cut(a[1])?, _ => { place(a[1])?; true } }

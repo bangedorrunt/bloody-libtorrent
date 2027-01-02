@@ -42,7 +42,7 @@ priv fn start_over(p: Progress) {
 ///
 /// A piece whose v2 hash is not known yet counts as missing, unless its whole file is there and
 /// matches the root.
-pub fn check(s: Store, m: btorrent.Metainfo, workers: u64) -> Option<Failure> needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+pub fn check(s: Store, m: btorrent.Metainfo, workers: u64) -> Option<Failure> needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     let found: Vec<Layer> = []
     let _ = s.progress.held.swap(false, .AcqRel)
     check_and_learn(s, m, workers, 0, mut found).failure
@@ -57,7 +57,7 @@ pub struct Layer { pub file: u32, pub hashes: Vec<btorrent.Sha256Hash> }
 
 /// Like [[check]], for the pieces from `from` on. Adds the piece hashes to `found` that `m` lacks and that
 /// whole files gave away.
-priv fn check_and_learn(s: Store, m: btorrent.Metainfo, workers: u64, from: u32, mut found: Vec<Layer>) -> Looked needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+priv fn check_and_learn(s: Store, m: btorrent.Metainfo, workers: u64, from: u32, mut found: Vec<Layer>) -> Looked needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     for i in from..s.layout.pieces() { s.forget(i) }
     start_over(s.progress)
     count(s.progress.done, from.to_u64())
@@ -67,7 +67,7 @@ priv fn check_and_learn(s: Store, m: btorrent.Metainfo, workers: u64, from: u32,
     end
 }
 
-priv fn look_at_all(s: Store, m: btorrent.Metainfo, workers: u64, start: u64, mut found: Vec<Layer>) -> Looked needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+priv fn look_at_all(s: Store, m: btorrent.Metainfo, workers: u64, start: u64, mut found: Vec<Layer>) -> Looked needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     let pieces = s.layout.pieces().to_u64()
     let next = Atomic.new(start)
     let absent = bits(s.layout.files.len())
@@ -164,7 +164,7 @@ priv fn note_root(s: Store, unknown: Vec<u32>, roots: Mutex<Vec<Vec<btorrent.Sha
 
 /// Hashes one piece now, marks it as passed when it matches and says whether it did. A torrent that is
 /// added as a seed calls this before it gives a piece away for the first time.
-pub fn prove(s: Store, m: btorrent.Metainfo, piece: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn prove(s: Store, m: btorrent.Metainfo, piece: u32) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if s.has(piece) { return true }
     if piece >= s.layout.pieces() { fail invalid(.FileRead, .None) }
     let good = is_right(s, m, piece)?
@@ -173,7 +173,7 @@ pub fn prove(s: Store, m: btorrent.Metainfo, piece: u32) -> bool needs { std.sys
 }
 
 /// Whether the piece on disk matches, whatever counts so far.
-priv fn is_right(s: Store, m: btorrent.Metainfo, piece: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn is_right(s: Store, m: btorrent.Metainfo, piece: u32) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let w = Desk.new(s.files.with { f => f.checking.load(.Relaxed) })
     check_piece(s, m, piece, bits(s.layout.files.len()), mut w)?.good
 }
@@ -187,7 +187,7 @@ priv fn has_v2(s: Store) -> bool {
 
 /// Whether each of eight whole pieces from `first` on matches its v1 hash. `None` when one of them
 /// cannot be read, and then they have to be looked at one by one.
-priv fn check_eight(s: Store, m: btorrent.Metainfo, first: u32, mut w: Desk) -> Option<[bool; 8]> needs { std.sys.Fs, btorrent.device.Device } {
+priv fn check_eight(s: Store, m: btorrent.Metainfo, first: u32, mut w: Desk) -> Option<[bool; 8]> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let size = s.layout.piece_length
     if s.layout.piece_size(first + 7) != size { return .None }
     let h = sha1x8_new()
@@ -228,7 +228,7 @@ priv fn Desk.share(w: Desk, pieces: u64, most: u64) -> u32 {
 @derive(Copy)
 priv struct Look { good: bool = false, root: Option<btorrent.Sha256Hash> = .None }
 
-priv fn check_piece(s: Store, m: btorrent.Metainfo, piece: u32, absent: Vec<Atomic<u64>>, mut w: Desk) -> Look needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn check_piece(s: Store, m: btorrent.Metainfo, piece: u32, absent: Vec<Atomic<u64>>, mut w: Desk) -> Look needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let size = s.layout.piece_size(piece)
     let at = piece.to_u64() * s.layout.piece_length.to_u64()
     if lacks_file(s, at, size.to_u64(), absent) { return Look {} }
@@ -319,7 +319,7 @@ priv fn v2_shape(s: Store, piece: u32) -> Option<V2> {
 
 /// Hashes every block of the pieces from `first` on, whose v2 hashes are `roots`. Fails when one of them does
 /// not match, so what comes back is as good as the roots.
-priv fn hash_blocks(s: Store, first: u32, roots: [btorrent.Sha256Hash]) -> Vec<btorrent.Sha256Hash> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn hash_blocks(s: Store, first: u32, roots: [btorrent.Sha256Hash]) -> Vec<btorrent.Sha256Hash> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let out: Vec<btorrent.Sha256Hash> = []
     let data = std.bytes.Bytes.with_capacity(CHUNK)
     for i in 0..roots.len() { if hash_leaves(s, first + i.to_u32(), mut data, mut out)? != roots[i] { fail refused(.FailedHashCheck, .FileRead, .None) } }
@@ -327,7 +327,7 @@ priv fn hash_blocks(s: Store, first: u32, roots: [btorrent.Sha256Hash]) -> Vec<b
 }
 
 /// The v2 hashes of `count` pieces from `first` on.
-priv fn hash_pieces(s: Store, first: u32, count: u32) -> Vec<btorrent.Sha256Hash> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn hash_pieces(s: Store, first: u32, count: u32) -> Vec<btorrent.Sha256Hash> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let out: Vec<btorrent.Sha256Hash> = []
     let leaves: Vec<btorrent.Sha256Hash> = []
     let data = std.bytes.Bytes.with_capacity(CHUNK)
@@ -339,7 +339,7 @@ priv fn hash_pieces(s: Store, first: u32, count: u32) -> Vec<btorrent.Sha256Hash
 }
 
 /// Adds the hashes of a piece's blocks to `out`, and answers the piece's v2 hash.
-priv fn hash_leaves(s: Store, piece: u32, mut data: std.bytes.Bytes, mut out: Vec<btorrent.Sha256Hash>) -> btorrent.Sha256Hash needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn hash_leaves(s: Store, piece: u32, mut data: std.bytes.Bytes, mut out: Vec<btorrent.Sha256Hash>) -> btorrent.Sha256Hash needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if piece >= s.layout.pieces() { fail invalid(.FileRead, .None) }
     let .Some(x) = v2_shape(s, piece) else { fail invalid(.FileRead, .None) }
     let from = out.len()

@@ -319,7 +319,7 @@ priv fn made_of(text: str, dots: bool) -> bool {
     true
 }
 
-pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     if args.len() < 2 {
         btorrent.tools.warn(USAGE)
         return 0
@@ -366,7 +366,7 @@ priv struct Client {
     quit: bool = false
 }
 
-priv fn operate(move o: Options, reach: btorrent.tools.Reach) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Quit, btorrent.Error } {
+priv fn operate(move o: Options, reach: btorrent.tools.Reach) needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Quit, btorrent.Error } {
     let started = std.sys.Clock.now()
     let state = btorrent.SessionState.new()
     let kept = (try std.sys.Fs.read(".ses_state")).ok() ?? []
@@ -415,23 +415,23 @@ priv fn operate(move o: Options, reach: btorrent.tools.Reach) needs { std.sys.Ho
 }
 
 /// Runs the lanes over files in memory that forget what is written to them.
-priv fn without_disk(lanes: btorrent.Lanes) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } {
+priv fn without_disk(lanes: btorrent.Lanes) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } {
     provide { std.sys.MemFs } { forgetting(lanes) }
 }
 
-priv fn forgetting(lanes: btorrent.Lanes) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } {
+priv fn forgetting(lanes: btorrent.Lanes) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } {
     provide { btorrent.tools.disk_io_stress_test.Nowhere } { lanes.run() }
 }
 
 /// Puts the terminal in a mode where each key comes at once, if the input is one.
-priv fn raw_mode() -> Option<std.sys.TtyMode> needs { std.sys.Tty } {
+priv fn raw_mode() -> Option<std.sys.TtyMode> needs { std.os.Libc, std.sys.Tty } {
     let fd = std.os.from_raw(0)
     let got = try std.sys.Tty.raw_mode(fd)
     let _ = std.os.into_raw(move fd)
     got.ok()
 }
 
-priv fn restore(mode: std.sys.TtyMode) needs { std.sys.Tty } {
+priv fn restore(mode: std.sys.TtyMode) needs { std.os.Libc, std.sys.Tty } {
     let fd = std.os.from_raw(0)
     let _ = try std.sys.Tty.restore(fd, mode)
     let _ = std.os.into_raw(move fd)
@@ -491,7 +491,7 @@ priv fn Client.take_keys(mut c: Client) {
 }
 
 /// Runs the session until a key is pressed or the time is over.
-priv fn Client.pump(mut c: Client, mut s: btorrent.Session, time: u64) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Client.pump(mut c: Client, mut s: btorrent.Session, time: u64) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let end = std.sys.Clock.now() + time
     loop {
         c.take_keys()
@@ -504,7 +504,7 @@ priv fn Client.pump(mut c: Client, mut s: btorrent.Session, time: u64) needs { s
 }
 
 /// The next key, whenever it comes.
-priv fn Client.key(mut c: Client, mut s: btorrent.Session) -> u16 needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Client.key(mut c: Client, mut s: btorrent.Session) -> u16 needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     while c.keys.is_empty() { c.pump(mut s, 1_000_000_000)? }
     let k = c.keys[0]
     let _ = try c.keys.remove(0)
@@ -512,7 +512,7 @@ priv fn Client.key(mut c: Client, mut s: btorrent.Session) -> u16 needs { std.sy
 }
 
 /// A line that is typed, shown as it is.
-priv fn Client.typed_line(mut c: Client, mut s: btorrent.Session) -> str needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Client.typed_line(mut c: Client, mut s: btorrent.Session) -> str needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let out: Vec<u8> = []
     loop {
         let k = c.key(mut s)?
@@ -641,10 +641,10 @@ priv fn Client.scan(mut c: Client, mut s: btorrent.Session) needs { std.sys.Host
 }
 
 /// Asks for a torrent's resume data.
-priv fn Client.save(mut c: Client, mut s: btorrent.Session, id: btorrent.TorrentId, when: btorrent.SaveIf) needs { std.sys.Fs } { if (try s.save_resume_data(id, when, true)) is .Ok(_) { c.saving += 1 } }
+priv fn Client.save(mut c: Client, mut s: btorrent.Session, id: btorrent.TorrentId, when: btorrent.SaveIf) needs { std.os.Libc, std.sys.Fs } { if (try s.save_resume_data(id, when, true)) is .Ok(_) { c.saving += 1 } }
 
 /// Acts on the alerts that came, and keeps the ones to show.
-priv fn Client.heed(mut c: Client, mut s: btorrent.Session) needs { std.sys.Host, btorrent.device.Device } {
+priv fn Client.heed(mut c: Client, mut s: btorrent.Session) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } {
     let alerts = std.mem.take(mut c.alerts)
     for p in move alerts {
         if !c.shows(mut s, p) { continue }
@@ -679,7 +679,7 @@ priv fn clock() -> str needs { std.sys.Clock } {
 priv fn two(n: u64) -> str { btorrent.tools.zeros("$n", 2) }
 
 /// Acts on an alert. False when it is not worth showing.
-priv fn Client.shows(mut c: Client, mut s: btorrent.Session, p: btorrent.Posted) -> bool needs { std.sys.Host, btorrent.device.Device } {
+priv fn Client.shows(mut c: Client, mut s: btorrent.Session, p: btorrent.Posted) -> bool needs { std.os.Libc, std.sys.Host, btorrent.device.Device } {
     match p.alert {
         .DhtStats { lookups, buckets, .. } => {
             c.lookups = lookups.clone()
@@ -718,7 +718,7 @@ priv fn Client.shows(mut c: Client, mut s: btorrent.Session, p: btorrent.Posted)
 }
 
 /// Gives an SSL torrent the certificate in the folder `certificates`.
-priv fn Client.certify(mut c: Client, mut s: btorrent.Session, id: btorrent.TorrentId) needs { std.sys.Host, btorrent.device.Device } {
+priv fn Client.certify(mut c: Client, mut s: btorrent.Session, id: btorrent.TorrentId) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } {
     let hash = match (try s.info_hash(id)) { .Ok(h) => (h.v1() ?? btorrent.Sha1Hash.zero()).hex(), .Err(_) => return }
     let mine = "certificates/$hash.pem"
     let key = "certificates/${hash}_key.pem"
@@ -735,7 +735,7 @@ priv fn Client.certify(mut c: Client, mut s: btorrent.Session, id: btorrent.Torr
 }
 
 /// Shows the session again and again, and does what the keys say, until the program is to end.
-priv fn Client.loops(mut c: Client, mut s: btorrent.Session, ctrl_c: btorrent.tools.CtrlC) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Client.loops(mut c: Client, mut s: btorrent.Session, ctrl_c: btorrent.tools.CtrlC) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let left = c.options.loops
     let scan_at = std.sys.Clock.now()
     while !c.quit && left != 0 {
@@ -783,7 +783,7 @@ priv fn Client.count(mut c: Client, s: btorrent.Session, top: i64, width: i64) n
 }
 
 /// Draws what the switches ask for, below the list and the totals.
-priv fn Client.describe(mut c: Client, s: btorrent.Session, width: i64, height: i64) needs { std.sys.Host, btorrent.device.Device } {
+priv fn Client.describe(mut c: Client, s: btorrent.Session, width: i64, height: i64) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } {
     let y = c.list.lines() + 3
     let w = c.show
     let now = std.sys.Clock.now()
@@ -834,7 +834,7 @@ priv fn Client.describe(mut c: Client, s: btorrent.Session, width: i64, height: 
 }
 
 /// Does what the next key says.
-priv fn Client.press(mut c: Client, mut s: btorrent.Session) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Client.press(mut c: Client, mut s: btorrent.Session) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let k = c.key(mut s)?
     if k == END || k == 3 {
         c.quit = true
@@ -890,7 +890,7 @@ priv fn Client.press(mut c: Client, mut s: btorrent.Session) needs { std.sys.Hos
 }
 
 /// Does what a key says to the torrent that is picked.
-priv fn Client.command(mut c: Client, mut s: btorrent.Session, i: u64, key: str) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Client.command(mut c: Client, mut s: btorrent.Session, i: u64, key: str) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let id = c.list.all[i].torrent
     let flags = c.list.all[i].flags
     match key {
@@ -931,7 +931,7 @@ priv fn Client.command(mut c: Client, mut s: btorrent.Session, i: u64, key: str)
 }
 
 /// Saves everything before the program ends.
-priv fn Client.finish(mut c: Client, mut s: btorrent.Session) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Client.finish(mut c: Client, mut s: btorrent.Session) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     c.quit = true
     s.pause_session()
     c.say("saving resume data\n")
@@ -952,4 +952,4 @@ priv fn Client.finish(mut c: Client, mut s: btorrent.Session) needs { std.sys.Ho
     c.say("closing session\n")
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

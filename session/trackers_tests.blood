@@ -61,7 +61,7 @@ priv fn Stage.new(settings: btorrent.Settings) -> Stage needs { std.sys.Net, std
     }
 }
 
-priv fn Stage.close(move s: Stage) needs { std.sys.Net, std.sys.Poll } {
+priv fn Stage.close(move s: Stage) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     let Stage { poller, t, web, udp, own, held, .. } = move s
     t.close(mut poller)
     std.sys.Net.close_quiet(move web)
@@ -110,7 +110,7 @@ priv fn Stage.has(s: Stage, g: Goal) -> bool {
 }
 
 /// Lets the trackers and the session's side run until all of `goal` is there. False after a second.
-priv fn Stage.run(mut s: Stage, goal: Goal) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+priv fn Stage.run(mut s: Stage, goal: Goal) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     let end = std.sys.Clock.now() + 1_000_000_000
     let events: Vec<std.sys.PollEvent> = []
     while std.sys.Clock.now() < end {
@@ -163,7 +163,7 @@ priv fn Stage.serve(mut s: Stage) needs { std.sys.Net } {
 }
 
 test "an HTTP tracker hears that a torrent starts, completes and stops" {
-    provide { std.sys.Host, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.Device.None } {
         let s = Stage.new(btorrent.Settings {})?
         defer s.close()
         let _ = s.add(["http://127.0.0.1:${s.web_port}/announce"])
@@ -187,7 +187,7 @@ test "an HTTP tracker hears that a torrent starts, completes and stops" {
 }
 
 test "the IP filter keeps trackers from being contacted, by address and by name" {
-    provide { std.sys.Host, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.Device.None } {
         let s = Stage.new(btorrent.Settings {})?
         defer s.close()
         let home: std.sys.IpAddr = .V4(std.sys.Ipv4Addr.LOCALHOST)

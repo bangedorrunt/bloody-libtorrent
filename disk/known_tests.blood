@@ -80,7 +80,7 @@ priv fn meet(path: str, fate: Fate) needs { std.sys.Fs } fails { std.sys.IoError
 }
 
 /// Loads half of the second file, lets that meet its fate, and goes on after a start. Answers what was wrong.
-priv fn met(fate: Fate, memory: Memory, way: Way) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Failure, std.sys.IoError } {
+priv fn met(fate: Fate, memory: Memory, way: Way) -> str needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Failure, std.sys.IoError } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let on = std.sync.Shared.new_atomic(0u64)
@@ -140,7 +140,7 @@ priv fn met(fate: Fate, memory: Memory, way: Way) -> str needs { std.sys.Host, s
     std.text.join(wrong, "; ")
 }
 
-priv fn met_all(fates: [Fate], cases: [(Memory, Way)]) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Failure, std.sys.IoError } {
+priv fn met_all(fates: [Fate], cases: [(Memory, Way)]) -> str needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Failure, std.sys.IoError } {
     let out: Vec<str> = []
     for fate in fates { for (memory, way) in cases {
         let got = met(fate, memory, way)?
@@ -150,7 +150,7 @@ priv fn met_all(fates: [Fate], cases: [(Memory, Way)]) -> str needs { std.sys.Ho
 }
 
 test "a file of the torrent's stays its own, whatever becomes of its number and its time" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let fates = [Fate.Nothing, .Touched, .Restored { timely: true }, .Restored { timely: false }, .Unplugged, .Unsteady { times: false }]
         assert met_all(fates, [(Memory.All, Way.Checks), (Memory.All, .Trusts), (Memory.All, .Blind), (Memory.All, .Allocates), (Memory.BeforeTheFile, .Checks), (Memory.Upgraded, .Checks), (Memory.Never, .Checks)])? == ""
         assert met_all([Fate.Unsteady { times: true }], [(Memory.All, Way.Checks), (Memory.All, .Trusts), (Memory.All, .Blind), (Memory.All, .Allocates), (Memory.BeforeTheFile, .Checks), (Memory.Upgraded, .Checks)])? == ""
@@ -158,14 +158,14 @@ test "a file of the torrent's stays its own, whatever becomes of its number and 
 }
 
 test "a file that somebody put in the place of the torrent's is never written to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let fates = [Fate.Another { size: 150 }, .Another { size: 77 }, .Another { size: 300 }, .Over { size: 150 }, .Over { size: 77 }, .Over { size: 300 }]
         assert met_all(fates, [(Memory.All, Way.Checks), (Memory.All, .Trusts), (Memory.All, .Blind), (Memory.All, .Allocates), (Memory.BeforeTheFile, .Checks), (Memory.Upgraded, .Checks), (Memory.Never, .Checks)])? == ""
     }
 }
 
 test "what is known of the files is the same after a start" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(520, 3)
         let disk = Disk.new(btorrent.Settings {})
         defer Disk.close(move disk)
@@ -192,7 +192,7 @@ priv fn noted_there(s: Store, file: u32, path: str) -> u64 needs { std.sys.Fs } 
 }
 
 test "what one lane notes stays when another one looked at the file just before" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(200_000, 3)
         let spoiled = sample(200_000, 4)
         let disk = Disk.new(btorrent.Settings {})
@@ -216,14 +216,14 @@ test "what one lane notes stays when another one looked at the file just before"
 }
 
 test "a file is not whole while a piece of it that came wrong is missing, whenever the system sets its time" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } {
         let data = sample(200_000, 3)
         let spoiled = sample(200_000, 4)
         let disk = Disk.new(btorrent.Settings {})
         defer Disk.close(move disk)
         // The wrong piece is found out before the last other one is there, after it, or while a lane looks at the file.
         for order in 0u32..3 {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let path = "/$order/film"
                 let s = Store.open(disk, layout_of(32768, [("film", 200_000)]), "/$order", Options {})?
                 defer quit(move s)
@@ -252,7 +252,7 @@ test "a file is not whole while a piece of it that came wrong is missing, whenev
 }
 
 test "two lanes can end a file at the same moment, whichever looks first" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(200_000, 3)
         let disk = Disk.new(btorrent.Settings {})
         defer Disk.close(move disk)
@@ -285,7 +285,7 @@ test "two lanes can end a file at the same moment, whichever looks first" {
 }
 
 test "a whole file that comes back from a backup counts again after a check, and somebody's own doesn't" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
         let all = btorrent.Bitfield.full(9)
@@ -313,7 +313,7 @@ test "a whole file that comes back from a backup counts again after a check, and
 }
 
 test "a file that somebody put in the place of a skipped one stays when nothing was looked at before it is chosen" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let data = sample(520, 3)
         let disk = Disk.new(btorrent.Settings {})
@@ -332,7 +332,7 @@ test "a file that somebody put in the place of a skipped one stays when nothing 
 }
 
 test "files that were there before the torrent are taken over, also when it starts again before they were written to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
         let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
@@ -371,7 +371,7 @@ priv fn without_number(st: std.sys.Stat) -> std.sys.Stat {
 }
 
 test "a file that had only just begun before an update goes on where files have no numbers, and after a recheck" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { std.os.Libc, Numberless } {
         let data = sample(200_000, 3)
         let l = layout_of(65536, [("film", 200_000)])
         let m = torrent_of(l.clone(), data)
@@ -425,7 +425,7 @@ priv layer Late(wrote: Shared<Atomic<u64>>): std.sys.Fs needs { std.sys.Fs } {
 test "a whole file stays the torrent's beside one that somebody replaced, also where its time is set when it closes" {
     let wrote = Shared.new_atomic(0u64)
     defer Shared.release_atomic(move wrote)
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } { provide { Late(wrote) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } { provide { std.os.Libc, Late(wrote) } {
         let data = sample(300_000, 3)
         let l = layout_of(65536, [("one", 150_000), ("two", 150_000)])
         let m = torrent_of(l.clone(), data)
@@ -483,7 +483,7 @@ test "on macOS a file is noted with its last time, also where the system shows t
     for few in [false, true] {
         let wrote = Shared.new_atomic(0u64)
         defer Shared.release_atomic(move wrote)
-        provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Unsettled(wrote) } {
+        provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { std.os.Libc, Unsettled(wrote) } {
             let first: u64 = if few { 2 * 65536 + 421 } else { 150_000 }
             let data = sample(400_000, 3)
             let l = layout_of(65536, [("one", first), ("two", 400_000 - first)])
@@ -523,7 +523,7 @@ test "on macOS a file that somebody wrote over while it loaded, or right before 
     for (whole, closed) in [(false, false), (false, true), (true, false)] {
         let wrote = Shared.new_atomic(0u64)
         defer Shared.release_atomic(move wrote)
-        provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Unsettled(wrote) } {
+        provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { std.os.Libc, Unsettled(wrote) } {
             let data = sample(200_000, 3)
             let l = layout_of(65536, [("one", 200_000)])
             let m = torrent_of(l.clone(), data)
@@ -555,7 +555,7 @@ test "on macOS a file that somebody wrote over while it loaded, or right before 
 }
 
 test "a file of which only a small last piece was whole before an update goes on, and one that somebody changed there or filled doesn't" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let disk = Disk.new(btorrent.Settings {})
@@ -589,7 +589,7 @@ test "a file of which only a small last piece was whole before an update goes on
 }
 
 test "a file taken over from an earlier version stays the torrent's after too few bytes to tell it by, also where files have no numbers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { std.os.Libc, Numberless } {
         let data = sample(400_000, 3)
         let l = layout_of(65536, [("one", 2 * 65536 + 421), ("two", 400_000 - 2 * 65536 - 421)])
         let m = torrent_of(l.clone(), data)
@@ -644,7 +644,7 @@ test "a file that was there before stays the torrent's after a normal end, also 
     for (given, removed, looked) in [(false, false, false), (false, true, false), (true, false, false), (true, true, false), (false, false, true), (true, true, true)] {
         let wrote = Shared.new_atomic(0u64)
         defer Shared.release_atomic(move wrote)
-        provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } { provide { LateEnd(wrote) } {
+        provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } { provide { std.os.Libc, LateEnd(wrote) } {
             let data = sample(400_000, 3)
             let l = layout_of(65536, [("one", 2 * 65536 + 421), ("two", 400_000 - 2 * 65536 - 421)])
             let m = torrent_of(l.clone(), data)
@@ -678,7 +678,7 @@ test "a file that was there before stays the torrent's after a normal end, also 
 }
 
 test "somebody's own file that takes the place of one while it loads is refused after a pause, also where files have no numbers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { Numberless } {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } { provide { std.os.Libc, Numberless } {
         let data = sample(200_000, 3)
         let l = layout_of(65536, [("film", 200_000)])
         let m = torrent_of(l.clone(), data)
@@ -706,7 +706,7 @@ test "somebody's own file that takes the place of one while it loads is refused 
 }
 
 test "a file that somebody makes just before the disk takes up space for one stays as it is" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let disk = Disk.new(btorrent.Settings {})
         defer Disk.close(move disk)
         let s = Store.open(disk, moves_layout(), "/save", Options { mode: .Allocate })?
@@ -721,7 +721,7 @@ test "a file that somebody makes just before the disk takes up space for one sta
 }
 
 test "a file that was somebody else's at the start gets its place when it is chosen again and theirs is gone" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let yes = btorrent.Priority.NORMAL
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
@@ -757,7 +757,7 @@ test "a file that was somebody else's at the start gets its place when it is cho
 }
 
 test "a file that was there before the torrent is taken over too when the first check was cut short" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
         let dir = std.r#test.TempDir.with_prefix("btorrent-known")?
@@ -802,7 +802,7 @@ priv enum Mishap {
 
 /// Lets that happen to a file of the torrent's. The first start answers whether it refuses the file, and changes nothing in
 /// it then. After a recheck that a person asked for, it is right in any case.
-priv fn after(what: Mishap, mode: btorrent.StorageMode, refused: bool) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Failure, std.sys.IoError } {
+priv fn after(what: Mishap, mode: btorrent.StorageMode, refused: bool) -> str needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { Failure, std.sys.IoError } {
     let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
     let data = sample(520, 3)
     let m = torrent_of(moves_layout(), data)
@@ -865,7 +865,7 @@ priv fn after(what: Mishap, mode: btorrent.StorageMode, refused: bool) -> str ne
 }
 
 test "a file in doubt is refused, and a recheck that a person asks for takes it back and repairs it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         for what in [Mishap.Zeros { from: 0, to: 100 }, .Zeros { from: 20, to: 150 }] {
             for mode in [btorrent.StorageMode.Sparse, .Allocate] { assert after(what, mode, true)? == "" }
         }
@@ -873,13 +873,13 @@ test "a file in doubt is refused, and a recheck that a person asks for takes it 
 }
 
 test "what came after the last save doesn't make a file somebody else's, and neither does a loss" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         for what in [Mishap.Spoilt, .Late, .Again, .Zeros { from: 0, to: 150 }] { for mode in [btorrent.StorageMode.Sparse, .Allocate] { assert after(what, mode, false)? == "" } }
     }
 }
 
 test "a short file of somebody's under a name that the disk hasn't used stays as it is, also with full allocation" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
@@ -912,7 +912,7 @@ test "a short file of somebody's under a name that the disk hasn't used stays as
 }
 
 test "what a kill left of a file that was just made is the torrent's, and somebody's own is not" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
@@ -943,7 +943,7 @@ test "what a kill left of a file that was just made is the torrent's, and somebo
 }
 
 test "a piece that a skipped file shares still counts when somebody's file has its name, since the bytes are in the part file" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(218_000, 3)
         let m = torrent_of(loss_layout(), data)
         let disk = Disk.new(btorrent.Settings {})
@@ -971,7 +971,7 @@ test "a piece that a skipped file shares still counts when somebody's file has i
 }
 
 test "one replaced file doesn't keep the others from their start" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
@@ -1006,7 +1006,7 @@ test "one replaced file doesn't keep the others from their start" {
 }
 
 test "a small file whose time changed counts beside a skipped one that has the rest of its piece" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let l = layout_of(256, [("t/small", 100), ("t/film", 924)])
         let data = sample(1024, 3)
@@ -1031,7 +1031,7 @@ test "a small file whose time changed counts beside a skipped one that has the r
 }
 
 test "a small file of the right size counts as the torrent's only with a piece that is right" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let l = layout_of(256, [("t/a", 200), ("t/b", 100), ("t/c", 724)])
         let data = sample(1024, 3)
         let m = torrent_of(l.clone(), data)
@@ -1066,7 +1066,7 @@ test "a small file of the right size counts as the torrent's only with a piece t
 }
 
 test "a small file is known by its own bytes alone when nothing else has the rest of its piece" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let l = layout_of(16384, [("t/a", 9000), ("t/b", 5000), ("t/c", 2384)])
         let data = sample(16384, 3)
         let m = torrent_of(l.clone(), data)
@@ -1122,7 +1122,7 @@ priv enum Edit {
 }
 
 /// Writes the pieces that are missing as a lane does, as far as the disk takes them.
-priv fn fill(s: Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } {
+priv fn fill(s: Store, data: [u8]) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     for p in 0..s.layout.pieces() {
         if s.has(p) { continue }
         let from = p.to_u64() * DONE_PIECE
@@ -1136,7 +1136,7 @@ test "a finished file that somebody changed stays as it is, also when it is shor
         let data = sample(l.total, 3)
         let m = torrent_of(l.clone(), data)
         for edit in [Edit.Shorter, .CutOff, .Tag, .TagAlone, .WordAlone] { for (noted, paused) in [(true, false), (false, false), (true, true)] {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, l.clone(), "/save", Options {})?
@@ -1178,7 +1178,7 @@ test "a finished file that somebody changed stays as it is, also when it is shor
 }
 
 test "what a backup brings back right after a kill is read before it counts" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // The drive can name holes, so nothing of the torrent's own would be read here.
         let dir = std.r#test.TempDir.with_prefix("btorrent-disk")?
         defer std.r#test.TempDir.close_quiet(move dir)

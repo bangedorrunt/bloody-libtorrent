@@ -15,7 +15,7 @@ priv fn change(mut s: btorrent.Settings, name: str, value: str) -> bool {
 /// `done` once everything is there and checked, and how much it uploaded whenever that changed.
 /// `options` are settings as `name=value`, and peers as `peer=<ip:port>`. With an `alert_mask` it says every
 /// alert, and the milliseconds since the start.
-pub fn client(source: str, folder: str, listen: str, options: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error, std.Malformed } {
+pub fn client(source: str, folder: str, listen: str, options: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error, std.Malformed } {
     let settings = btorrent.Settings { listen_interfaces: listen.clone(), alert_mask: 1 | 64, enable_dht: false, enable_lsd: false, enable_upnp: false, enable_natpmp: false }
     let peers: Vec<std.sys.SocketAddr> = []
     for i in 0..options.len() {

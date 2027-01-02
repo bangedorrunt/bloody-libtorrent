@@ -66,13 +66,13 @@ priv fn Scripted.new(habit: Habit, name: u8) -> Scripted needs { std.sys.Net } f
     Scripted { habit, door: std.os.into_raw(move fd), port, name, input: std.bytes.Bytes.new(), out: std.bytes.Bytes.new() }
 }
 
-priv fn Scripted.close(p: Scripted) needs { std.sys.Net } {
+priv fn Scripted.close(p: Scripted) needs { std.os.Libc, std.sys.Net } {
     for fd in [p.door, p.fd] { if fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(fd)) } }
 }
 
 priv fn habit_byte(at: u64) -> u8 { ((at * 2654435761) >> 13 & 255).to_u8() }
 
-priv fn Scripted.turn(mut p: Scripted, now: u64) needs { std.sys.Net } {
+priv fn Scripted.turn(mut p: Scripted, now: u64) needs { std.os.Libc, std.sys.Net } {
     if p.fd == -2 { return }
     if p.fd < 0 {
         let door = std.os.from_raw(p.door)
@@ -128,7 +128,7 @@ priv fn Scripted.hear(mut p: Scripted, now: u64) {
     for r in asks { if p.chokes { btorrent.wire.write_reject(mut p.out, r) } else { p.asked.push(r) } }
 }
 
-priv fn Scripted.speak(mut p: Scripted, now: u64) needs { std.sys.Net } {
+priv fn Scripted.speak(mut p: Scripted, now: u64) needs { std.os.Libc, std.sys.Net } {
     if p.offers_at > 0 && now >= p.offers_at {
         p.offers_at = 0
         for i in 0..p.habit.has { btorrent.wire.write_have(mut p.out, i) }
@@ -197,7 +197,7 @@ priv fn Scripted.send_block(mut p: Scripted, r: Request, spoiled: bool) {
     }
 }
 
-priv fn Scripted.hang_up(mut p: Scripted) needs { std.sys.Net } {
+priv fn Scripted.hang_up(mut p: Scripted) needs { std.os.Libc, std.sys.Net } {
     std.sys.Net.close_quiet(std.os.from_raw(p.fd))
     std.sys.Net.close_quiet(std.os.from_raw(p.door))
     p.fd = -2
@@ -209,8 +209,8 @@ priv fn meet_peers(habits: [Habit]) -> Vec<Scripted> needs { std.sys.Net } fails
     for h in habits { peers.push(Scripted.new(h, 'a' + peers.len().to_u8())?) }
     peers
 }
-priv fn turn_peers(mut peers: Vec<Scripted>, now: u64) needs { std.sys.Net } { for i in 0..peers.len() { peers[i].turn(now) } }
-priv fn close_peers(peers: [Scripted]) needs { std.sys.Net } { for p in peers { p.close() } }
+priv fn turn_peers(mut peers: Vec<Scripted>, now: u64) needs { std.os.Libc, std.sys.Net } { for i in 0..peers.len() { peers[i].turn(now) } }
+priv fn close_peers(peers: [Scripted]) needs { std.os.Libc, std.sys.Net } { for p in peers { p.close() } }
 
 priv fn habit_torrent(save_path: str) -> AddTorrent fails { Fault } {
     let made = NewTorrent.new([FileEntry { path: "data", size: HABIT_PIECES.to_u64() * HABIT_SIZE.to_u64(), offset: 0 }], CreateOptions { format: .V1, piece_length: HABIT_SIZE })?
@@ -235,7 +235,7 @@ priv fn watched() -> Vec<(u64, str)> {
 
 /// Downloads from the peers and answers the names of the counters that moved, or were above 0 for a while. Only the first peer
 /// may be banned.
-priv fn moved_with(habits: [Habit], settings: Settings) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn moved_with(habits: [Habit], settings: Settings) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let to = std.r#test.TempDir.with_prefix("btorrent-habits")?
     defer std.r#test.TempDir.close_quiet(move to)
     let peers = meet_peers(habits)?
@@ -286,7 +286,7 @@ priv fn moved_with(habits: [Habit], settings: Settings) -> Vec<str> needs { std.
 }
 
 /// Whether the counters that move are the three that move in every download and `more`, as in libtorrent.
-priv fn moves(what: str, habits: [Habit], more: [str]) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn moves(what: str, habits: [Habit], more: [str]) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let want: Vec<str> = ["peer.num_peers_end_game", "picker.incoming_piece_picks"]
     if !habits[0].offer { want.push("picker.unchoke_piece_picks") }
     for x in more { want.push(x.clone()) }
@@ -300,7 +300,7 @@ priv fn moves(what: str, habits: [Habit], more: [str]) -> bool needs { std.sys.N
 }
 
 test "peers that refuse, choke, repeat and spoil blocks move the counters they move in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert moves("nothing odd", [Habit {}], [])?
         assert moves("refuses a block", [Habit { refuse: 10 }], [])?
         assert moves("refuses the last block", [Habit { refuse: 63 }], ["picker.reject_piece_picks"])?
@@ -313,14 +313,14 @@ test "peers that refuse, choke, repeat and spoil blocks move the counters they m
 }
 
 test "a peer that spoils one block of a piece it shares with another is found and banned, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert moves("shares a spoiled piece", [Habit { has: 1, bad: 1, choke: 2 }, Habit { has: 1, unchoke: 60 }, Habit { unchoke: 800 }], ["net.recv_failed_bytes", "peer.num_banned_peers", "picker.reject_piece_picks"])?
         assert moves("shares a spoiled piece and leaves", [Habit { has: 1, bad: 1, leave: 2 }, Habit { has: 1, unchoke: 60 }, Habit { unchoke: 800 }], ["net.recv_failed_bytes", "peer.num_banned_peers"])?
     }
 }
 
 test "peers that share a bad piece are on parole, unless the setting is off, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let shared = [Habit { has: 1, bad: 1, choke: 2 }, Habit { has: 1, unchoke: 60 }, Habit { unchoke: 800 }]
         assert moved_with(shared, Settings {})?.contains("on parole")
         assert !moved_with(shared, Settings { use_parole_mode: false })?.contains("on parole")
@@ -329,7 +329,7 @@ test "peers that share a bad piece are on parole, unless the setting is off, as 
 
 /// Goes on with a download of which only the last `partly` pieces are missing, each with one block here, from two peers on parole.
 /// The first sends `bad` wrong blocks. Answers whether it finished in time, how many pieces failed, and how many peers were banned.
-priv fn rest_on_parole(partly: u32, bad: u32) -> (bool, i64, i64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn rest_on_parole(partly: u32, bad: u32) -> (bool, i64, i64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let to = std.r#test.TempDir.with_prefix("btorrent-rest")?
     defer std.r#test.TempDir.close_quiet(move to)
     let peers = meet_peers([Habit { bad }, Habit {}])?
@@ -362,14 +362,14 @@ priv fn rest_on_parole(partly: u32, bad: u32) -> (bool, i64, i64) needs { std.sy
 }
 
 test "a bad peer on parole is found while it goes on with started pieces" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for partly in [1u32, 3] {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for partly in [1u32, 3] {
         let (done, failed, banned) = rest_on_parole(partly, 1000000)?
         assert (partly, done, banned <= 1, failed <= 4 * partly.to_i64()) == (partly, true, true, true)
     } }
 }
 
 test "a peer on parole goes on with a piece that another one left" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let to = std.r#test.TempDir.with_prefix("btorrent-left")?
         defer std.r#test.TempDir.close_quiet(move to)
         lay_bytes(std.path.join(to.path(), "data"), HABIT_PIECES.to_u64() * HABIT_SIZE.to_u64())?
@@ -400,7 +400,7 @@ test "a peer on parole goes on with a piece that another one left" {
 }
 
 test "a peer that stalls is not asked again for what it owes, and moves the counters it moves in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert moves("stalls", [Habit { stall: 10 }], [])?
         assert moves("stalls at the last block", [Habit { stall: 63 }], [])?
         assert moves("stalls for longer at the last block", [Habit { stall: 63, pause: 6000 }], [])?
@@ -408,14 +408,14 @@ test "a peer that stalls is not asked again for what it owes, and moves the coun
 }
 
 test "a peer without other work asks again after five seconds for a block that a silent peer holds, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert moves("waits", [Habit { has: 1, unchoke: 300 }, Habit { has: 1, stall: 0, pause: 8000 }, Habit { wait: 110, unchoke: 600 }], ["picker.end_game_piece_picks"])?
     }
 }
 
 /// The blocks that `BlockTimeout` names until three seconds after the first. A peer is late after one, and a
 /// busy machine may take longer to get there.
-priv fn late_blocks(habits: [Habit]) -> Vec<(u32, u32)> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn late_blocks(habits: [Habit]) -> Vec<(u32, u32)> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-late")?
     defer std.r#test.TempDir.close_quiet(move to)
     let peers = meet_peers(habits)?
@@ -445,7 +445,7 @@ priv fn late_blocks(habits: [Habit]) -> Vec<(u32, u32)> needs { std.sys.Net, std
 }
 
 test "a late block is named once its piece has no other to ask for, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert late_blocks([Habit { has: 1, stall: 0, pause: 60_000 }])? == [(0, 3)]
         // All but the last ten blocks are here, in pieces of which nothing is left to ask for.
         let late = late_blocks([Habit { stall: 54, pause: 60_000 }])?
@@ -454,7 +454,7 @@ test "a late block is named once its piece has no other to ask for, as in libtor
 }
 
 /// The failed and the redundant bytes in the status after a download from these peers.
-priv fn wasted(habits: [Habit]) -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn wasted(habits: [Habit]) -> (u64, u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let to = std.r#test.TempDir.with_prefix("btorrent-wasted")?
     defer std.r#test.TempDir.close_quiet(move to)
     let peers = meet_peers(habits)?
@@ -482,7 +482,7 @@ priv fn wasted(habits: [Habit]) -> (u64, u64) needs { std.sys.Net, std.sys.Poll,
 }
 
 test "the status counts bytes that failed and bytes that came twice" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert wasted([Habit {}])? == (0, 0)
         assert wasted([Habit { twice: 10 }])? == (0, 16384)
         // The second peer comes when the first is through, or they share the bad piece and nobody knows whose fault it is.
@@ -514,7 +514,7 @@ priv fn stands(what: str, got: str, want: str) -> bool needs { std.sys.Stdio } {
 }
 
 /// Runs the session for a while, and shorter once `over` counts something.
-priv fn go_on(mut s: Session, mut peers: Vec<Scripted>, ms: u64, over: Option<Metric> = .None) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn go_on(mut s: Session, mut peers: Vec<Scripted>, ms: u64, over: Option<Metric> = .None) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + ms * MS
     let seen = false
     while std.sys.Clock.now() < end {
@@ -544,7 +544,7 @@ priv fn quiet_settings() -> Settings { Settings { alert_mask: -1, listen_interfa
 
 /// Downloads from the peers, waits `linger` more, and says what the counters say then. With `again` the
 /// files are checked once more first.
-priv fn downloaded(habits: [Habit], settings: Settings, linger: u64, again: bool = false) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn downloaded(habits: [Habit], settings: Settings, linger: u64, again: bool = false) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-metrics")?
     defer std.r#test.TempDir.close_quiet(move to)
     let peers = meet_peers(habits)?
@@ -570,7 +570,7 @@ priv fn downloaded(habits: [Habit], settings: Settings, linger: u64, again: bool
 }
 
 /// What the counters say a second after a torrent was added whose file has its first `bytes`.
-priv fn begun(bytes: u64, have: u64, seed: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn begun(bytes: u64, have: u64, seed: bool) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-metrics")?
     defer std.r#test.TempDir.close_quiet(move to)
     lay_bytes("${to.path()}/data", bytes)?
@@ -600,7 +600,7 @@ priv fn begun(bytes: u64, have: u64, seed: bool) -> str needs { std.sys.Net, std
 priv const WHOLE: u64 = 1048576
 
 test "pieces are counted as in libtorrent when they come from peers, from resume data and from a check" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = quiet_settings()
         assert stands("download", downloaded([Habit {}], set, 1200)?, "connection_attempts 1, non_filter_torrents 1, num_have_pieces 16, num_outstanding_accept 1, num_piece_passed 16, num_total_pieces_added 16, num_seeding_torrents 1")
         assert stands("recheck", downloaded([Habit {}], set, 1200, true)?, "connection_attempts 1, non_filter_torrents 1, num_have_pieces 32, num_outstanding_accept 1, num_piece_passed 16, num_total_pieces_added 16, num_seeding_torrents 1")
@@ -612,7 +612,7 @@ test "pieces are counted as in libtorrent when they come from peers, from resume
 }
 
 test "blocks that came for nothing are counted under libtorrent's reasons" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = quiet_settings()
         // Leaves in the middle of a block.
         assert stands("cut", downloaded([Habit { has: 1, cut: 1 }, Habit { unchoke: 700 }], set, 1200)?, "recv_redundant_bytes 5000, connection_attempts 2, non_filter_torrents 1, num_have_pieces 16, num_outstanding_accept 1, num_piece_passed 16, num_total_pieces_added 16, num_seeding_torrents 1, waste_piece_closing 5000")
@@ -640,7 +640,7 @@ priv fn two_halves(path: str) -> AddTorrent fails { Fault } {
 }
 
 /// What the counters say of one torrent after another, each in another state.
-priv fn states() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn states() -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-metrics")?
     defer std.r#test.TempDir.close_quiet(move to)
     std.sys.Fs.make_dir_all("${to.path()}/half/data")?
@@ -681,7 +681,7 @@ priv fn states() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.
 }
 
 test "torrents are counted by their state as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = states()?
         assert stands("half", got[0], "num_have_pieces 8, num_outstanding_accept 1, num_total_pieces_added 16, num_upload_only_torrents 1")
         assert stands("paused", got[1], "non_filter_torrents 1, num_have_pieces 8, num_outstanding_accept 1, num_stopped_torrents 1, num_total_pieces_added 32")
@@ -699,7 +699,7 @@ priv fn spare_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
 }
 
 /// The counters after a peer connected, after a second port was opened beside, and after only that is left.
-priv fn doors() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn doors() -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-metrics")?
     defer std.r#test.TempDir.close_quiet(move to)
     let set = quiet_settings()
@@ -732,7 +732,7 @@ priv fn doors() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.s
 }
 
 test "a port that a peer came in by counts as reachable once the ports change, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = doors()?
         assert stands("one", got[0], "non_filter_torrents 1, num_downloading_torrents 1, num_outstanding_accept 1, num_total_pieces_added 16")
         assert stands("two", got[1], "has_incoming_connections 1, non_filter_torrents 1, num_downloading_torrents 1, num_outstanding_accept 2, num_total_pieces_added 16")
@@ -741,7 +741,7 @@ test "a port that a peer came in by counts as reachable once the ports change, a
 }
 
 /// Tells an announce of three peers at a port, once.
-priv fn name_three(web: std.os.Fd, port: u16) needs { std.sys.Net } {
+priv fn name_three(web: std.os.Fd, port: u16) needs { std.os.Libc, std.sys.Net } {
     let taken = try { std.os.into_raw(std.sys.Net.accept(web)?) } catch { _ => return }
     let fd = std.os.from_raw(taken)
     defer std.sys.Net.close_quiet(move fd)
@@ -756,7 +756,7 @@ priv fn name_three(web: std.os.Fd, port: u16) needs { std.sys.Net } {
 
 /// The counters 2.5 seconds after a torrent learned of peers that take connections and say nothing: of
 /// three from its tracker, or of two at ports where nobody listens. The last number is the peers looked at.
-priv fn dialled(tracker: bool) -> (str, i64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn dialled(tracker: bool) -> (str, i64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-metrics")?
     defer std.r#test.TempDir.close_quiet(move to)
     let web = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
@@ -792,7 +792,7 @@ priv fn dialled(tracker: bool) -> (str, i64) needs { std.sys.Net, std.sys.Poll, 
 }
 
 test "attempts to connect are counted as in libtorrent, apart from those of a first burst" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (named, looks) = dialled(true)?
         assert stands("boost", named, "boost_connection_attempts 3, non_filter_torrents 1, num_downloading_torrents 1, num_outstanding_accept 1, num_total_pieces_added 16")
         assert looks == 3
@@ -801,14 +801,14 @@ test "attempts to connect are counted as in libtorrent, apart from those of a fi
     }
 }
 
-priv fn say_raw(raw: i32, b: std.bytes.Bytes) needs { std.sys.Net } {
+priv fn say_raw(raw: i32, b: std.bytes.Bytes) needs { std.os.Libc, std.sys.Net } {
     let fd = std.os.from_raw(raw)
     let _ = try std.sys.Net.send(fd, b)
     let _ = std.os.into_raw(move fd)
 }
 
 /// The most that waited for a limit: peers and bytes, for a download at 200 kB/s and an upload at 100 kB/s.
-priv fn limited(up: bool) -> (i64, i64, i64, i64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn limited(up: bool) -> (i64, i64, i64, i64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-metrics")?
     defer std.r#test.TempDir.close_quiet(move to)
     if up { lay_bytes("${to.path()}/data", WHOLE)? }
@@ -848,7 +848,7 @@ priv fn limited(up: bool) -> (i64, i64, i64, i64) needs { std.sys.Net, std.sys.P
 }
 
 test "peers and bytes that wait for a limit are counted for each direction, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let d = limited(false)?
         assert d.0 == 1 && d.1 > 0 && d.2 == 0 && d.3 == 0
         let u = limited(true)?
@@ -857,7 +857,7 @@ test "peers and bytes that wait for a limit are counted for each direction, as i
 }
 
 /// Gives the metadata to the one peer that asks for it, `wait` milliseconds late.
-priv fn give_metadata(door: std.os.Fd, info: [u8], wait: u64, name: u8) needs { std.sys.Net } {
+priv fn give_metadata(door: std.os.Fd, info: [u8], wait: u64, name: u8) needs { std.os.Libc, std.sys.Net } {
     let taken = try { std.os.into_raw(std.sys.Net.accept(door)?) } catch { _ => return }
     let fd = std.os.from_raw(taken)
     defer std.sys.Net.close_quiet(move fd)
@@ -894,7 +894,7 @@ priv fn give_metadata(door: std.os.Fd, info: [u8], wait: u64, name: u8) needs { 
 }
 
 /// The counters after two peers gave the same metadata, one of them late, and the size of it.
-priv fn told_twice() -> (str, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn told_twice() -> (str, u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-metrics")?
     defer std.r#test.TempDir.close_quiet(move to)
     let whole = habit_torrent(to.path())?
@@ -928,14 +928,14 @@ priv fn told_twice() -> (str, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs
 }
 
 test "metadata that comes a second time counts as wasted, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (got, n) = told_twice()?
         assert stands("metadata", got, "recv_redundant_bytes $n, connection_attempts 2, non_filter_torrents 1, num_downloading_torrents 1, num_outstanding_accept 1, num_total_pieces_added 16, waste_piece_unknown $n")
     }
 }
 
 test "the session ticks twice a second, as libtorrent does by default" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(Config { settings: quiet_settings(), lanes: 1 })?
         defer lanes.close()
         let nobody: Vec<Scripted> = []
@@ -952,7 +952,7 @@ test "the session ticks twice a second, as libtorrent does by default" {
 
 /// Puts the first piece in while peers owe its blocks, and says what was counted once they sent them all the
 /// same: unknown, end game and cancelled. With `leaves` the first peer is gone before that.
-priv fn put_over(habits: [Habit], leaves: bool) -> Vec<i64> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn put_over(habits: [Habit], leaves: bool) -> Vec<i64> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-put")?
     defer std.r#test.TempDir.close_quiet(move to)
     let peers = meet_peers(habits)?
@@ -991,7 +991,7 @@ priv fn put_over(habits: [Habit], leaves: bool) -> Vec<i64> needs { std.sys.Net,
 }
 
 test "blocks that come after the caller put their piece in are counted as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let owes = Habit { has: 1, stall: 0, pause: 60_000 }
         let later = Habit { has: 1, stall: 0, pause: 60_000, unchoke: 300 }
         assert put_over([owes], false)? == [65536, 0, 0]
@@ -1003,7 +1003,7 @@ test "blocks that come after the caller put their piece in are counted as in lib
 }
 
 test "a write that finds no memory lets libtorrent pick for the peers that have nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for idle in 0u64..3 {
             let to = std.r#test.TempDir.with_prefix("btorrent-memory")?
             defer std.r#test.TempDir.close_quiet(move to)
@@ -1034,7 +1034,7 @@ test "a write that finds no memory lets libtorrent pick for the peers that have 
 }
 
 test "announces that wait for a free connection are counted as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let door = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move door)
         let settings = quiet_settings()
@@ -1071,7 +1071,7 @@ test "announces that wait for a free connection are counted as in libtorrent" {
 
 /// Runs a session with one torrent, whose file is here when `whole`, until `over` or for `ms`. `act` is called with the
 /// seconds that passed and what the session said since. Answers what the session counted.
-priv fn counted_by(set: Settings, whole: bool, p: AddTorrent, ms: u64, over: |Counters| -> bool, act: |mut Session, [Alert]| -> ()) -> Counters needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn counted_by(set: Settings, whole: bool, p: AddTorrent, ms: u64, over: |Counters| -> bool, act: |mut Session, [Alert]| -> ()) -> Counters needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let to = std.r#test.TempDir.with_prefix("btorrent-metrics")?
     defer std.r#test.TempDir.close_quiet(move to)
     if whole { lay_bytes("${to.path()}/data", WHOLE)? }
@@ -1097,7 +1097,7 @@ priv fn counted_by(set: Settings, whole: bool, p: AddTorrent, ms: u64, over: |Co
 }
 
 /// What a session counts that is to connect to one peer through `exit`, or from `port`, and why the connection ended.
-priv fn no_way_out(exit: str, port: u16) -> (Counters, str) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
+priv fn no_way_out(exit: str, port: u16) -> (Counters, str) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Error, Fault } {
     let mute = std.sys.Net.listen(std.sys.SocketAddr.unspecified(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move mute)
     let to = std.sys.SocketAddr.localhost(std.sys.Net.local_port(mute)?)
@@ -1114,7 +1114,7 @@ priv fn no_way_out(exit: str, port: u16) -> (Counters, str) needs { std.sys.Net,
 }
 
 test "a peer that no socket could be opened to counts as missed and not as tried, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let taken = std.sys.Net.listen(std.sys.SocketAddr.unspecified(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move taken)
         // No such device, an address that is not ours, and a port that is in use.
@@ -1130,7 +1130,7 @@ test "a peer that no socket could be opened to counts as missed and not as tried
 }
 
 test "a web seed that is taken away while it is connected counts as aborted, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let mute = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move mute)
         let url = "http://127.0.0.1:${std.sys.Net.local_port(mute)?}/data"
@@ -1144,7 +1144,7 @@ test "a web seed that is taken away while it is connected counts as aborted, as 
 }
 
 test "a whole torrent that waits for its turn counts as a queued seed, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = quiet_settings()
         set.active_seeds = 0
         set.active_downloads = 0
@@ -1160,7 +1160,7 @@ test "a whole torrent that waits for its turn counts as a queued seed, as in lib
 }
 
 test "a request from a peer that is choked is refused and counted, as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = quiet_settings()
         set.unchoke_slots_limit = 0
         set.allowed_fast_set_size = 0
@@ -1185,7 +1185,7 @@ test "a request from a peer that is choked is refused and counted, as in libtorr
 }
 
 test "a look for a peer that finds none is counted, and not repeated while none is due" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let ports = [spare_port()?, spare_port()?]
         let told = false
         let c = counted_by(quiet_settings(), false, plain_torrent("")?, 3500, { _ => false }, |mut s, _said| {
@@ -1214,7 +1214,7 @@ priv fn padded_habit_torrent(save_path: str, padding: u64) -> AddTorrent fails {
 /// An honest peer sends all of the first piece but its last block, and another sends that one with wrong padding. Then the
 /// honest one is asked for it. Answers whether the first piece got whole, how many pieces failed and how many peers were banned.
 /// With `utp` there is a peer over uTP too, so that another task writes.
-priv fn beside_wrong_padding(utp: bool) -> (bool, i64, i64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn beside_wrong_padding(utp: bool) -> (bool, i64, i64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let to = std.r#test.TempDir.with_prefix("btorrent-padding")?
     defer std.r#test.TempDir.close_quiet(move to)
     let p = padded_habit_torrent("${to.path()}/0", 5000)?
@@ -1273,7 +1273,7 @@ priv fn beside_wrong_padding(utp: bool) -> (bool, i64, i64) needs { std.sys.Net,
 }
 
 test "wrong padding from one peer gets no other banned, whoever writes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for utp in [false, true] {
             let (whole, failed, banned) = beside_wrong_padding(utp)?
             if !whole || failed != 0 || banned != 0 { std.sys.Stdio.eprintln("GOT utp $utp whole $whole failed $failed banned $banned") }

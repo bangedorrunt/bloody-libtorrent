@@ -21,7 +21,7 @@ pub fn load_torrent(path: str, save_path: str, limits: TorrentLimits) -> AddTorr
 /// Gives a torrent without metadata its bencoded info dictionary, as if a peer had sent it. False when
 /// the torrent has one already, or when this is not the one its hash names. `Alert.MetadataReceived`
 /// comes when it is taken, `Alert.MetadataFailed` when it is not.
-pub fn Session.set_metadata(mut s: Session, id: TorrentId, info: [u8]) -> bool needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+pub fn Session.set_metadata(mut s: Session, id: TorrentId, info: [u8]) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Fs } fails { Error } {
     let i = s.index(id)?
     if s.torrents[i].metainfo is .Some(_) { return false }
     let v1 = Sha1Hash { bytes: std.crypto.sha1(info) }

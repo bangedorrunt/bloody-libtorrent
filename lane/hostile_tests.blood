@@ -54,7 +54,7 @@ priv fn opening(mut t: btorrent.wire.Dice) -> Vec<u8> {
 }
 
 /// Gives the lane what a peer sent, cut anywhere.
-priv fn Scene.pour(mut s: Scene, peer: Peer, bytes: [u8], mut t: btorrent.wire.Dice) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Scene.pour(mut s: Scene, peer: Peer, bytes: [u8], mut t: btorrent.wire.Dice) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let from: u64 = 0
     while from < bytes.len() {
         let .Some(slot) = s.l.slots.lookup(peer) else { return }
@@ -68,7 +68,7 @@ priv fn Scene.pour(mut s: Scene, peer: Peer, bytes: [u8], mut t: btorrent.wire.D
 }
 
 /// Has a peer send over its socket, where the second lane reads for the first. Things happen meanwhile.
-priv fn Scene.stream(mut s: Scene, peer: Peer, fd: i32, bytes: [u8], mut t: btorrent.wire.Dice) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Scene.stream(mut s: Scene, peer: Peer, fd: i32, bytes: [u8], mut t: btorrent.wire.Dice) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let own = std.os.from_raw(fd)
     let went = (try std.sys.Net.send(own, bytes)) is .Ok(_)
     let _ = std.os.into_raw(move own)
@@ -111,10 +111,10 @@ priv fn Told.listen(mut x: Told, mut l: Lane) {
     }
 }
 
-fn Scene.tell(mut s: Scene, c: Command) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } { let _ = s.l.obey(c, mut s.poller, mut s.held, s.homes) }
+fn Scene.tell(mut s: Scene, c: Command) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } { let _ = s.l.obey(c, mut s.poller, mut s.held, s.homes) }
 
 /// One turn of a torrent's life among hostile peers.
-priv fn Scene.live(mut s: Scene, own: std.sys.SocketAddr, mut peers: Vec<Peer>, mut far: Vec<i32>, mut x: Told, mut t: btorrent.wire.Dice) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Scene.live(mut s: Scene, own: std.sys.SocketAddr, mut peers: Vec<Peer>, mut far: Vec<i32>, mut x: Told, mut t: btorrent.wire.Dice) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     if peers.len() < 4 && (peers.is_empty() || t.pick(6) == 0) {
         let .Ok(fd) = move (try std.sys.Net.connect(own, .None)) else { return }
         far.push(std.os.into_raw(move fd))
@@ -167,7 +167,7 @@ priv fn Scene.live(mut s: Scene, own: std.sys.SocketAddr, mut peers: Vec<Peer>, 
 
 test "whatever peers send, no lane traps, only right data passes, and every block can be fetched again" (seed: u64) {
     let t = btorrent.wire.Dice.new(seed)
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-hostile")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let disk = btorrent.disk.Disk.new(btorrent.Settings {})
@@ -208,7 +208,7 @@ test "whatever peers send, no lane traps, only right data passes, and every bloc
 
 /// The torrent's first block from two peers. The first freezes within it, the second sends all of it, and the first goes on
 /// with other bytes. Answers what the lane said of the block, and whether the piece is right in the end.
-priv fn overtaken(eager: bool, whole: bool) -> (Vec<str>, bool) needs { std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError, btorrent.disk.Failure } {
+priv fn overtaken(eager: bool, whole: bool) -> (Vec<str>, bool) needs { std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError, btorrent.disk.Failure } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-overtaken")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let disk = btorrent.disk.Disk.new(btorrent.Settings {})
@@ -283,7 +283,7 @@ priv fn overtaken(eager: bool, whole: bool) -> (Vec<str>, bool) needs { std.sys.
     (said, passed && right)
 }
 
-fn Scene.pour_all(mut s: Scene, peer: Peer, bytes: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+fn Scene.pour_all(mut s: Scene, peer: Peer, bytes: [u8]) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let .Some(slot) = s.l.slots.lookup(peer) else { return }
     let rx = std.bytes.Bytes.new()
     rx.push_bytes(bytes)
@@ -291,7 +291,7 @@ fn Scene.pour_all(mut s: Scene, peer: Peer, bytes: [u8]) needs { std.sys.Net, st
 }
 
 test "the first whole copy of a block counts, also when another peer froze within it" {
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         for eager in [false, true] {
             for whole in [false, true] {
                 let (said, right) = overtaken(eager, whole)?
@@ -305,7 +305,7 @@ test "the first whole copy of a block counts, also when another peer froze withi
 priv const GAUGES: [btorrent.Metric; 8] = [.NumTcpPeers, .NumPeersConnected, .NumPeersHalfOpen, .NumPeersUpInterested, .NumPeersDownInterested, .NumPeersUpRequests, .NumPeersDownUnchoked, .NumPeersDownRequests]
 
 /// Whether the pieces that passed are on disk as they should be, and every block that did not arrive is free.
-priv fn sound(h: Home, here: Set<u32>, done: Set<u32>) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+priv fn sound(h: Home, here: Set<u32>, done: Set<u32>) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let .Some(c) = h.files() else { return false }
     for piece in 0u32..2 {
         let passed = c.pieces.with({ p => p.is_done(piece) })

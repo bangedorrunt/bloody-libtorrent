@@ -12,7 +12,7 @@ priv fn times_of(s: Session, id: TorrentId) -> (u64, u64, u64) fails { Error } {
 
 /// A seed on a clock that the test turns itself. Pauses it halfway, for a moment or for good, and says
 /// whether its times were right all along.
-priv fn keeps_time(rests: bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn keeps_time(rests: bool) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-clock")?
     defer std.r#test.TempDir.close_quiet(move dir)
     lay_files(dir.path())?
@@ -38,7 +38,7 @@ priv fn keeps_time(rests: bool) -> bool needs { std.sys.Net, std.sys.Poll, std.s
 }
 
 /// Lets `hours` pass, and says whether the three times grew by `each` seconds in every one of them.
-priv fn hours_pass(mut s: Session, id: TorrentId, hours: u32, each: u64) -> bool needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+priv fn hours_pass(mut s: Session, id: TorrentId, hours: u32, each: u64) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Fs } fails { Error } {
     let good = true
     for _ in 0..hours {
         let was = times_of(s, id)?
@@ -52,15 +52,15 @@ priv fn hours_pass(mut s: Session, id: TorrentId, hours: u32, each: u64) -> bool
 }
 
 test "the times of a seed grow for hours, and a short pause makes no difference" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert keeps_time(false)? }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert keeps_time(false)? }
 }
 
 test "the times of a seed stand still while it is paused, until it is removed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert keeps_time(true)? }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert keeps_time(true)? }
 }
 
 test "a torrent says nothing before it says that it was added" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-first")?
         defer std.r#test.TempDir.close_quiet(move dir)
         lay_files(dir.path())?
@@ -89,7 +89,7 @@ priv enum Deed { Nothing, Pause, Remove, Delete, Recheck }
 
 /// Lets a peer say `more` after its handshake for `hash`, does `deed` once it is in, and answers why it
 /// was let go. Nothing when it is still there half a second later.
-priv fn parting(hash: Option<Sha1Hash>, more: [u8], deed: Deed) -> Option<Fault> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn parting(hash: Option<Sha1Hash>, more: [u8], deed: Deed) -> Option<Fault> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-parting")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = true_files(.V1)?
@@ -129,7 +129,7 @@ priv fn parting(hash: Option<Sha1Hash>, more: [u8], deed: Deed) -> Option<Fault>
 }
 
 test "a peer hears why it is let go" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert parting(.Some(Sha1Hash { bytes: ['0'; 20] }), [], .Nothing)? == .Some(Fault.of(.InvalidInfoHash))
         assert parting(.None, [], .Pause)? == .Some(Fault.of(.TorrentPaused))
         assert parting(.None, [], .Remove)? == .Some(Fault.of(.TorrentAborted))
@@ -139,7 +139,7 @@ test "a peer hears why it is let go" {
 }
 
 test "a bitfield and then have all or have none keeps a peer, and one of the wrong size does not" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for full in [false, true] {
             for all in [false, true] {
                 let has = if full { Bitfield.full(10) } else { Bitfield.new(10) }
@@ -160,7 +160,7 @@ test "a bitfield and then have all or have none keeps a peer, and one of the wro
 
 /// Downloads a hybrid torrent from a magnet link with one of its two hashes, and says whether the torrent
 /// got the other one with the metadata.
-priv fn grows_into_hybrid(by_v1: bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn grows_into_hybrid(by_v1: bool) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -201,14 +201,14 @@ priv fn grows_into_hybrid(by_v1: bool) -> bool needs { std.sys.Net, std.sys.Poll
 }
 
 test "a magnet link with one hash grows into a hybrid torrent with the metadata" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert grows_into_hybrid(true)?
         assert grows_into_hybrid(false)?
     }
 }
 
 test "a seed that nobody checked is saved as one, also while it suggests pieces" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-suggests")?
         defer std.r#test.TempDir.close_quiet(move dir)
         lay_files(dir.path())?
@@ -233,7 +233,7 @@ test "a seed that nobody checked is saved as one, also while it suggests pieces"
 }
 
 test "a piece the program gave is in the resume data that is saved right after" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-given")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = true_files(.Hybrid)?
@@ -260,7 +260,7 @@ test "a piece the program gave is in the resume data that is saved right after" 
 }
 
 test "with no_recheck_incomplete_resume nobody looks into the files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for trusts in [false, true] {
             let dir = std.r#test.TempDir.with_prefix("btorrent-trusts")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -286,7 +286,7 @@ test "with no_recheck_incomplete_resume nobody looks into the files" {
 }
 
 test "peers see the fingerprint of the settings, and queued torrents are counted" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let config = local()
         config.settings.peer_fingerprint = "-XY1234-"
         config.paused = true

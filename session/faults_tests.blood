@@ -57,7 +57,7 @@ test "a torrent file one byte over the limit gets libtorrent's error" {
 }
 
 test "a read that can't be done gets libtorrent's error" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let all = recorded_faults("read")?
         assert all.len() == 4
         let (s, lanes) = start(local())?

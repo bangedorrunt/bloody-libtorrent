@@ -113,7 +113,7 @@ pub fn fill(mut into: [u8], piece: u32, start: u32) {
 }
 
 /// Runs every `step`th connection from `first` on until all are over, and answers what they counted.
-pub fn run(j: Job, t: Tally, count: u32, first: u32, step: u32, began: u64) -> Count needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
+pub fn run(j: Job, t: Tally, count: u32, first: u32, step: u32, began: u64) -> Count needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
     let seed = try { std.sys.Random.bytes(8)? } catch { _ => fail std.sys.io_of(std.os.EIO, "") }
     let rng = std.rand.seeded(std.bytes.load_u64_be(seed, 0))
     let poller = std.sys.Poll.open()?
@@ -166,14 +166,14 @@ pub fn run(j: Job, t: Tally, count: u32, first: u32, step: u32, began: u64) -> C
 
 priv fn reason(e: std.sys.IoError) -> str { btorrent.Fault.system(e).message }
 
-priv fn Conn.hang_up(mut c: Conn, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+priv fn Conn.hang_up(mut c: Conn, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if c.fd < 0 { return }
     let _ = try std.sys.Poll.deregister(mut poller, c.fd)
     std.sys.Net.close_quiet(std.os.from_raw(c.fd))
     c.fd = -1
 }
 
-priv fn Conn.connect(mut c: Conn, j: Job, t: Tally, i: u64, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, btorrent.device.Device } {
+priv fn Conn.connect(mut c: Conn, j: Job, t: Tally, i: u64, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, btorrent.device.Device } {
     c.input.clear()
     c.at = 0
     c.output.clear()
@@ -227,7 +227,7 @@ priv fn Conn.show(mut c: Conn, j: Job, now: u64) needs { std.sys.Stdio } {
 }
 
 /// Does all the socket allows now.
-priv fn Conn.turn(mut c: Conn, j: Job, t: Tally, i: u64, mut rng: std.rand.Rng, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, btorrent.device.Device } {
+priv fn Conn.turn(mut c: Conn, j: Job, t: Tally, i: u64, mut rng: std.rand.Rng, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, btorrent.device.Device } {
     if c.phase == .Connecting {
         let own = std.os.from_raw(c.fd)
         let done = try std.sys.Net.connect_finish(own)

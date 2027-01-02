@@ -11,7 +11,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Net, std.o
     provide { std.tasks.PoolTasks, btorrent.device.System } { run()? }
 }
 
-priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.disk.Failure } {
+priv fn run() needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.disk.Failure } {
     let a = std.os.args()
     if a.len() == 1 && a[0] == "sha512" {
         let h = std.crypto.Sha512.new()
@@ -65,7 +65,7 @@ priv fn chosen() -> btorrent.Settings needs { std.sys.Env } {
     s
 }
 
-priv fn torrent(file: str, folder: str, tasks: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.disk.Failure } {
+priv fn torrent(file: str, folder: str, tasks: u64) needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.disk.Failure } {
     let bytes: Vec<u8> = std.sys.Fs.read(file) catch { _ => Vec.new<u8>() }
     let read = try { btorrent.Metainfo.parse(bytes)? }
     let .Ok(m) = read else {
@@ -82,7 +82,7 @@ priv fn torrent(file: str, folder: str, tasks: u64) needs { std.sys.Fs, std.sys.
     s.finish()?
 }
 
-priv fn small(folder: str, files: u64, size: u64, tasks: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.disk.Failure } {
+priv fn small(folder: str, files: u64, size: u64, tasks: u64) needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.disk.Failure } {
     let l = btorrent.FileLayout.new("bench", size.to_u32())
     for i in 0..files { l.push(btorrent.FileEntry { path: "bench/${i / 10000}/${i / 100}/$i", size, offset: 0 }) }
     let disk = btorrent.disk.Disk.new(chosen())
@@ -123,7 +123,7 @@ priv fn block(n: u64) -> Vec<u8> {
     out
 }
 
-priv fn write(s: btorrent.disk.Store, piece: Vec<u8>, pieces: u64, lanes: u64, hash: bool, run: u64) needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+priv fn write(s: btorrent.disk.Store, piece: Vec<u8>, pieces: u64, lanes: u64, hash: bool, run: u64) needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     let next = Atomic.new(0u64)
     std.tasks.parallel_for(lanes, |_| {
         loop {

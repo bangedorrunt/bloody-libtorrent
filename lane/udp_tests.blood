@@ -2,7 +2,7 @@
 namespace btorrent.lane
 
 /// Sends three datagrams to a lane's port, and has the lane send two back. Answers what each side got.
-priv fn exchange(settings: btorrent.Settings) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn exchange(settings: btorrent.Settings) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
     let other = std.sys.Net.socket(.V4, .Datagram)?
     defer std.sys.Net.close_quiet(move other)
     std.sys.Net.bind(other, std.sys.SocketAddr.localhost(0))?
@@ -52,14 +52,14 @@ priv fn exchange(settings: btorrent.Settings) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) ne
 }
 
 test "no datagram goes around a proxy" {
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         let (_, got) = exchange(btorrent.Settings { proxy_type: .Socks5, proxy_hostname: "127.0.0.1", proxy_port: 1 })?
         assert got.is_empty()
     }
 }
 
 /// Has a lane read from a port whose socket is broken: a TCP socket that nobody connected.
-priv fn broken_port() -> Vec<Event> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn broken_port() -> Vec<Event> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
     let wrong = std.sys.Net.socket(.V4, .Stream)?
     defer std.sys.Net.close_quiet(move wrong)
     let own = std.sys.SocketAddr.localhost(free_port()?)
@@ -87,7 +87,7 @@ priv fn broken_port() -> Vec<Event> needs { std.sys.Net, std.sys.Poll, std.sys.F
 }
 
 test "a UDP port that cannot be read is told of once, and an empty one is not" {
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         let events = broken_port()?
         assert events.len() == 1
         // Windows says that the socket isn't bound yet, before it says that nobody is connected.
@@ -102,7 +102,7 @@ priv layer Drained: std.sys.Random {
 
 test "a uTP port without random bytes is not opened" {
     provide { std.sys.Host, btorrent.device.System } {
-        provide { Drained } {
+        provide { std.os.Libc, Drained } {
             let own = std.sys.SocketAddr.localhost(free_port()?)
             let poller = std.sys.Poll.open()?
             let homes = Homes.new()
@@ -133,7 +133,7 @@ priv layer Taken(left: std.sync.Shared<std.sync.Atomic<u32>>): std.sys.Net needs
 /// Two lanes open a port one after the other, and somebody sends a datagram there. With `again` both try a second time
 /// first, once nothing is taken any more. Answers how many tries failed, and whether the first lane, which the datagram
 /// is for, heard of it.
-priv fn both_open(refusals: u32, again: bool) -> (u64, bool) needs { std.sys.Host, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn both_open(refusals: u32, again: bool) -> (u64, bool) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { std.sys.IoError } {
     let left = std.sync.Shared.new_atomic(refusals)
     defer std.sync.Shared.release_atomic(move left)
     let own = std.sys.SocketAddr.localhost(free_port()?)
@@ -172,7 +172,7 @@ priv fn both_open(refusals: u32, again: bool) -> (u64, bool) needs { std.sys.Hos
 }
 
 test "a UDP port that is still taken for a moment is waited for, and no lane opens one that the first can't read" {
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         assert both_open(0, false)? == (0u64, true)
         assert both_open(5, false)? == (0u64, true)
         // The first lane tries until it has no patience left. The second would find the port free by then.

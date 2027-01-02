@@ -22,14 +22,14 @@ priv fn on_i2p(port: u16) -> Settings {
 }
 
 /// The flags of a torrent that is only for I2P, or not any more.
-priv fn for_i2p(mut s: Session, t: TorrentId, only: bool) needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+priv fn for_i2p(mut s: Session, t: TorrentId, only: bool) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } fails { Error } {
     let f = s.status(t)?.flags
     f.i2p_torrent = only
     s.set_flags(t, f)?
 }
 
 test "a torrent only for I2P takes nobody else, unless others are allowed too" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let peer = door()?
         defer std.sys.Net.close_quiet(move peer)
         let at = std.sys.SocketAddr.localhost(std.sys.Net.local_port(peer)?)
@@ -118,7 +118,7 @@ priv fn heard_utp(fd: std.os.Fd) -> bool needs { std.sys.Net } {
     any
 }
 
-priv fn run_for(mut s: Session, time: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn run_for(mut s: Session, time: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end { let _ = s.wait_alerts(20_000_000)? }
 }
@@ -131,7 +131,7 @@ priv fn door() -> std.os.Fd from {} needs { std.sys.Net } fails { std.sys.IoErro
 
 /// Runs the session with a STUN server beside it that says where a question came from, on 127.0.0.1, and notes
 /// whether there was one.
-priv fn run_beside(mut s: Session, stun: std.os.Fd, mut asked: bool, time: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn run_beside(mut s: Session, stun: std.os.Fd, mut asked: bool, time: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end {
         let _ = s.wait_alerts(20_000_000)?
@@ -171,7 +171,7 @@ priv fn is_open(port: u16) -> bool needs { std.sys.Net } {
 ///
 /// Before and after, on settings it can follow, the peer, both trackers, the web seed and the node have to
 /// hear from it, or silence would prove nothing.
-priv fn go_dark(by_proxy: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn go_dark(by_proxy: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let wrong: Vec<str> = []
     let peer = door()?
     defer std.sys.Net.close_quiet(move peer)
@@ -317,7 +317,7 @@ priv fn go_dark(by_proxy: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, s
 }
 
 test "nothing leaves a session that cannot take the way it is told to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // As text, so that a failure says whether something got out or somebody was only slow.
         let wrong = "${go_dark(false)?}"
         assert wrong == "[]"
@@ -325,7 +325,7 @@ test "nothing leaves a session that cannot take the way it is told to" {
 }
 
 test "nothing goes around a proxy that does not answer" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let wrong = "${go_dark(true)?}"
         assert wrong == "[]"
     }

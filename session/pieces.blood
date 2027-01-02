@@ -55,7 +55,7 @@ pub fn Session.post_file_priorities(mut s: Session, id: TorrentId) fails { Error
 /// Asks for the bytes of a piece that passed its check. `Alert.ReadPiece` brings them, or an error.
 /// In seed mode a piece that nobody checked is hashed first. When it does not match, the answer is
 /// `FailedHashCheck` and the files are checked, where libtorrent gives out the wrong bytes.
-pub fn Session.read_piece(mut s: Session, id: TorrentId, piece: u32) needs { std.sys.Fs } fails { Error } {
+pub fn Session.read_piece(mut s: Session, id: TorrentId, piece: u32) needs { std.os.Libc, std.sys.Fs } fails { Error } {
     let i = s.index(id)?
     if !s.torrents[i].done.has(piece.to_u64()) {
         let why = Fault.of(if s.torrents[i].metainfo is .None { .NoMetadata } else { .InvalidPieceIndex })
@@ -72,7 +72,7 @@ fn Session.start_read(mut s: Session, i: u64, piece: u32) {
 }
 
 /// The disk read a piece, or could not.
-fn Session.heed_read(mut s: Session, torrent: TorrentId, done: btorrent.disk.Done) needs { std.sys.Fs } {
+fn Session.heed_read(mut s: Session, torrent: TorrentId, done: btorrent.disk.Done) needs { std.os.Libc, std.sys.Fs } {
     let .Some(i) = s.spot(torrent) else { return }
     let .Some(piece) = s.torrents[i].reads.try_remove(0) else { return }
     match done {
@@ -116,7 +116,7 @@ fn Session.drop_awaited(mut s: Session, i: u64) {
 /// Wants a piece `within` some nanoseconds and before everything else, also when it was skipped. Its
 /// blocks go to the peers that would send them soonest. With `read`, `Alert.ReadPiece` brings its bytes
 /// as soon as it is here, or an error if its deadline is dropped first.
-pub fn Session.set_piece_deadline(mut s: Session, id: TorrentId, piece: u32, within: u64, read: bool = false) needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+pub fn Session.set_piece_deadline(mut s: Session, id: TorrentId, piece: u32, within: u64, read: bool = false) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } fails { Error } {
     let i = s.known(id)?
     if piece.to_u64() >= s.torrents[i].done.len() { fail Error.invalid("the torrent has no piece $piece") }
     if s.torrents[i].done.has(piece.to_u64()) {

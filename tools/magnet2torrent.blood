@@ -3,7 +3,7 @@ namespace btorrent.tools.magnet2torrent
 
 priv const PAUSE: u64 = 200_000_000
 
-pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     if args.len() != 3 {
         btorrent.tools.warn("usage: ${args[0]} <magnet-url> <output torrent file>\n")
         return 1
@@ -27,7 +27,7 @@ pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs 
     } catch { e => btorrent.tools.sorry(e.message) }
 }
 
-priv fn fetch(mut s: btorrent.Session, id: btorrent.TorrentId, output: str) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn fetch(mut s: btorrent.Session, id: btorrent.TorrentId, output: str) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     loop {
         for p in s.wait_alerts(PAUSE)? {
             btorrent.tools.say("${btorrent.tools.shown(p.message())}\n")
@@ -57,4 +57,4 @@ priv fn fetch(mut s: btorrent.Session, id: btorrent.TorrentId, output: str) need
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

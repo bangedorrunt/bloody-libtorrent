@@ -375,7 +375,7 @@ priv fn steer(fd: std.os.Fd, sockets: u32) needs { Sys } fails { std.os.Errno } 
 }
 
 /// A socket that talks to the kernel's network lists.
-priv fn netlink(groups: u32) -> std.os.Fd needs { Sys, std.sys.Net } fails { std.os.Errno } {
+priv fn netlink(groups: u32) -> std.os.Fd needs { std.os.Libc, Sys, std.sys.Net } fails { std.os.Errno } {
     on_linux()?
     let fd = std.os.from_raw(Sys.socket(16, std.os.SOCK_DGRAM | std.os.SOCK_CLOEXEC | std.os.SOCK_NONBLOCK, 0)?)
     let address: [u8; 12] = [0; 12]
@@ -409,7 +409,7 @@ priv fn dump(fd: std.os.Fd, kind: u16, body: u64, sequence: u32) -> std.bytes.By
 }
 
 /// The dump of the links and the dump of `kind`.
-priv fn with_links(kind: u16, body: u64) -> (std.bytes.Bytes, std.bytes.Bytes) needs { Sys, std.sys.Net } fails { std.os.Errno } {
+priv fn with_links(kind: u16, body: u64) -> (std.bytes.Bytes, std.bytes.Bytes) needs { std.os.Libc, Sys, std.sys.Net } fails { std.os.Errno } {
     let fd = netlink(0)?
     defer std.sys.Net.close_quiet(move fd)
     let links = dump(fd, GET_LINK, 16, 1)?
@@ -472,14 +472,14 @@ priv fn windows_route_list() -> Vec<Route> needs { Sys } fails { std.os.Errno } 
     windows_routes(rows.view_of(), windows_list()?)
 }
 
-priv fn list_interfaces() -> Vec<Interface> needs { Sys, std.sys.Net } fails { std.os.Errno } {
+priv fn list_interfaces() -> Vec<Interface> needs { std.os.Libc, Sys, std.sys.Net } fails { std.os.Errno } {
     if std.os.target() is .Windows { return windows_list()? }
     if std.os.target() is .MacOs { return interfaces_in(list_of(3)?.view_of()) }
     let (links, addresses) = with_links(GET_ADDRESS, 8)?
     read_interfaces(links.view_of(), addresses.view_of())
 }
 
-priv fn list_routes() -> Vec<Route> needs { Sys, std.sys.Net } fails { std.os.Errno } {
+priv fn list_routes() -> Vec<Route> needs { std.os.Libc, Sys, std.sys.Net } fails { std.os.Errno } {
     if std.os.target() is .Windows { return windows_route_list()? }
     if std.os.target() is .MacOs { return routes_in(list_of(3)?.view_of(), list_of(1)?.view_of()) }
     let (links, routes) = with_links(GET_ROUTE, 12)?

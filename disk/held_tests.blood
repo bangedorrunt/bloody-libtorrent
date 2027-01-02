@@ -22,7 +22,7 @@ priv fn hold(left: Shared<Atomic<u64>>, times: Shared<Atomic<u64>>, code: i32) f
 priv const PARTS: str = "/save/.0000000000000000000000000000000000000000.parts"
 
 /// Has two files, `t/a` and `t/d`, and most pieces of the two skipped ones between them.
-priv fn half_there(s: Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn half_there(s: Store, data: [u8]) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let _ = s.prepare(Resume {})?
     for p in 0..s.layout.pieces() {
         if p == 2 { continue }
@@ -39,7 +39,7 @@ test "a file that another program holds open keeps its bytes in the part file un
         let (left, times) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
         defer std.sync.Shared.release_atomic(move left)
         defer std.sync.Shared.release_atomic(move times)
-        provide { Holding(left, times, std.os.EBUSY, true) } {
+        provide { std.os.Libc, Holding(left, times, std.os.EBUSY, true) } {
             let data = sample(520, 3)
             let disk = Disk.new(btorrent.Settings {})
             defer Disk.close(move disk)
@@ -78,7 +78,7 @@ test "a call that finds a file held open is tried again, whichever call it is" {
                 let (left, times) = (std.sync.Shared.new_atomic(0u64), std.sync.Shared.new_atomic(0u64))
                 defer std.sync.Shared.release_atomic(move left)
                 defer std.sync.Shared.release_atomic(move times)
-                let came = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Holding(left, times, std.os.EBUSY, false) } {
+                let came = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { std.os.Libc, Holding(left, times, std.os.EBUSY, false) } {
                     let disk = Disk.new(btorrent.Settings {})
                     defer Disk.close(move disk)
                     {
@@ -115,7 +115,7 @@ test "a call that finds a file held open is tried again, whichever call it is" {
 
 /// Ends the second try for a file that was held open after `steps` calls, with a piece that came between the tries. Then
 /// the program starts again. Answers what is wrong, and whether the end came.
-priv fn ended_try(end: End, mode: btorrent.StorageMode, steps: u64, new: bool, seed: u64) -> (str, bool) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sim.Disk } fails { Failure, std.sys.IoError } {
+priv fn ended_try(end: End, mode: btorrent.StorageMode, steps: u64, new: bool, seed: u64) -> (str, bool) needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sim.Disk } fails { Failure, std.sys.IoError } {
     let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
     let data = sample(520, 3)
     let left = std.sync.Shared.new_atomic(NEVER)
@@ -169,7 +169,7 @@ test "a file that was held open is whole or missing, wherever the next try ends"
         for end in [End.Kill, .PowerCut] { for mode in [btorrent.StorageMode.Sparse, .Allocate] {
             let (tries, wrong): (u64, Vec<str>) = (0, [])
             for new in [false, true] { for seed in 0u64..(if end == .PowerCut { 20 } else { 1 }) { for steps in 0u64..400 {
-                let got: Option<(str, bool)> = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { try ended_try(end, mode, steps, new, seed) }
+                let got: Option<(str, bool)> = provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { try ended_try(end, mode, steps, new, seed) }
                 let (said, came) = got ?? ("it did not run", true)
                 if !came { break }
                 tries += 1
@@ -189,7 +189,7 @@ test "a new file that was kept and that another program removes, cuts short or r
                 defer std.sync.Shared.release_atomic(move left)
                 defer std.sync.Shared.release_atomic(move first)
                 defer std.sync.Shared.release_atomic(move times)
-                let came = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Meddler(left, how) } { provide { Holding(first, times, std.os.EBUSY, true) } {
+                let came = provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Meddler(left, how) } { provide { std.os.Libc, Holding(first, times, std.os.EBUSY, true) } {
                     let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
                     let data = sample(520, 3)
                     let disk = Disk.new(btorrent.Settings {})

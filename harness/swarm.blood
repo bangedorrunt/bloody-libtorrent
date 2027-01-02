@@ -45,7 +45,7 @@ pub fn quiet() -> btorrent.Settings { plain().config().settings.clone() }
 /// Runs the swarm. `step` gets the session under test, its torrent and what it said since the last
 /// time, and says whether the test is over.
 pub fn Swarm.run(w: Swarm, step: |mut btorrent.Session, btorrent.TorrentId, Vec<btorrent.Alert>| -> bool) -> Outcome
-    needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+    needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-swarm")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let field = Field { made: craft(dir.join("full"), Pair { files: [(w.pieces.to_u64() * 16384, false)], piece_length: 16384 })?, base: dir.path().clone(), wants: w.upload, rate: w.rate, requests: w.requests, ports: std.sync.Channel.unbounded(), over: std.sync.Shared.new_atomic(false), complete: std.sync.Shared.new_atomic(0u32) }
@@ -72,7 +72,7 @@ priv fn Field.close(move f: Field) {
 }
 
 /// Runs all of the others until the test is over.
-priv fn others(field: Field, nodes: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
+priv fn others(field: Field, nodes: u32) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for i in 1..nodes { tasks.push_linear(fork { other(field, i) }) }
@@ -81,13 +81,13 @@ priv fn others(field: Field, nodes: u32) needs { std.sys.Net, std.sys.Poll, std.
 }
 
 /// Runs one of the others until the test is over.
-priv fn other(field: Field, number: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
+priv fn other(field: Field, number: u32) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
     try { play_other(field, number)? } catch {
         btorrent.Error { message, .. } => { let _ = dbg(message) },
     }
 }
 
-priv fn play_other(field: Field, number: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { btorrent.Error } {
+priv fn play_other(field: Field, number: u32) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { btorrent.Error } {
     // An address of its own, since a session talks to one peer for each address.
     let (s, lanes) = btorrent.start(btorrent.Config { settings: btorrent.Settings { listen_interfaces: "127.0.0.${number + 1}:0", max_allowed_in_request_queue: field.requests, ..quiet() }, lanes: 1 })?
     defer lanes.close()
@@ -117,7 +117,7 @@ priv fn play_other(field: Field, number: u32) needs { std.sys.Net, std.sys.Poll,
 
 /// Never fails, so that the others are always told to stop.
 priv fn Swarm.guarded(w: Swarm, field: Field, step: |mut btorrent.Session, btorrent.TorrentId, Vec<btorrent.Alert>| -> bool) -> Outcome
-    needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
+    needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } {
     try { w.under_test(field, step)? } catch {
         btorrent.Error { message, .. } => Outcome { ended: false, said: [], complete: 0, suggested: 0, wrong: message.clone() },
         std.sys.IoError { path, .. } => Outcome { ended: false, said: [], complete: 0, suggested: 0, wrong: "failed on $path" },
@@ -125,7 +125,7 @@ priv fn Swarm.guarded(w: Swarm, field: Field, step: |mut btorrent.Session, btorr
 }
 
 priv fn Swarm.under_test(w: Swarm, field: Field, step: |mut btorrent.Session, btorrent.TorrentId, Vec<btorrent.Alert>| -> bool) -> Outcome
-    needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Error } {
+    needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Error } {
     let (s, lanes) = btorrent.start(btorrent.Config { settings: w.settings.clone(), lanes: 2 })?
     defer lanes.close()
     scope {

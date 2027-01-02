@@ -17,7 +17,7 @@ priv fn holepunch(m: btorrent.wire.Holepunch) -> std.bytes.Bytes {
 }
 
 /// Runs the session until it has sent a holepunch message to `fd`, for `time` at most.
-priv fn hears(fd: std.os.Fd, mut input: std.bytes.Bytes, mut s: Session, time: u64) -> Option<btorrent.wire.Holepunch> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn hears(fd: std.os.Fd, mut input: std.bytes.Bytes, mut s: Session, time: u64) -> Option<btorrent.wire.Holepunch> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end {
         let _ = s.wait_alerts(2_000_000)?
@@ -45,7 +45,7 @@ priv fn call_in(port: u16, hash: Sha1Hash, name: u8, punches: bool) -> (std.os.F
 
 /// What came of a peer that a friend named and that nobody can connect to: whether the friend was asked for
 /// an introduction, whether the peer was then called over uTP, and whether it says so in the peer list.
-priv fn through_a_friend(named_as: btorrent.wire.PexFlags) -> (bool, bool, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn through_a_friend(named_as: btorrent.wire.PexFlags) -> (bool, bool, bool) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let hash = Sha1Hash { bytes: [1; 20] }
     // Nothing listens on the TCP port of that number.
     let hidden = std.sys.bind_udp(.localhost(0))?
@@ -97,7 +97,7 @@ priv fn through_a_friend(named_as: btorrent.wire.PexFlags) -> (bool, bool, bool)
 }
 
 test "a peer that cannot be reached is called over uTP once a friend introduced us" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert through_a_friend(btorrent.wire.PexFlags.HOLEPUNCH)? == (true, true, true)
     }
 }

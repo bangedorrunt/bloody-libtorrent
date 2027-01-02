@@ -25,7 +25,7 @@ priv fn carry(from: std.os.Fd, to: std.os.Fd, garble: bool, mut seen: u64) -> bo
 }
 
 /// Carries what the sessions say until one of them hangs up, and does its mischief once they know each other.
-priv fn meddle(door: std.os.Fd, mut seed: Session, mut leech: Session, what: Mischief, junk: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, Error } {
+priv fn meddle(door: std.os.Fd, mut seed: Session, mut leech: Session, what: Mischief, junk: [u8]) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, Error } {
     let caller = std.sys.Net.accept(door)?
     defer std.sys.Net.close_quiet(move caller)
     let called = std.sys.Net.connect(std.sys.SocketAddr.localhost(seed.listen_port()), .None)?
@@ -45,7 +45,7 @@ priv fn meddle(door: std.os.Fd, mut seed: Session, mut leech: Session, what: Mis
 }
 
 /// Joins two sessions through the relay, and answers what each counted of errors once the connection is over.
-priv fn relayed(policy: EncryptionPolicy, level: EncryptionLevel, what: Mischief, junk: [u8]) -> (str, str) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn relayed(policy: EncryptionPolicy, level: EncryptionLevel, what: Mischief, junk: [u8]) -> (str, str) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -109,7 +109,7 @@ priv fn peer_errors(c: Counters) -> str {
 }
 
 test "errors on encrypted connections are counted as in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // A choke that is a byte too long, and to RC4 only noise.
         let choke: [u8; 6] = [0, 0, 0, 2, 0, 0]
         let noise: [u8; 64] = [0x5a; 64]

@@ -32,7 +32,7 @@ priv fn shelf() -> (btorrent.FileLayout, Vec<Vec<u8>>) {
 
 /// Serves the files of a torrent below `/pub/` until `over`, and answers `CONNECT` as a proxy does that
 /// has us as its only target. Answers how often it was one.
-pub fn keep_shelf(door: std.os.Fd, layout: btorrent.FileLayout, files: Vec<Vec<u8>>, manner: Manner, over: Atomic<bool>) -> u32 needs { std.sys.Net, std.sys.Clock } {
+pub fn keep_shelf(door: std.os.Fd, layout: btorrent.FileLayout, files: Vec<Vec<u8>>, manner: Manner, over: Atomic<bool>) -> u32 needs { std.os.Libc, std.sys.Net, std.sys.Clock } {
     let connects: u32 = 0
     while !over.load(.Acquire) {
         let taken = try { std.os.into_raw(std.sys.Net.accept_nonblocking(door)?) } catch { _ => -1 }
@@ -89,7 +89,7 @@ priv fn first_line(text: str, key: str) -> str {
 
 /// Downloads the files from a server with these manners. Answers how many pieces passed and failed, how
 /// many connections it took, and how many of them a proxy opened.
-priv fn from_shelf(dir: str, manner: Manner) -> (u32, u32, u32, u32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
+priv fn from_shelf(dir: str, manner: Manner) -> (u32, u32, u32, u32) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
     let (layout, files) = shelf()
     let whole: Vec<u8> = []
     for f in files { whole.push_bytes(f) }
@@ -187,7 +187,7 @@ priv fn from_shelf(dir: str, manner: Manner) -> (u32, u32, u32, u32) needs { std
 }
 
 /// Runs a download and answers its counts, or nothing when a file came out wrong.
-priv fn shelved(manner: Manner) -> Option<(u32, u32, u32, u32)> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
+priv fn shelved(manner: Manner) -> Option<(u32, u32, u32, u32)> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.disk.Failure } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-webseed")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let got = from_shelf(dir.path(), manner)?
@@ -197,16 +197,16 @@ priv fn shelved(manner: Manner) -> Option<(u32, u32, u32, u32)> needs { std.sys.
 }
 
 test "a torrent comes from a web server that keeps the connection open" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shelved(Manner {})? == .Some((19, 0, 1, 0)) }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shelved(Manner {})? == .Some((19, 0, 1, 0)) }
 }
 
 test "a torrent comes from a web server that closes after every answer" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let .Some(got) = shelved(Manner { curt: true })? else { fail std.sys.io_of(std.os.EIO, "") }
         assert got.0 == 19 && got.1 == 0 && got.2 > 3
     }
 }
 
 test "a wrong byte from a web server fails its piece" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shelved(Manner { spoil: .Some(2) })? == .Some((18, 1, 1, 0)) }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shelved(Manner { spoil: .Some(2) })? == .Some((18, 1, 1, 0)) }
 }

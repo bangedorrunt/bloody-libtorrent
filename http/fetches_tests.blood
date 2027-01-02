@@ -27,7 +27,7 @@ priv fn server(manners: Manners) -> Server needs { std.sys.Net } fails { std.sys
 
 priv fn Server.url(s: Server, path: str) -> str { "http://127.0.0.1:${s.port}$path" }
 
-priv fn Server.turn(mut s: Server) needs { std.sys.Net } {
+priv fn Server.turn(mut s: Server) needs { std.os.Libc, std.sys.Net } {
     let own = std.os.from_raw(s.fd)
     let raw = try { std.os.into_raw(std.sys.Net.accept_nonblocking(own)?) } catch { _ => -1 }
     let _ = std.os.into_raw(move own)
@@ -85,7 +85,7 @@ priv fn Caller.send(mut c: Caller, fd: std.os.Fd, step: u64) -> bool needs { std
 
 priv fn ends_head(b: [u8]) -> bool { b.len() >= 4 && b[b.len() - 4..b.len()] == b"\r\n\r\n" }
 
-priv fn Server.close(s: Server) needs { std.sys.Net } {
+priv fn Server.close(s: Server) needs { std.os.Libc, std.sys.Net } {
     for c in s.callers { if c.fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(c.fd)) } }
     std.sys.Net.close_quiet(std.os.from_raw(s.fd))
 }
@@ -97,7 +97,7 @@ priv fn everyone(_: FetchId, all: Vec<std.sys.IpAddr>) -> Vec<std.sys.IpAddr> { 
 priv const REFUSING: u64 = if std.os.target() is .Windows { 4 * SECOND_NS } else { 0 }
 
 /// Turns the servers and the poller until something is over, or nothing happened for a while and for `patience`.
-priv fn turn(mut f: Fetches, mut poller: std.sys.Poller, mut servers: Vec<Server>, now: u64, mut out: Vec<Fetched>, patience: u64 = 0) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+priv fn turn(mut f: Fetches, mut poller: std.sys.Poller, mut servers: Vec<Server>, now: u64, mut out: Vec<Fetched>, patience: u64 = 0) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     let events: Vec<std.sys.PollEvent> = []
     let quiet: u32 = 0
     let end = std.sys.Clock.now() + patience
@@ -110,7 +110,7 @@ priv fn turn(mut f: Fetches, mut poller: std.sys.Poller, mut servers: Vec<Server
 }
 
 /// Fetches one address and gives the answer, or `None` when none came.
-priv fn fetch_once(mut servers: Vec<Server>, move request: Request) -> Option<Response> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn fetch_once(mut servers: Vec<Server>, move request: Request) -> Option<Response> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     let f = Fetches.new([3; 32], tls.TrustStore.new(), 1200 * SECOND_NS)
     let out: Vec<Fetched> = []
@@ -123,7 +123,7 @@ priv fn fetch_once(mut servers: Vec<Server>, move request: Request) -> Option<Re
 }
 
 test "a silent server times out, and a cancelled fetch says nothing" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
         let poller = std.sys.Poll.open()?
         let servers: Vec<Server> = [server(.Silent)?]
         let f = Fetches.new([3; 32], tls.TrustStore.new(), 1200 * SECOND_NS)
@@ -148,7 +148,7 @@ test "a silent server times out, and a cancelled fetch says nothing" {
 }
 
 test "no connection is made to an address that is screened out" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
         let poller = std.sys.Poll.open()?
         let servers: Vec<Server> = [server(.Says { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", step: 100, closes: false })?]
         let f = Fetches.new([3; 32], tls.TrustStore.new(), 1200 * SECOND_NS)
@@ -170,7 +170,7 @@ test "no connection is made to an address that is screened out" {
 }
 
 test "through a SOCKS proxy the server's name is never looked up" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
         let servers: Vec<Server> = [server(.Socks { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" })?]
         let proxy = Proxy { kind: .Socks5, host: "127.0.0.1", port: servers[0].port }
         let .Some(r) = fetch_once(mut servers, Request { url: "http://hidden.test/", proxy })? else { assert false; return }
@@ -181,7 +181,7 @@ test "through a SOCKS proxy the server's name is never looked up" {
 }
 
 /// Runs one fetch to its end with nobody to look names up. Gives the fault, and whether a name was asked for.
-priv fn fault_of(mut servers: Vec<Server>, move fetch: Fetch) -> (Option<btorrent.Fault>, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn fault_of(mut servers: Vec<Server>, move fetch: Fetch) -> (Option<btorrent.Fault>, bool) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     let f = Fetches.new([3; 32], tls.TrustStore.new(), 1200 * SECOND_NS)
     let out: Vec<Fetched> = []
@@ -198,7 +198,7 @@ priv fn fault_of(mut servers: Vec<Server>, move fetch: Fetch) -> (Option<btorren
 }
 
 test "a fetch that can't leave the way it should fails and connects to nobody" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
         let servers: Vec<Server> = [server(.Says { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", step: 100, closes: false })?]
         let url = servers[0].url("/")
         let gone = server(.Silent)?
@@ -223,7 +223,7 @@ test "a fetch that can't leave the way it should fails and connects to nobody" {
 }
 
 test "with proxy_hostnames no name but the proxy's is looked up here" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, btorrent.device.Device.None } {
         for kind in [btorrent.ProxyType.Socks4, .Socks5, .Socks5Password, .Http, .HttpPassword] {
             for scheme in ["http", "https"] {
                 let servers: Vec<Server> = [server(.HangsUp)?]

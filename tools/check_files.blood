@@ -5,7 +5,7 @@ namespace btorrent.tools.check_files
 /// Nanoseconds between two looks at the torrent.
 priv const PAUSE: u64 = 100_000_000
 
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     if args.len() != 4 {
         btorrent.tools.warn("usage: ./check_files torrent-file download-dir output-resume-file\n")
         return 1
@@ -34,7 +34,7 @@ priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn check(mut s: btorrent.Session, params: btorrent.AddTorrent, output: str) -> u8 needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn check(mut s: btorrent.Session, params: btorrent.AddTorrent, output: str) -> u8 needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let id = s.add(params.clone())?.torrent
     let size = s.status(id)?.total.to_f64()
     let began = std.sys.Clock.now()
@@ -81,4 +81,4 @@ priv fn check(mut s: btorrent.Session, params: btorrent.AddTorrent, output: str)
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

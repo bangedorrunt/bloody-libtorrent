@@ -1,7 +1,7 @@
 /// When a lane takes a torrent up and lets go of it, with a clock the tests set.
 namespace btorrent.lane
 
-priv fn table() -> Homes needs { std.sys.Fs } {
+priv fn table() -> Homes needs { std.os.Libc, std.sys.Fs } {
     let homes = Homes.new()
     homes.put(Home.new(TORRENT, .V1(btorrent.Sha1Hash { bytes: [9; 20] }), btorrent.PeerId { bytes: [1; 20] }, .None))
     homes
@@ -15,7 +15,7 @@ priv fn ready_lane(now: u64) -> Lane {
 }
 
 test "with max_queued_disk_bytes on their way to the files, a lane writes what it reads itself" {
-    provide { std.sys.Host } {
+    provide { std.os.Libc, std.sys.Host } {
         let homes = table()
         defer homes.close()
         let l = Lane.new(0, 2, 1000)

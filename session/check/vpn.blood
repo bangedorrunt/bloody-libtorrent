@@ -4,7 +4,7 @@
 /// it calls only on trackers with names. With `names` alone it prints the interfaces and routes.
 namespace btorrent.vpn_check
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Host } fails { std.sys.IoError, std.Malformed, std.Overflow, btorrent.Error, btorrent.Fault } {
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Host } fails { std.sys.IoError, std.Malformed, std.Overflow, btorrent.Error, btorrent.Fault } {
     let listen = std.sys.Env.arg(0) ?? ""
     if listen == "names" {
         provide { btorrent.device.System } {

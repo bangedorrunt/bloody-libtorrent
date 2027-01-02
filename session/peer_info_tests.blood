@@ -4,7 +4,7 @@ namespace btorrent
 priv const PATIENCE: u64 = 20_000_000_000
 
 /// What the session says of its one peer once it is as asked. None if it never is.
-priv fn peer_once(mut s: Session, t: TorrentId, ready: |PeerInfo| -> bool) -> Option<PeerInfo> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn peer_once(mut s: Session, t: TorrentId, ready: |PeerInfo| -> bool) -> Option<PeerInfo> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + PATIENCE
     while std.sys.Clock.now() < end {
         for x in s.peers(t)? { if ready(x) { return .Some(x.clone()) } }
@@ -14,7 +14,7 @@ priv fn peer_once(mut s: Session, t: TorrentId, ready: |PeerInfo| -> bool) -> Op
 }
 
 /// A peer that never answers over uTP keeps the session connecting.
-priv fn while_connecting() -> Option<PeerInfo> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn while_connecting() -> Option<PeerInfo> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let mute = std.sys.bind_udp(.localhost(0))?
     defer std.sys.Net.close_quiet(move mute)
     let settings = direct()
@@ -59,7 +59,7 @@ priv fn read_requests(fd: std.os.Fd, mut input: std.bytes.Bytes, mut asked: Vec<
 /// With them come the requests it got.
 priv struct Seen { silent: Option<PeerInfo>, greeted: Option<PeerInfo>, halfway: Option<PeerInfo>, asked: Vec<Request>, at: std.sys.SocketAddr, local: std.sys.SocketAddr, files: Vec<u64> = [], received: u32 = 0 }
 
-priv fn while_downloading(part: u32) -> Seen needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn while_downloading(part: u32) -> Seen needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-leech")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let seed = door()?
@@ -116,7 +116,7 @@ priv fn while_downloading(part: u32) -> Seen needs { std.sys.Net, std.sys.Poll, 
 }
 
 test "a session tells how each peer does while it downloads" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert match while_connecting()? { .Some(x) => flags_of(x) == 0xaa && x.transport == .Utp && x.reading == .Nothing && x.writing == .Nothing, .None => false }
         let seen = while_downloading(5000)?
         let (Some(silent), Some(greeted), Some(x)) = (seen.silent, seen.greeted, seen.halfway) else { assert false }
@@ -141,7 +141,7 @@ test "a session tells how each peer does while it downloads" {
 }
 
 /// How a peer looks to a seed that it asks for `count` blocks and takes none from.
-priv fn while_seeding(count: u32) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn while_seeding(count: u32) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = sample_torrent(dir.path(), .V1)?
@@ -174,11 +174,11 @@ priv fn while_seeding(count: u32) -> bool needs { std.sys.Net, std.sys.Poll, std
 }
 
 test "a session tells how a peer does that asks and does not read" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert while_seeding(1000)? }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert while_seeding(1000)? }
 }
 
 /// How a torrent with a rate limit looks while its peer sends faster than that, and while it owes the peer more.
-priv fn while_limited() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn while_limited() -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-limited")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let wrong: Vec<str> = []
@@ -239,5 +239,5 @@ priv fn while_limited() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.F
 }
 
 test "a session tells which peers wait for the rate limit" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert while_limited()? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert while_limited()? == [] }
 }

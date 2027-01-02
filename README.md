@@ -8,10 +8,10 @@ It speaks TCP, uTP and WebRTC, v1, v2 and hybrid torrents, magnet links, the DHT
 
 ## Use it
 
-You need Linux on x86-64, `clang` and `lld` 16 or newer (`sudo apt install clang lld`), and exactly version 0.0.26 of [Blood](https://github.com/anomalyco/blood). btorrent doesn't build with older versions, newer ones aren't tried, and Blood's installer takes the newest by itself:
+You need Linux on x86-64, `clang` and `lld` 16 or newer (`sudo apt install clang lld`), and exactly version 0.0.30 of [Blood](https://github.com/anomalyco/blood). btorrent doesn't build with older versions, newer ones aren't tried, and Blood's installer takes the newest by itself:
 
 ```sh
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh --version 0.0.26
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh --version 0.0.30
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
@@ -43,7 +43,7 @@ Package {
 /// Downloads a torrent file or magnet link into a folder, and says how far it is.
 namespace fetch
 
-pub fn main() -> u8 needs { std.sys.Host } {
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } {
     let args = std.os.args()
     if args.len() != 2 {
         std.sys.Stdio.eprintln("usage: fetch <torrent file or magnet link> <folder>")
@@ -58,7 +58,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     0
 }
 
-fn download(what: str, folder: str) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error, btorrent.Fault } {
+fn download(what: str, folder: str) needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error, btorrent.Fault } {
     let params = if what.starts_with("magnet:") { btorrent.AddTorrent.from_magnet(what, folder)? } else {
         btorrent.load_torrent(what, folder, btorrent.TorrentLimits {})?
     }

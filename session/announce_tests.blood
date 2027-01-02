@@ -70,7 +70,7 @@ priv fn number_after(line: str, key: str) -> u64 {
 
 /// Downloads the sample from a session the other one knows nothing of, and answers what went wrong.
 /// `PORT` in the address of the tracker is where it listens.
-priv fn by_tracker(address: str, over_udp: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn by_tracker(address: str, over_udp: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let web = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move web)
     std.sys.Net.set_nonblocking(web, true)?
@@ -113,7 +113,7 @@ priv fn by_tracker(address: str, over_udp: bool) -> Vec<str> needs { std.sys.Net
     wrong
 }
 
-priv fn meet_by_tracker(p: AddTorrent, to: str, url: str) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn meet_by_tracker(p: AddTorrent, to: str, url: str) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let (seed, lanes) = start(quiet())?
     defer lanes.close()
     scope {
@@ -128,7 +128,7 @@ priv fn meet_by_tracker(p: AddTorrent, to: str, url: str) -> Vec<str> needs { st
     }
 }
 
-priv fn find_by_tracker(mut seed: Session, p: AddTorrent, to: str, url: str) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn find_by_tracker(mut seed: Session, p: AddTorrent, to: str, url: str) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let wrong: Vec<str> = []
     let (leech, lanes) = start(quiet())?
     defer lanes.close()
@@ -157,8 +157,8 @@ priv fn find_by_tracker(mut seed: Session, p: AddTorrent, to: str, url: str) -> 
     wrong
 }
 
-test "sessions meet through an HTTP tracker with a name" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_tracker("http://localhost:PORT/announce", false)?.is_empty() } }
-test "sessions meet through a UDP tracker" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_tracker("udp://127.0.0.1:PORT/announce", true)?.is_empty() } }
+test "sessions meet through an HTTP tracker with a name" { provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_tracker("http://localhost:PORT/announce", false)?.is_empty() } }
+test "sessions meet through a UDP tracker" { provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_tracker("udp://127.0.0.1:PORT/announce", true)?.is_empty() } }
 
 /// A torrent of one piece, which nobody has.
 priv fn one_piece() -> AddTorrent {
@@ -168,7 +168,7 @@ priv fn one_piece() -> AddTorrent {
 }
 
 test "a torrent whose trackers were taken away has none after its resume data is loaded" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-trackers")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = sample_torrent(dir.path(), .V1)?
@@ -203,7 +203,7 @@ test "a torrent whose trackers were taken away has none after its resume data is
 }
 
 test "a tracker given with a torrent file comes from the file, and one without from a magnet link" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(Config { settings: Settings { enable_dht: false, listen_interfaces: "" }, lanes: 1 })?
         defer lanes.close()
         scope {
@@ -229,7 +229,7 @@ test "a tracker given with a torrent file comes from the file, and one without f
 priv fn ip_at(x: str) -> std.sys.IpAddr { std.sys.IpAddr.parse(x) ?? std.sys.SocketAddr.localhost(0).ip() }
 
 test "peers and trackers vote on the address a session is seen at" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(quiet())?
         defer lanes.close()
         defer s.stop()
@@ -247,7 +247,7 @@ test "peers and trackers vote on the address a session is seen at" {
 }
 
 /// Answers one announce with 40 peers, all on this machine at `port`.
-priv fn name_forty(web: std.os.Fd, port: u16) needs { std.sys.Net } {
+priv fn name_forty(web: std.os.Fd, port: u16) needs { std.os.Libc, std.sys.Net } {
     let taken = try { std.os.into_raw(std.sys.Net.accept(web)?) } catch { _ => return }
     let fd = std.os.from_raw(taken)
     defer std.sys.Net.close_quiet(move fd)
@@ -262,7 +262,7 @@ priv fn name_forty(web: std.os.Fd, port: u16) needs { std.sys.Net } {
 
 /// The most connections of a new torrent until it has `enough`, or until half a second after its tracker named 40 peers. The
 /// settings allow one attempt a second, and those it may have made since the start don't count.
-priv fn soon_connected(boost: i64, race: i64 = 0, enough: u64 = 0) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn soon_connected(boost: i64, race: i64 = 0, enough: u64 = 0) -> u64 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let web = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move web)
     // Takes connections and says nothing.
@@ -299,21 +299,21 @@ priv fn soon_connected(boost: i64, race: i64 = 0, enough: u64 = 0) -> u64 needs 
 }
 
 test "a torrent connects to many peers at once when its tracker first names some" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert soon_connected(30, 0, 30)? >= 25
         assert soon_connected(0)? <= 2
     }
 }
 
 test "a torrent that waits for metadata goes on to more peers when the first say nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert soon_connected(5)? <= 7
         assert soon_connected(5, 100, 35)? >= 25
     }
 }
 
 /// How many announces a tracker heard: the first, then one that waits for its interval, then one that does not.
-priv fn asks_again() -> Vec<u64> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn asks_again() -> Vec<u64> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let web = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move web)
     std.sys.Net.set_nonblocking(web, true)?
@@ -335,7 +335,7 @@ priv fn asks_again() -> Vec<u64> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, 
     counts
 }
 
-priv fn count_asks(p: AddTorrent, log: std.sync.Channel<str>, mut counts: Vec<u64>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn count_asks(p: AddTorrent, log: std.sync.Channel<str>, mut counts: Vec<u64>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let (s, lanes) = start(quiet())?
     defer lanes.close()
     scope {
@@ -358,7 +358,7 @@ priv fn count_asks(p: AddTorrent, log: std.sync.Channel<str>, mut counts: Vec<u6
 }
 
 test "announcing again waits for the tracker's interval, unless the program is impatient" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert asks_again()? == [1u64, 1, 2] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert asks_again()? == [1u64, 1, 2] }
 }
 
 priv layer Counted(asked: std.sync.Shared<std.sync.Mutex<u32>>): std.sys.Dns {
@@ -385,7 +385,7 @@ priv fn wordy(web: std.os.Fd, padding: u64, over: std.sync.Atomic<bool>) needs {
 
 /// Announces two torrents to `name.test`, the second `gap` nanoseconds after the first. Answers how often the
 /// name was looked up, how many replies came and what the errors were.
-priv fn announce_twice(settings: Settings, padding: u64, gap: u64) -> (u32, u32, Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn announce_twice(settings: Settings, padding: u64, gap: u64) -> (u32, u32, Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let web = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move web)
     std.sys.Net.set_nonblocking(web, true)?
@@ -432,14 +432,14 @@ priv fn announce_twice(settings: Settings, padding: u64, gap: u64) -> (u32, u32,
 }
 
 test "a tracker's name is looked up again once resolver_cache_timeout is over" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert announce_twice(Settings {}, 0, 1_500_000_000)? == (1, 2, [])
         assert announce_twice(Settings { resolver_cache_timeout: 1 }, 0, 1_500_000_000)? == (2, 2, [])
     }
 }
 
 test "a tracker may say as much as max_http_recv_buffer_size" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert announce_twice(Settings { max_http_recv_buffer_size: 20_000 }, 18_000, 0)?.1 == 2
         let o = announce_twice(Settings { max_http_recv_buffer_size: 20_000 }, 21_000, 0)?
         assert o.1 == 0 && o.2 == ["File too large", "File too large"]
@@ -447,7 +447,7 @@ test "a tracker may say as much as max_http_recv_buffer_size" {
 }
 
 test "a tracker may say as much as tracker_maximum_response_length, and no more" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert announce_twice(Settings { tracker_maximum_response_length: 20_000 }, 18_000, 0)?.1 == 2
         let o = announce_twice(Settings { tracker_maximum_response_length: 20_000 }, 21_000, 0)?
         assert o.1 == 0 && o.2 == ["File too large", "File too large"]

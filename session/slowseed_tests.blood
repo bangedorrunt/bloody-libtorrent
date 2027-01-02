@@ -27,7 +27,7 @@ priv enum Flaw {
 
 /// Serves the files below `dir` in this way, one connection after the other. Tells what each was asked for, as
 /// `path from-to` with commas between.
-priv fn flawed(door: std.os.Fd, dir: str, flaw: Flaw, over: Atomic<bool>) -> Vec<str> needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+priv fn flawed(door: std.os.Fd, dir: str, flaw: Flaw, over: Atomic<bool>) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     let all: Vec<str> = []
     while !over.load(.Acquire) {
         let taken = try { std.os.into_raw(std.sys.Net.accept_nonblocking(door)?) } catch { _ => -1 }
@@ -80,7 +80,7 @@ priv fn flawed(door: std.os.Fd, dir: str, flaw: Flaw, over: Atomic<bool>) -> Vec
 
 /// Downloads `t/a` and `t/b` from such a server for at most so many seconds, with a timeout of one second and
 /// half a minute's wait. Answers whether they came, and what each connection asked for.
-priv fn from_flawed(flaw: Flaw, seconds: u64) -> (bool, Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn from_flawed(flaw: Flaw, seconds: u64) -> (bool, Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-slow")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-slow")?
@@ -119,7 +119,7 @@ priv fn from_flawed(flaw: Flaw, seconds: u64) -> (bool, Vec<str>) needs { std.sy
 priv const ALL: str = "/t/a 0-99999, /t/b 0-59999"
 
 test "a block that a web server began is not asked for again after a timeout or a hang-up" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for flaw in [Flaw.Stalls, .Cuts] {
             let o = from_flawed(flaw, 25)?
             assert o == (true, [ALL.clone(), "/t/a 40000-99999, /t/b 0-59999", "/t/a 80000-99999, /t/b 0-59999", "/t/b 0-59999", "/t/b 40000-59999"])
@@ -128,7 +128,7 @@ test "a block that a web server began is not asked for again after a timeout or 
 }
 
 /// Waits until somebody connects, or for three seconds. Answers how many milliseconds that took since `from`.
-priv fn knock_after(mut s: Session, door: std.os.Fd, from: u64) -> u64 needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn knock_after(mut s: Session, door: std.os.Fd, from: u64) -> u64 needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Fs, btorrent.device.Device } fails { Error } {
     while std.sys.Clock.now() < from + 3_000_000_000 {
         let _ = s.wait_alerts(2_000_000)?
         if (try std.sys.Net.accept_nonblocking(door)) is .Ok(fd) {
@@ -140,7 +140,7 @@ priv fn knock_after(mut s: Session, door: std.os.Fd, from: u64) -> u64 needs { s
 }
 
 test "a web server is asked as soon as a torrent is added or its metadata is here" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-at-once")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-at-once")?

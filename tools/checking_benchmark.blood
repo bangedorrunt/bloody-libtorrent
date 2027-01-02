@@ -10,7 +10,7 @@ priv const REST: u64 = 2356
 priv const CHUNK: u64 = 100000
 
 /// `pieces` whole pieces make the file.
-pub fn run(args: Vec<str>, pieces: u64 = 7000) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>, pieces: u64 = 7000) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     let folder = if args.len() > 1 { args[1].clone() } else { "." }
     try {
         // libtorrent checks with two kinds of disk access. btorrent has one, and checks with it twice.
@@ -38,7 +38,7 @@ priv fn fill(mut into: Vec<u8>, mut count: u64) {
 }
 
 /// The torrent of the big file, which is written first if it is not there yet.
-priv fn generate(folder: str, pieces: u64, format: btorrent.TorrentFormat) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { btorrent.tools.Stop } {
+priv fn generate(folder: str, pieces: u64, format: btorrent.TorrentFormat) -> Vec<u8> needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { btorrent.tools.Stop } {
     let size = pieces * PIECE.to_u64() + REST
     let path = "$folder/$NAME"
     let there = try { std.sys.Fs.stat(path)?.len } catch {
@@ -75,7 +75,7 @@ priv fn write_file(path: str, size: u64) needs { std.sys.Fs, std.sys.Stdio } fai
     }
 }
 
-priv fn measure(folder: str, pieces: u64, format: btorrent.TorrentFormat) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.tools.Stop } {
+priv fn measure(folder: str, pieces: u64, format: btorrent.TorrentFormat) needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.tools.Stop } {
     let torrent = generate(folder, pieces, format)?
     btorrent.tools.say("drop caches now. e.g. \"echo 1 | sudo tee /proc/sys/vm/drop_caches\"\npress enter to continue\n")
     let key = std.bytes.Bytes.with_capacity(1)
@@ -107,7 +107,7 @@ priv fn measure(folder: str, pieces: u64, format: btorrent.TorrentFormat) needs 
 }
 
 /// Prints alerts until the torrent leaves the states in which it checks its files.
-priv fn until_checked(mut s: btorrent.Session) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn until_checked(mut s: btorrent.Session) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     loop {
         for p in s.wait_alerts(PAUSE)? {
             btorrent.tools.say("${btorrent.tools.shown(p.message())}\n")
@@ -116,4 +116,4 @@ priv fn until_checked(mut s: btorrent.Session) needs { std.sys.Host, btorrent.de
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

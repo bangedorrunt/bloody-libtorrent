@@ -3,7 +3,7 @@ namespace btorrent.harness
 
 /// What `run_torrent_test` in `test_transfer.cpp` checks: both have everything, the torrent file came
 /// through whole, and a check of the files afterwards finds nothing wrong.
-priv fn carries(files: Vec<(u64, bool)>, piece_length: u32) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+priv fn carries(files: Vec<(u64, bool)>, piece_length: u32) -> Vec<str> needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     whole(Pair { files: files.clone(), piece_length, recheck: true }.run()?)
 }
 
@@ -26,50 +26,50 @@ priv fn whole(e: Ended) -> Vec<str> {
 }
 
 test "files of any size download, with padding at any place" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3ff0, false), (0x10, true)], 0x4000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x4100, false), (0x10, true)], 0x4000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3ff0, false), (0x10, true)], 0x2000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x1ffe, false), (0x1, true)], 0x1fff)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x5000, false), (0x100000000 - 0x5000, true)], 0x100000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3fff, false), (0x10, true)], 0x4000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x8000, false), (0x8000, true)], 0x8000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x4000, false), (0x4000, true)], 0x4000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3000, false), (0x800, true), (0x800, true)], 0x4000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x833ed, false), (0x7cc13, true), (0x3d, false), (0x7ffc3, true), (0x14000, false)], 0x80000)? == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3000, false), (0, false), (0x8000, false)], 0x4000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3ff0, false), (0x10, true)], 0x4000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x4100, false), (0x10, true)], 0x4000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3ff0, false), (0x10, true)], 0x2000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x1ffe, false), (0x1, true)], 0x1fff)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x5000, false), (0x100000000 - 0x5000, true)], 0x100000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3fff, false), (0x10, true)], 0x4000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x8000, false), (0x8000, true)], 0x8000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x4000, false), (0x4000, true)], 0x4000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3000, false), (0x800, true), (0x800, true)], 0x4000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x833ed, false), (0x7cc13, true), (0x3d, false), (0x7ffc3, true), (0x14000, false)], 0x80000)? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert carries([(0x3000, false), (0, false), (0x8000, false)], 0x4000)? == [] }
 }
 
 test "a torrent downloads over TCP and uTP, on IPv4 and IPv6" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(plain().run()?) == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(Pair { listen: "[::1]:0", ..plain() }.run()?) == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(Pair { utp: true, ..plain() }.run()?) == [] }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(Pair { listen: "[::1]:0", utp: true, ..plain() }.run()?) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(plain().run()?) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(Pair { listen: "[::1]:0", ..plain() }.run()?) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(Pair { utp: true, ..plain() }.run()?) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(Pair { listen: "[::1]:0", utp: true, ..plain() }.run()?) == [] }
 }
 
 /// Whether a seed that blocks the downloader's address turns it away and gives it nothing.
-priv fn shuts_out(utp: bool) -> bool needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+priv fn shuts_out(utp: bool) -> bool needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let e = Pair { utp, banned: true, limit: 4, ..plain() }.run()?
     e.turned_away > 0 && e.down.state != .Seeding && e.down.total_payload_download == 0 && !e.same_files
 }
 
 test "a seed gives nothing to an address it blocks, over TCP and uTP" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shuts_out(false)? }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shuts_out(true)? }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shuts_out(false)? }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert shuts_out(true)? }
 }
 
 test "a torrent is finished once nothing in it is wanted" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let e = Pair { lose_interest: true, ..plain() }.run()?
         assert e.down.state is .Finished | .Seeding
         assert e.up.state is .Seeding
     }
 }
 test "wrong v1 hashes do not matter when they are switched off" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(Pair { bad_v1: true, skip_v1: true, ..plain() }.run()?) == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole(Pair { bad_v1: true, skip_v1: true, ..plain() }.run()?) == [] }
 }
 
 test "a hybrid torrent whose hashes disagree stops with an error" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let e = Pair { bad_v1: true, ..plain() }.run()?
         assert e.down.state != .Seeding
         assert e.said.any({ a => match a { .TorrentError { error, .. } => error == btorrent.Fault.of(.TorrentInconsistentHashes), _ => false } })

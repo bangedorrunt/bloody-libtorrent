@@ -80,7 +80,7 @@ priv fn tell(a: btorrent.Alert, decoy: std.sys.SocketAddr) -> Option<str> {
 priv fn say(line: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$line\n") }
 
 /// `session <scenario> <port of the node> <seconds>`, in an empty folder.
-priv fn whole_session(args: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { btorrent.Error, btorrent.Fault, std.sys.IoError } {
+priv fn whole_session(args: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { btorrent.Error, btorrent.Fault, std.sys.IoError } {
     let (what, port) = (args[1].clone(), args[2].clone())
     let set = btorrent.Settings {
         listen_interfaces: "127.0.0.1:0", dht_bootstrap_nodes: "127.0.0.1:$port", enable_lsd: false, enable_upnp: false, enable_natpmp: false,
@@ -129,7 +129,7 @@ priv fn whole_session(args: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys
 }
 
 /// Runs the session for a moment, shows what it says and answers the queries left to us.
-priv fn listen(mut s: btorrent.Session, what: str, decoy: std.sys.SocketAddr, mut modules: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio, btorrent.device.Device } fails { btorrent.Error } {
+priv fn listen(mut s: btorrent.Session, what: str, decoy: std.sys.SocketAddr, mut modules: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio, btorrent.device.Device } fails { btorrent.Error } {
     let all = [a.alert.clone() for a in s.wait_alerts(50_000_000)?]
     for a in all {
         if what == "asked" {
@@ -150,7 +150,7 @@ priv fn listen(mut s: btorrent.Session, what: str, decoy: std.sys.SocketAddr, mu
 }
 
 /// Does step `did` of the scenario once its second has come.
-priv fn act(mut s: btorrent.Session, what: str, set: btorrent.Settings, ids: Vec<btorrent.TorrentId>, decoy: std.sys.SocketAddr, did: u64, t: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { btorrent.Error } {
+priv fn act(mut s: btorrent.Session, what: str, set: btorrent.Settings, ids: Vec<btorrent.TorrentId>, decoy: std.sys.SocketAddr, did: u64, t: u64) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { btorrent.Error } {
     let at: [u64] = match what { "flag" => [4], "one" => [8], "off" => [3, 6], "none" => [3], "calls" => [2, 5, 8], "asked" => [10], _ => [] }
     if did >= at.len() || t < at[did] { return false }
     let seed: [u8; 32] = [5; 32]
@@ -186,7 +186,7 @@ priv fn act(mut s: btorrent.Session, what: str, set: btorrent.Settings, ids: Vec
 
 /// `live <bootstrap nodes> <seconds> <listen interfaces> <hash>`: a session among real nodes announces a torrent
 /// and asks for its peers. Prints the peers and the size of each table.
-priv fn live_session(args: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { btorrent.Error, std.sys.IoError, std.Malformed } {
+priv fn live_session(args: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { btorrent.Error, std.sys.IoError, std.Malformed } {
     let hash = hash_of(args[4])?
     let set = btorrent.Settings {
         listen_interfaces: args[3].clone(), dht_bootstrap_nodes: args[1].clone(), enable_lsd: false, enable_upnp: false, enable_natpmp: false,

@@ -26,7 +26,7 @@ priv fn hear_choke(fd: std.os.Fd, mut input: std.bytes.Bytes, mut open: bool, mu
 }
 
 /// Seeds to four peers for `time`. Those in `leaving` hang up or lose interest halfway.
-priv fn serve_four(settings: Settings, outside: bool, uploads: Option<u32>, leaving: Vec<u64>, time: u64) -> Turns needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn serve_four(settings: Settings, outside: bool, uploads: Option<u32>, leaving: Vec<u64>, time: u64) -> Turns needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-choke")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = sample_torrent(dir.path(), .V1)?
@@ -95,7 +95,7 @@ priv fn two_slots() -> Settings {
 }
 
 test "peers that want something take turns when there are fewer slots than peers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let seen = serve_four(two_slots(), true, .None, [], 9_000_000_000)?
         assert seen.slots == 2 && seen.unchoked == 2 && seen.trials == 1
         for n in seen.turns { assert n >= 1 }
@@ -104,7 +104,7 @@ test "peers that want something take turns when there are fewer slots than peers
 }
 
 test "a torrent uploads to no more peers than it may" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = two_slots()
         set.unchoke_slots_limit = 100
         let seen = serve_four(set, true, .Some(1), [], 3_000_000_000)?
@@ -113,7 +113,7 @@ test "a torrent uploads to no more peers than it may" {
 }
 
 /// Runs a seed that has 1 slot and opens more by rate, with two peers that download, until it has 2 slots or 20 s passed.
-priv fn slots_by_rate() -> (i64, i64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn slots_by_rate() -> (i64, i64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -176,7 +176,7 @@ priv fn slots_by_rate() -> (i64, i64) needs { std.sys.Net, std.sys.Poll, std.sys
 }
 
 test "a seed that opens slots by rate gives a second one once its first peer is fast enough" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (first, then) = slots_by_rate()?
         assert first == 1 && then >= 2
     }
@@ -191,7 +191,7 @@ priv fn who_may(s: Session, t: TorrentId, at: [std.sys.SocketAddr]) -> str fails
 }
 
 /// Runs the session until those that may download are `want`, for 4 seconds at most.
-priv fn until_may(mut s: Session, t: TorrentId, at: [std.sys.SocketAddr], want: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn until_may(mut s: Session, t: TorrentId, at: [std.sys.SocketAddr], want: str) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 4_000_000_000
     while who_may(s, t, at)? != want && std.sys.Clock.now() < end { let _ = s.wait_alerts(5_000_000)? }
     who_may(s, t, at)?
@@ -219,7 +219,7 @@ priv fn recorded_may(lines: [str], moment: str) -> str {
 }
 
 /// Seeds to three peers, each with an order that puts `c` first, and answers where what follows is not what followed in libtorrent.
-priv fn with_three(set: Settings, far: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn with_three(set: Settings, far: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let theirs = recorded_choking(if far { "far" } else { "near" })?
     let wrong: Vec<str> = []
     let dir = std.r#test.TempDir.with_prefix("btorrent-three")?
@@ -315,7 +315,7 @@ priv fn with_three(set: Settings, far: bool) -> Vec<str> needs { std.sys.Net, st
 }
 
 test "a program says who gets a slot first, and chokes and unchokes a peer, with what follows from it in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = direct()
         set.allow_multiple_connections_per_ip = true
         set.unchoke_slots_limit = 1
@@ -330,7 +330,7 @@ test "a program says who gets a slot first, and chokes and unchokes a peer, with
 }
 
 test "a session tells how long it is to its next rounds of choking" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = direct()
         set.unchoke_interval = 3
         set.optimistic_unchoke_interval = 5

@@ -157,7 +157,7 @@ pub struct Added { pub torrent: TorrentId, pub existed: bool }
 ///     loop { for alert in session.wait_alerts(1_000_000_000)? { print(alert.message()) } }
 /// }
 /// ```
-pub fn start(move config: Config) -> (Session, Lanes) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { Error } {
+pub fn start(move config: Config) -> (Session, Lanes) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { Error } {
     let _ = btorrent.http.dns_servers(config.settings.dns_servers)?
     fit_for_dht(mut config.settings)
     fit_for_files(mut config.settings, true)
@@ -235,7 +235,7 @@ pub fn Session.trusted_roots(s: Session) -> Option<std.sync.Shared<tls.TrustStor
 pub struct Lanes { priv count: u32, priv fabric: std.sync.Shared<btorrent.session.Fabric> }
 
 /// Moves bytes until `Session.stop`. Run it in a task beside the one that owns the session.
-pub fn Lanes.run(l: Lanes) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } {
+pub fn Lanes.run(l: Lanes) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } {
     let free = std.sync.Channel.unbounded<u32>()
     defer std.sync.Channel.release(move free)
     scope {
@@ -260,22 +260,22 @@ pub fn Lanes.run(l: Lanes) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sy
     }
 }
 
-priv fn serve(l: Lanes) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } { l.fabric.with({ f => f.serve() }) }
+priv fn serve(l: Lanes) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } { l.fabric.with({ f => f.serve() }) }
 
 /// Runs a lane for as long as it needs a task of its own, and then gives its place back.
-priv fn serve_apart(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
+priv fn serve_apart(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
     defer { let _ = free.send(place) }
     l.fabric.with({ f => f.serve_apart() })
 }
 
 /// Writes for lanes that can't wait for the disk, and then gives its place back.
-priv fn write_on(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
+priv fn write_on(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
     defer { let _ = free.send(place) }
     l.fabric.with({ f => f.homes.write_on() })
 }
 
 /// Does disk jobs, and then gives its place back.
-priv fn work(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+priv fn work(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     defer { let _ = free.send(place) }
     l.fabric.with({ f => f.work() })
 }
@@ -286,7 +286,7 @@ priv fn read_roots(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { st
 }
 
 /// Looks names up until none waits, and then gives its place back.
-priv fn look_up(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
+priv fn look_up(l: Lanes, place: u32, free: std.sync.Channel<u32>) needs { std.os.Libc, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
     defer { let _ = free.send(place) }
     l.fabric.with({ f => f.look_up() })
 }
@@ -302,14 +302,14 @@ pub fn Lanes.halt(l: Lanes) {
 }
 
 /// Gives up the lanes, once `Lanes.run` has returned.
-pub fn Lanes.close(move l: Lanes) needs { std.sys.Fs } {
+pub fn Lanes.close(move l: Lanes) needs { std.os.Libc, std.sys.Fs } {
     let Lanes { count: _, fabric } = move l
     std.sync.Shared.release_with(move fabric, { move f => f.close() })
 }
 
 /// Stops the session, and with it `Lanes.run`. Torrents still in it say goodbye to their trackers
 /// first, for at most `Settings.stop_tracker_timeout` seconds.
-pub fn Session.stop(move s: Session) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
+pub fn Session.stop(move s: Session) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
     for l in mut s.listeners { l.leave() }
     s.say_goodbye()
     s.links.all(.Stop)
@@ -470,12 +470,12 @@ pub fn Session.holds(s: Session, id: TorrentId) -> bool { s.spot(id) is .Some(_)
 pub fn Session.info_hash(s: Session, id: TorrentId) -> InfoHash fails { Error } { s.torrents[s.index(id)?].hash }
 
 /// Removes the torrent. `delete_files` also deletes what it downloaded.
-pub fn Session.remove(mut s: Session, id: TorrentId, delete_files: bool) needs { std.sys.Fs } fails { Error } { s.take_out(id, if delete_files { .Files } else { .Notes })? }
+pub fn Session.remove(mut s: Session, id: TorrentId, delete_files: bool) needs { std.os.Libc, std.sys.Fs } fails { Error } { s.take_out(id, if delete_files { .Files } else { .Notes })? }
 
 /// Removes the torrent and deletes its part file, but none of its files.
-pub fn Session.remove_with_part_file(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails { Error } { s.take_out(id, .PartFile)? }
+pub fn Session.remove_with_part_file(mut s: Session, id: TorrentId) needs { std.os.Libc, std.sys.Fs } fails { Error } { s.take_out(id, .PartFile)? }
 
-priv fn Session.take_out(mut s: Session, id: TorrentId, what: Wipe) needs { std.sys.Fs } fails { Error } {
+priv fn Session.take_out(mut s: Session, id: TorrentId, what: Wipe) needs { std.os.Libc, std.sys.Fs } fails { Error } {
     let i = s.index(id)?
     let hash = s.torrents[i].hash
     let name = s.torrents[i].name.clone()
@@ -505,7 +505,7 @@ priv fn Session.take_out(mut s: Session, id: TorrentId, what: Wipe) needs { std.
 }
 
 /// Stops the torrent. `Alert.TorrentPaused` comes once its files are written and closed.
-pub fn Session.pause(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails { Error } {
+pub fn Session.pause(mut s: Session, id: TorrentId) needs { std.os.Libc, std.sys.Fs } fails { Error } {
     let i = s.index(id)?
     // What the queue does is worked out again after a restart. That the torrent leaves it has to be saved.
     if !s.torrents[i].flags.paused || s.torrents[i].flags.auto_managed { s.torrents[i].unsaved.state = true }
@@ -515,7 +515,7 @@ pub fn Session.pause(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails {
 }
 
 /// Starts the torrent, and forgets the error that stopped it.
-pub fn Session.resume(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails { Error } {
+pub fn Session.resume(mut s: Session, id: TorrentId) needs { std.os.Libc, std.sys.Fs } fails { Error } {
     let i = s.index(id)?
     let all = btorrent.session.Announces {}
     let f = s.torrents[i].flags
@@ -530,7 +530,7 @@ pub fn Session.resume(mut s: Session, id: TorrentId) needs { std.sys.Fs } fails 
 }
 
 /// Replaces the torrent's switches, so change those of `TorrentStatus.flags`. `paused` changes only through `pause` and `resume`.
-pub fn Session.set_flags(mut s: Session, id: TorrentId, flags: TorrentFlags) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+pub fn Session.set_flags(mut s: Session, id: TorrentId, flags: TorrentFlags) needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { Error } {
     let i = s.index(id)?
     let was = s.torrents[i].flags
     let uploading = s.torrents[i].only_uploads()
@@ -682,7 +682,7 @@ pub fn Session.set_limits(mut s: Session, id: TorrentId, download: u64, upload: 
 /// With `info` it holds the info dictionary too. Without, whoever loads it must have the torrent file,
 /// or the torrent asks peers for its metadata again. It names the blocks that are written of pieces that
 /// are not whole, so that nothing has to come twice.
-pub fn Session.save_resume_data(mut s: Session, id: TorrentId, save: SaveIf, info: bool = false) needs { std.sys.Fs } fails { Error } {
+pub fn Session.save_resume_data(mut s: Session, id: TorrentId, save: SaveIf, info: bool = false) needs { std.os.Libc, std.sys.Fs } fails { Error } {
     let i = s.index(id)?
     let unsaved = s.torrents[i].unsaved
     let due = match save { .Always => true, .Progressed => unsaved.progress, .Changed => unsaved.any() }
@@ -787,7 +787,7 @@ pub fn Session.missing_pieces(s: Session, id: TorrentId) -> MissingCounts fails 
 pub fn Session.settings(s: Session) -> Settings { s.config.settings.clone() }
 
 /// Changes the settings.
-pub fn Session.apply(mut s: Session, move settings: Settings) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Fs, btorrent.device.Device } fails { Error } {
+pub fn Session.apply(mut s: Session, move settings: Settings) needs { std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let _ = btorrent.http.dns_servers(settings.dns_servers)?
     let others = settings.dht_bootstrap_nodes != s.config.settings.dht_bootstrap_nodes
     let slots = settings.unchoke_slots_limit != s.config.settings.unchoke_slots_limit
@@ -929,7 +929,7 @@ pub fn Session.post_counters(mut s: Session) {
 /// Runs the session until an alert waits, `Session.waker` is woken or `timeout` nanoseconds pass,
 /// then hands over the alerts in the order they happened. Torrents only move while a task is in here,
 /// so call it in a loop.
-pub fn Session.wait_alerts(mut s: Session, timeout: u64) -> Vec<Posted> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+pub fn Session.wait_alerts(mut s: Session, timeout: u64) -> Vec<Posted> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + timeout
     loop {
         let now = std.sys.Clock.now()
@@ -958,7 +958,7 @@ pub fn Session.wait_alerts(mut s: Session, timeout: u64) -> Vec<Posted> needs { 
 priv fn local() -> Config { Config { settings: Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0" }, lanes: 2 } }
 
 test "pausing twice says so once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -980,7 +980,7 @@ test "pausing twice says so once" {
 }
 
 test "saved resume data adds the same torrent again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -1012,7 +1012,7 @@ test "saved resume data adds the same torrent again" {
 }
 
 test "the status says what is set and what is not saved yet" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {

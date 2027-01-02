@@ -4,7 +4,7 @@ namespace btorrent
 priv fn alone() -> Config { Config { settings: Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0" }, lanes: 2 } }
 
 test "a move that cannot be made says so, and the torrent goes on" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-blocked")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = two_files(dir.path())?
@@ -29,7 +29,7 @@ test "a move that cannot be made says so, and the torrent goes on" {
 }
 
 test "a file longer than the torrent says is reported" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-long")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = two_files(dir.path())?
@@ -55,7 +55,7 @@ test "a file longer than the torrent says is reported" {
 }
 
 test "resume data keeps a file's new name, and finds the file by it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-renamed")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = two_files(dir.path())?
@@ -107,7 +107,7 @@ priv fn one_file(dir: str, pieces: u64) -> AddTorrent needs { std.sys.Fs } fails
 }
 
 /// Downloads a torrent from one session to another, removes it from both, and answers what is wrong.
-priv fn remove_after(moment: Until, files: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn remove_after(moment: Until, files: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-remove")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-remove")?
@@ -132,7 +132,7 @@ priv fn remove_after(moment: Until, files: bool) -> Vec<str> needs { std.sys.Net
     wrong
 }
 
-priv fn fetch_and_remove(mut seed: Session, p: AddTorrent, to: str, moment: Until, files: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn fetch_and_remove(mut seed: Session, p: AddTorrent, to: str, moment: Until, files: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let wrong: Vec<str> = []
     let (leech, lanes) = start(alone())?
     defer lanes.close()
@@ -171,7 +171,7 @@ priv fn fetch_and_remove(mut seed: Session, p: AddTorrent, to: str, moment: Unti
 }
 
 /// Removes a torrent and tries it again, which has to fail.
-priv fn remove_twice(mut s: Session, t: TorrentId, files: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn remove_twice(mut s: Session, t: TorrentId, files: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let wrong: Vec<str> = []
     s.remove(t, files)?
     if (try s.remove(t, files)).is_ok() { wrong.push("a removed torrent was removed again") }
@@ -181,16 +181,16 @@ priv fn remove_twice(mut s: Session, t: TorrentId, files: bool) -> Vec<str> need
 }
 
 test "a torrent can be removed at any time, and its files only when asked" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert remove_after(.Whole, false)? == [] && remove_after(.Whole, true)? == []
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert remove_after(.HalfWanted, false)? == [] && remove_after(.HalfWanted, true)? == []
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert remove_after(.Midway, false)? == [] && remove_after(.Midway, true)? == []
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-queue")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = one_file(dir.path(), 4)?
@@ -215,7 +215,7 @@ test "a torrent can be removed at any time, and its files only when asked" {
 }
 
 test "resume data is refused, and says so, when the files it speaks of are gone" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-refused")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = one_file(dir.path(), 4)?
@@ -248,7 +248,7 @@ test "resume data is refused, and says so, when the files it speaks of are gone"
 }
 
 test "removing a torrent can take its part file and leave its files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-part")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = one_file(dir.path(), 4)?
@@ -275,7 +275,7 @@ test "removing a torrent can take its part file and leave its files" {
 }
 
 test "a session tells which files of a torrent are open" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-open")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = two_files(dir.path())?
@@ -305,7 +305,7 @@ test "a session tells which files of a torrent are open" {
 }
 
 test "a link in the save folder is followed only when the settings allow it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-linked")?
         defer std.r#test.TempDir.close_quiet(move dir)
         std.sys.Fs.create_dir(dir.join("real"))?
@@ -335,7 +335,7 @@ enum AfterFull { Stop, Recover, OnlyUpload, OtherFlag, TryAgain, Resume }
 /// Downloads to a disk that has room for `space` bytes, and for all of it once the download has stopped
 /// there, unless `then` says that it stays full. With `OnlyUpload` and those after it the program writes
 /// flags back while it is full. Answers what the download said and how it stands.
-priv fn onto_full_disk(p: AddTorrent, mut seed: Session, space: u64, then: AfterFull) -> (Vec<Alert>, TorrentStatus) needs { std.sim.Disk, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn onto_full_disk(p: AddTorrent, mut seed: Session, space: u64, then: AfterFull) -> (Vec<Alert>, TorrentStatus) needs { std.os.Libc, std.sim.Disk, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let port = seed.listen_port()
     btorrent.disk.put_nul()?
     std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space })
@@ -388,7 +388,7 @@ priv fn onto_full_disk(p: AddTorrent, mut seed: Session, space: u64, then: After
 
 /// Seeds the torrent of `two_files`, or with `large` that of `eight_files`, to a download on a disk
 /// that fills up.
-priv fn seed_to_full_disk(space: u64, then: AfterFull, large: bool = false) -> (Vec<Alert>, TorrentStatus) needs { std.sim.Disk, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn seed_to_full_disk(space: u64, then: AfterFull, large: bool = false) -> (Vec<Alert>, TorrentStatus) needs { std.os.Libc, std.sim.Disk, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-full")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = if large { eight_files(dir.path())? } else { two_files(dir.path())? }
@@ -408,7 +408,7 @@ priv fn seed_to_full_disk(space: u64, then: AfterFull, large: bool = false) -> (
 }
 
 test "a full disk ends the download but does not stop the torrent" {
-    provide { std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, st) = seed_to_full_disk(400_000, .Stop)?
         assert disk_errors(said) == [std.os.ENOSPC]
         assert !said.any({ a => a is .TorrentError { .. } })
@@ -417,12 +417,12 @@ test "a full disk ends the download but does not stop the torrent" {
 }
 
 test "a download goes on by itself once a full disk has room again, with small and large pieces" {
-    provide { std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, st) = seed_to_full_disk(400_000, .Recover)?
         assert disk_errors(said) == [std.os.ENOSPC]
         assert st.state == .Seeding && !st.flags.upload_mode && !st.disk_full
     }
-    provide { std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, st) = seed_to_full_disk(10 * 16384, .Recover, true)?
         assert disk_errors(said) == [std.os.ENOSPC]
         assert st.state == .Seeding && !st.flags.upload_mode && st.num_pieces == 3
@@ -437,7 +437,7 @@ priv fn disk_errors(said: Vec<Alert>) -> Vec<i32> {
 }
 
 test "upload mode that the caller turns on while the disk is full stays on when there is room again" {
-    provide { std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, st) = seed_to_full_disk(400_000, .OnlyUpload)?
         assert disk_errors(said) == [std.os.ENOSPC]
         assert st.state == .Downloading && st.flags.upload_mode && !st.disk_full && st.num_pieces < st.pieces.len()
@@ -446,7 +446,7 @@ test "upload mode that the caller turns on while the disk is full stays on when 
 
 test "a program that changes another flag while the disk is full does not turn upload mode on" {
     for then in [AfterFull.OtherFlag, .TryAgain] {
-        provide { std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
+        provide { std.os.Libc, std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
             let (said, st) = seed_to_full_disk(400_000, then)?
             assert disk_errors(said) == [std.os.ENOSPC]
             assert st.state == .Seeding && st.flags.disable_pex && !st.flags.upload_mode && !st.disk_full
@@ -455,7 +455,7 @@ test "a program that changes another flag while the disk is full does not turn u
 }
 
 test "resuming a torrent whose disk was full says nothing of the full disk again" {
-    provide { std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.sim.SimDisk, std.tasks.PoolTasks, btorrent.device.System } {
         let (said, st) = seed_to_full_disk(400_000, .Resume)?
         assert disk_errors(said) == [std.os.ENOSPC]
         assert st.state == .Seeding && !st.disk_full
@@ -484,7 +484,7 @@ priv fn eight_files(dir: str) -> AddTorrent needs { std.sys.Fs } fails { Fault, 
 }
 
 /// Adds the torrent to a session, waits until its files were checked and answers its status.
-priv fn checked(p: AddTorrent) -> TorrentStatus needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn checked(p: AddTorrent) -> TorrentStatus needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let (s, lanes) = start(alone())?
     defer lanes.close()
     scope {
@@ -498,7 +498,7 @@ priv fn checked(p: AddTorrent) -> TorrentStatus needs { std.sys.Net, std.sys.Pol
 }
 
 test "a torrent whose skipped file has pieces of its own is finished without it, and needs no part file" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-skipped")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = eight_files(dir.path())?
@@ -515,7 +515,7 @@ test "a torrent whose skipped file has pieces of its own is finished without it,
 }
 
 test "a torrent misses the piece that a skipped file without a part file shares" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-shared")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = eight_files(dir.path())?
@@ -527,7 +527,7 @@ test "a torrent misses the piece that a skipped file without a part file shares"
 }
 
 test "checking leaves a file that is too long as it is" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-longer")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = one_file(dir.path(), 9)?
@@ -539,7 +539,7 @@ test "checking leaves a file that is too long as it is" {
 }
 
 test "checking a torrent again finds the one piece that changed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-again")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = one_file(dir.path(), 9)?
@@ -566,7 +566,7 @@ test "checking a torrent again finds the one piece that changed" {
 }
 
 test "a torrent that was stopped before it started is never checked" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-stopped")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = one_file(dir.path(), 9)?
@@ -589,7 +589,7 @@ test "a torrent that was stopped before it started is never checked" {
 }
 
 test "a torrent without metadata moves at once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-magnet")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let (s, lanes) = start(alone())?
@@ -607,7 +607,7 @@ test "a torrent without metadata moves at once" {
 }
 
 test "every file of a seed can be renamed, folder and all, and resume data has the new names" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-names")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = eight_files(dir.path())?
@@ -635,7 +635,7 @@ test "every file of a seed can be renamed, folder and all, and resume data has t
 }
 
 test "an error in the part file stops the torrent, and its status says where the error was" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-broken")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = eight_files(dir.path())?
@@ -659,7 +659,7 @@ test "an error in the part file stops the torrent, and its status says where the
 }
 
 test "a move to where a file is fails and names the torrent's first file, and a linked folder is as good as any" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-place")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = two_files(dir.path())?
@@ -688,7 +688,7 @@ test "a move to where a file is fails and names the torrent's first file, and a 
 }
 
 test "files close once nobody used them for close_file_interval, and at once when file_pool_size gets smaller" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-idle")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = many_files(dir.path())?
@@ -736,14 +736,14 @@ priv fn many_files(dir: str) -> AddTorrent needs { std.sys.Fs } fails { Fault, s
 }
 
 /// Adds the torrent and answers what the counters say after one turn of the session.
-priv fn add_and_count(mut s: Session, p: AddTorrent) -> (TorrentId, Counters) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, btorrent.device.Device } fails { Error } {
+priv fn add_and_count(mut s: Session, p: AddTorrent) -> (TorrentId, Counters) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, btorrent.device.Device } fails { Error } {
     let t = s.add(p.clone())?.torrent
     let _ = s.wait_alerts(1_000_000)?
     (t, s.counters())
 }
 
 test "a download of many files keeps to file_pool_size, and the counters tell what the disk did" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-from")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-to")?
@@ -800,13 +800,13 @@ test "a download of many files keeps to file_pool_size, and the counters tell wh
 }
 
 /// Reads one piece and answers its bytes or the code of the error.
-priv fn read_one(mut s: Session, t: TorrentId, piece: u32) -> (Vec<u8>, Option<Fault>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn read_one(mut s: Session, t: TorrentId, piece: u32) -> (Vec<u8>, Option<Fault>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     s.read_piece(t, piece)?
     if until(mut s, "read_piece")? is .Some(a) && a is .ReadPiece { data, error, .. } { (data.clone(), error.clone()) } else { ([], .None) }
 }
 
 test "in seed mode a piece is hashed once before it is read, and a wrong one is never given out" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for format in [TorrentFormat.V1, .V2, .Hybrid] {
             let dir = std.r#test.TempDir.with_prefix("btorrent-unseen")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -843,7 +843,7 @@ test "in seed mode a piece is hashed once before it is read, and a wrong one is 
 }
 
 test "in seed mode a piece whose v2 hash is not known is not given out" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-unknown")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = sample_torrent(dir.path(), .V2)?
@@ -870,7 +870,7 @@ test "in seed mode a piece whose v2 hash is not known is not given out" {
 }
 
 test "the last file priorities count, also when the disk could not follow them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-wishes")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = eight_files(dir.path())?
@@ -926,7 +926,7 @@ test "the last file priorities count, also when the disk could not follow them" 
 }
 
 test "a removed download leaves its file when only its part file is to go" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-remove")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-remove")?
@@ -965,7 +965,7 @@ test "a removed download leaves its file when only its part file is to go" {
 }
 
 /// Makes four torrents of one file each in `dir`, whose files a rename keeps from others.
-priv fn four_torrents(mut s: Session, dir: std.r#test.TempDir) -> Vec<TorrentId> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn four_torrents(mut s: Session, dir: std.r#test.TempDir) -> Vec<TorrentId> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let all: Vec<TorrentId> = []
     for i in 0u32..4 {
         let p = torrent_of(dir.path(), [("f$i", 40_000 + i.to_u64())], CreateOptions { format: .V1, piece_length: 16384 })?
@@ -984,7 +984,7 @@ priv fn four_torrents(mut s: Session, dir: std.r#test.TempDir) -> Vec<TorrentId>
 }
 
 /// Waits until so many disk tasks work, and answers how many do.
-priv fn disk_tasks_at(mut s: Session, want: i64) -> i64 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
+priv fn disk_tasks_at(mut s: Session, want: i64) -> i64 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 10_000_000_000
     loop {
         // Read once, since a task may begin or end at any moment.
@@ -996,7 +996,7 @@ priv fn disk_tasks_at(mut s: Session, want: i64) -> i64 needs { std.sys.Net, std
 
 /// Has four torrents renamed at once while renames wait, with each of these `aio_threads` in turn and 4 lanes. Answers how many
 /// disk tasks worked before, during and after each.
-priv fn working(limits: Vec<i64>) -> Vec<(i64, i64, i64)> needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn working(limits: Vec<i64>) -> Vec<(i64, i64, i64)> needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-tasks")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (go, writes) = (std.sync.Shared.new_atomic(true), std.sync.Shared.new_atomic(true))
@@ -1035,11 +1035,11 @@ priv fn working(limits: Vec<i64>) -> Vec<(i64, i64, i64)> needs { std.sys.TlsRoo
 }
 
 test "as many disk tasks run as aio_threads says, and none while there is nothing to do" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert working([3])? == [(0, 3, 0)] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert working([3])? == [(0, 3, 0)] }
 }
 
 test "a web seed can be taken from a torrent that has no metadata yet" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(alone())?
         defer lanes.close()
         scope {
@@ -1060,7 +1060,7 @@ priv enum InTheWay { FolderForFile, FileForFolder, NoFolder }
 
 /// Adds a torrent to a save folder with something in the way, skipping all files at first if `later`, and
 /// says what the session told, with paths below the save folder.
-priv fn told_of(way: InTheWay, later: bool) -> (Vec<str>, TorrentStatus) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { Fault, Error, std.sys.IoError } {
+priv fn told_of(way: InTheWay, later: bool) -> (Vec<str>, TorrentStatus) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { Fault, Error, std.sys.IoError } {
     let from = std.r#test.TempDir.with_prefix("btorrent-way")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-way")?
@@ -1108,7 +1108,7 @@ priv fn told_of(way: InTheWay, later: bool) -> (Vec<str>, TorrentStatus) needs {
 }
 
 test "a torrent whose files cannot be looked at stops, says that it is paused, and leaves the queue" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (way, first) in [(InTheWay.FolderForFile, "Operation.FileRead /t/a"), (.FileForFolder, "Operation.FileStat /t/a")] {
             let (said, st) = told_of(way, false)?
             assert said == [first.clone(), "stopped by t/a", "paused"]
@@ -1117,14 +1117,14 @@ test "a torrent whose files cannot be looked at stops, says that it is paused, a
     }
 }
 
-priv fn asked_and_stopped(move s: Session) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
+priv fn asked_and_stopped(move s: Session) -> u64 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } {
     let n = s.torrents().len()
     s.stop()
     n
 }
 
 test "a session can be handed to a function that stops it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(alone())?
         defer lanes.close()
         let n: u64 = 1
@@ -1144,7 +1144,7 @@ priv fn libtorrent_did(start: str) -> str needs { std.sys.Fs } fails { std.sys.I
 }
 
 /// Seeds files that nobody checked, `spoil`ed or not, and says what happened in libtorrent's recorded words.
-priv fn trusted_seed(format: TorrentFormat, name: str, spoil: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { Error, Fault, std.sys.IoError } {
+priv fn trusted_seed(format: TorrentFormat, name: str, spoil: bool) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { Error, Fault, std.sys.IoError } {
     let from = std.r#test.TempDir.with_prefix("btorrent-trust")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-trust")?
@@ -1191,7 +1191,7 @@ priv fn trusted_seed(format: TorrentFormat, name: str, spoil: bool) -> str needs
 }
 
 test "in seed mode each piece is proven when a peer first asks for it, as libtorrent does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (format, name) in [(TorrentFormat.V1, "v1"), (.V2, "v2"), (.Hybrid, "hybrid")] {
             for spoil in [false, true] {
                 let said = trusted_seed(format, name, spoil)?
@@ -1225,7 +1225,7 @@ priv fn links_to_one(dir: str) -> AddTorrent needs { std.sys.Fs } fails { Fault,
 }
 
 test "while files are checked a session answers and downloads another torrent, as libtorrent does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = long_check()?
         defer std.r#test.TempDir.close_quiet(move dir)
         let from = std.r#test.TempDir.with_prefix("btorrent-beside")?
@@ -1303,7 +1303,7 @@ priv layer Gathered(tasks: u64, inside: std.sync.Shared<std.sync.Atomic<u64>>, c
 }
 
 /// How many tasks read at once at most while a torrent is checked, and what became of it.
-priv fn readers(p: AddTorrent, tasks: i64) -> (u64, State) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn readers(p: AddTorrent, tasks: i64) -> (u64, State) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let inside = std.sync.Shared.new_atomic(0u64)
     defer std.sync.Shared.release_atomic(move inside)
     let crowds = std.sync.Shared.new_atomic(0u64)
@@ -1330,7 +1330,7 @@ priv fn readers(p: AddTorrent, tasks: i64) -> (u64, State) needs { std.sys.Net, 
 }
 
 test "hashing_threads says how many tasks check a torrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-readers")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = torrent_of(dir.path(), [("f", 40_000_000)], CreateOptions { format: .V1, piece_length: 262144 })?
@@ -1342,7 +1342,7 @@ test "hashing_threads says how many tasks check a torrent" {
 }
 
 test "a v1 torrent can be laid out over other files than its own" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-remap")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let data = body(0x18000, 7)
@@ -1387,7 +1387,7 @@ test "a v1 torrent can be laid out over other files than its own" {
 }
 
 test "a piece is in its file once it is said to be finished, and jobs that end are counted" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-waits")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-waits")?
@@ -1432,7 +1432,7 @@ test "a piece is in its file once it is said to be finished, and jobs that end a
 }
 
 test "num_blocks_hashed counts every block that was hashed, as it came or read back, in v1, v2 and hybrid torrents" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for format in [TorrentFormat.V1, .V2, .Hybrid] {
             let from = std.r#test.TempDir.with_prefix("btorrent-hashed")?
             defer std.r#test.TempDir.close_quiet(move from)
@@ -1501,21 +1501,21 @@ priv const WAITS: [Metric; 14] = [
 ]
 
 /// Whether a job has the torrent's files or waits for the last who uses them.
-priv fn taken(s: Session, t: TorrentId) -> bool needs { std.sys.Fs } {
+priv fn taken(s: Session, t: TorrentId) -> bool needs { std.os.Libc, std.sys.Fs } {
     let .Some(home) = move s.fabric.with({ f => f.homes.get(t) }) else { return false }
     let busy = home.with({ h => if h.files() is .Some(c) { is_shut(c.store) } else { false } })
     std.sync.Shared.release_with(move home, { move h => h.close() })
     busy
 }
 
-priv fn is_shut(s: btorrent.disk.Store) -> bool needs { std.sys.Fs } {
+priv fn is_shut(s: btorrent.disk.Store) -> bool needs { std.os.Libc, std.sys.Fs } {
     let scratch = std.bytes.Bytes.new()
     match (try s.read_back(0, 0, 16, mut scratch)) { .Ok(_) => false, .Err(e) => e.is_busy() }
 }
 
 /// Downloads 20 MB, and keeps the files of one side to a job or a write until `sign` counts. Over uTP a task of its own
 /// writes, and over TCP the lane.
-priv fn waited(who: Who, sign: Metric, utp: bool = false) -> Waited needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn waited(who: Who, sign: Metric, utp: bool = false) -> Waited needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-kept")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-kept")?
@@ -1593,7 +1593,7 @@ priv fn waited(who: Who, sign: Metric, utp: bool = false) -> Waited needs { std.
 }
 
 test "blocks and peers that wait while a job or a write has the files are counted, and no longer once it is done" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (who, sign) in [(Who.Seed, Metric.NumFencedRead), (.Leech, .NumFencedWrite), (.Lanes, .NumFencedWrite), (.Writes, .NumWritingThreads), (.Stop, .NumFencedStopTorrent)] {
             let w = waited(who, sign)?
             let c = w.during
@@ -1635,7 +1635,7 @@ priv layer Halted(go: std.sync.Shared<std.sync.Atomic<bool>>, hold: std.sync.Sha
 }
 
 /// Waits until the session counts `want`, and says whether it did in time.
-priv fn counts(mut s: Session, m: Metric, want: i64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
+priv fn counts(mut s: Session, m: Metric, want: i64) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 60_000_000_000
     while s.counters().get(m) != want && std.sys.Clock.now() < end { let _ = s.wait_alerts(1_000_000)? }
     s.counters().get(m) == want
@@ -1644,7 +1644,7 @@ priv fn counts(mut s: Session, m: Metric, want: i64) -> bool needs { std.sys.Net
 /// Has a peer send the only piece of a torrent from its last block to its first, so that three blocks have to be
 /// read back before the piece is hashed. A move takes the files after the last write and before that.
 /// Answers what the counters said meanwhile and afterwards.
-priv fn hash_that_waits() -> (Counters, Counters, State) needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn hash_that_waits() -> (Counters, Counters, State) needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-halted")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let whole = body(65536, 5)
@@ -1746,7 +1746,7 @@ priv fn hash_that_waits() -> (Counters, Counters, State) needs { std.sys.TlsRoot
 
 @timeout(ms: 300000)
 test "a piece that waits to be hashed while a move has the files is counted, and no longer once it is done" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (during, after, state) = hash_that_waits()?
         assert during.get(.NumFencedHash) == 1 && during.get(.BlockedDiskJobs) == 1 && during.get(.NumFencedMoveStorage) == 1 && during.get(.NumBlocksWritten) == 4
         assert state == .Seeding

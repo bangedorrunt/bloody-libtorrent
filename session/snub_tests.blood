@@ -23,7 +23,7 @@ priv fn give_block(fd: std.os.Fd, r: Request) needs { std.sys.Net } fails { std.
 }
 
 /// How often the peer was called snubbed and forgiven within `time`.
-priv fn snubs(mut s: Session, time: u64) -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn snubs(mut s: Session, time: u64) -> (u64, u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let (on, off) = (0u64, 0u64)
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end {
@@ -33,7 +33,7 @@ priv fn snubs(mut s: Session, time: u64) -> (u64, u64) needs { std.sys.Net, std.
 }
 
 test "a peer that lets us wait is snubbed, and forgiven at its second block" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-snub")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, dir.path())?
@@ -72,7 +72,7 @@ test "a peer that lets us wait is snubbed, and forgiven at its second block" {
 }
 
 /// Takes every request that comes within `time`, and answers those of `gives` at once.
-priv fn hear(mut s: Session, fd: std.os.Fd, mut got: std.bytes.Bytes, time: u64, gives: u64) -> Vec<Request> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error, std.sys.IoError } {
+priv fn hear(mut s: Session, fd: std.os.Fd, mut got: std.bytes.Bytes, time: u64, gives: u64) -> Vec<Request> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error, std.sys.IoError } {
     let out: Vec<Request> = []
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end {
@@ -88,7 +88,7 @@ priv fn hear(mut s: Session, fd: std.os.Fd, mut got: std.bytes.Bytes, time: u64,
 
 /// A reader waits for a whole file. One peer sends quickly, and the other gives back all it was asked for, either because
 /// it chokes us for a moment or just so. Answers how many of those blocks it is asked for again meanwhile.
-priv fn asked_again(chokes: bool) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.Malformed } {
+priv fn asked_again(chokes: bool) -> u64 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.Malformed } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-refuse")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, dir.path())?
@@ -138,7 +138,7 @@ priv fn asked_again(chokes: bool) -> u64 needs { std.sys.Net, std.sys.Poll, std.
 }
 
 test "a peer that refuses blocks a reader waits for leaves them to a quick one, and one that choked us gets them again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let n = asked_again(false)?
         assert n == 0
         let again = asked_again(true)?

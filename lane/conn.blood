@@ -291,7 +291,7 @@ pub struct Bench {
 priv fn overflows(queued: u64, n: u64, most: u64) -> bool { queued + n > most && queued < most }
 
 /// Takes a peer's bytes apart and acts on every message in them. Fails when the connection has to close.
-pub fn Conn.take(mut c: Conn, input: [u8], home: Home, t: btorrent.wire.Swarm, mut b: Bench) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn Conn.take(mut c: Conn, input: [u8], home: Home, t: btorrent.wire.Swarm, mut b: Bench) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if c.paused {
         c.asked[0].rest.push_bytes(input)
         return
@@ -336,7 +336,7 @@ priv fn Conn.wait(mut c: Conn, rest: [u8], mut events: Vec<Event>) {
 }
 
 /// Goes on with a message the program decided about, and then with what came after it.
-pub fn Conn.decide(mut c: Conn, counts: bool, home: Home, t: btorrent.wire.Swarm, mut b: Bench) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn Conn.decide(mut c: Conn, counts: bool, home: Home, t: btorrent.wire.Swarm, mut b: Bench) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if !c.paused { return }
     let .Some(a) = c.asked.try_pop() else { return }
     c.paused = false
@@ -356,7 +356,7 @@ pub fn Conn.decide(mut c: Conn, counts: bool, home: Home, t: btorrent.wire.Swarm
 /// Acts on one event of a peer. True when the disk was too busy for the bytes of a block. They are in `stall`
 /// then, and what comes after them has to go there too.
 @inline
-priv fn Conn.act(mut c: Conn, e: btorrent.wire.PeerEvent, input: [u8], home: Home, t: btorrent.wire.Swarm, mut b: Bench) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn Conn.act(mut c: Conn, e: btorrent.wire.PeerEvent, input: [u8], home: Home, t: btorrent.wire.Swarm, mut b: Bench) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     match e {
         .Payload { start, from, to, done, .. } => {
             c.moved.payload_down += (to - from).to_u64()
@@ -425,7 +425,7 @@ priv fn Conn.give_up(mut c: Conn, a: Arriving, mut b: Bench) {
 }
 
 /// Uses some bytes of the arriving block, which `regain` gave. True when a job has the files: then they wait in `stall`.
-fn Conn.accept(mut c: Conn, a: Arriving, content: Content, home: Home, start: u32, bytes: [u8], done: bool, mut b: Bench) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+fn Conn.accept(mut c: Conn, a: Arriving, content: Content, home: Home, start: u32, bytes: [u8], done: bool, mut b: Bench) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if !a.spare {
         if c.arrive(content, start, bytes, done, mut b) is .Err(x) {
             if x.is_busy() {
@@ -468,7 +468,7 @@ priv fn Conn.claimed(mut c: Conn, content: Content, piece: u32, block: u32, turn
 
 /// Gives up the piece that is arriving, because the disk would not take or give its bytes. Answers why
 /// the connection closes.
-pub fn Conn.spoil(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) -> Failure needs { std.sys.Fs } {
+pub fn Conn.spoil(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) -> Failure needs { std.os.Libc, std.sys.Fs } {
     let .Some(a) = c.arriving else { return Failure { fault: x.fault.clone(), operation: x.operation } }
     // Padding that isn't zero. Only this block is lost: the connection gives it back as it closes.
     if x.fault == btorrent.Fault.of(.FailedHashCheck) { return protocol(btorrent.Fault.of(.InvalidPiece)) }
@@ -486,7 +486,7 @@ pub fn Conn.spoil(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Benc
 
 /// Goes on after the arriving block's piece has to start over, because somebody removed a skipped file with bytes of it.
 /// The peer did nothing wrong. What still comes of the block is dropped, and the session asks for it again.
-priv fn Conn.start_over(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) needs { std.sys.Fs } {
+priv fn Conn.start_over(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b: Bench) needs { std.os.Libc, std.sys.Fs } {
     let .Some(a) = c.arriving else { return }
     c.arriving = .None
     // The session has to hear that the block came, or it waits for it. After a failed check it knows.
@@ -497,7 +497,7 @@ priv fn Conn.start_over(mut c: Conn, home: Home, x: btorrent.disk.Failure, mut b
 }
 
 /// Tries the bytes again that the disk was too busy for, and then what came after them.
-pub fn Conn.resume(mut c: Conn, home: Home, t: btorrent.wire.Swarm, mut b: Bench) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn Conn.resume(mut c: Conn, home: Home, t: btorrent.wire.Swarm, mut b: Bench) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let .Some(s) = c.stall.try_pop() else { return }
     if home.files() is .Some(content) && c.arriving is .Some(_) {
         if c.arrive(content, s.start, s.bytes, s.done, mut b) is .Err(x) {
@@ -561,7 +561,7 @@ pub fn Conn.begin(mut c: Conn, r: btorrent.Request, asked: btorrent.wire.Asked, 
 
 /// Writes and hashes some bytes of the arriving block, and finishes the piece if they are its last.
 /// After a failure that `is_busy`, nothing has changed, and the same call can come again.
-pub fn Conn.arrive(mut c: Conn, content: Content, start: u32, bytes: [u8], done: bool, mut b: Bench) -> Result<(), btorrent.disk.Failure> needs { std.sys.Fs, btorrent.device.Device } {
+pub fn Conn.arrive(mut c: Conn, content: Content, start: u32, bytes: [u8], done: bool, mut b: Bench) -> Result<(), btorrent.disk.Failure> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let .Some(a) = c.arriving else { return .Ok(()) }
     if (try content.store.write(a.piece, start, bytes)) is .Err(e) { return .Err(e) }
     if a.sha is .Some(s) {
@@ -599,7 +599,7 @@ pub fn Conn.arrive(mut c: Conn, content: Content, start: u32, bytes: [u8], done:
 }
 
 /// Reads written blocks back and adds them to the piece's hash.
-pub fn hash_back(content: Content, piece: u32, first: u32, count: u32, sha: Digest, mut scratch: std.bytes.Bytes) -> Digest needs { std.sys.Fs } fails { btorrent.disk.Failure } {
+pub fn hash_back(content: Content, piece: u32, first: u32, count: u32, sha: Digest, mut scratch: std.bytes.Bytes) -> Digest needs { std.os.Libc, std.sys.Fs } fails { btorrent.disk.Failure } {
     let s = sha
     let from = first * btorrent.BLOCK
     let size = content.size(piece)
@@ -616,7 +616,7 @@ pub fn hash_back(content: Content, piece: u32, first: u32, count: u32, sha: Dige
 
 /// Hashes blocks of a piece that were written before their turn, and settles the piece once it is whole.
 /// When a job has the files, what is left goes to `b.owed`.
-pub fn finish(content: Content, torrent: btorrent.TorrentId, a: Arriving, move first: Step, mut b: Bench) needs { std.sys.Fs, btorrent.device.Device } fails { btorrent.disk.Failure } {
+pub fn finish(content: Content, torrent: btorrent.TorrentId, a: Arriving, move first: Step, mut b: Bench) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { btorrent.disk.Failure } {
     let step = move first
     loop {
         match step {
@@ -663,7 +663,7 @@ pub fn finish(content: Content, torrent: btorrent.TorrentId, a: Arriving, move f
 }
 
 /// Looks whether the piece's files are still there before it passes. When a job has them, all of it is read again later.
-priv fn confirm(content: Content, torrent: btorrent.TorrentId, a: Arriving, mut b: Bench) needs { std.sys.Fs, btorrent.device.Device } fails { btorrent.disk.Failure } {
+priv fn confirm(content: Content, torrent: btorrent.TorrentId, a: Arriving, mut b: Bench) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { btorrent.disk.Failure } {
     if (try content.store.confirm(a.piece)) is .Err(e) {
         if e.is_busy() { b.owed.push(Owed { torrent, from: a, first: 0, count: 0, sha: Digest.new() }) }
         fail e.clone()
@@ -698,7 +698,7 @@ priv const MOST_ROOM: u64 = 262144
 /// Puts blocks the peer asked for into its buffer while there is room. They are read as the socket
 /// takes them, so libtorrent's send watermarks, which hide the wait for its disk threads, only set
 /// the upper limit here.
-pub fn Conn.upload(mut c: Conn, home: Home, t: btorrent.wire.Swarm, mut b: Bench) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+pub fn Conn.upload(mut c: Conn, home: Home, t: btorrent.wire.Swarm, mut b: Bench) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let .Some(content) = home.files() else { return }
     if c.p.metadata_waiting() { c.p.serve_metadata(content.info, c.queued(), b.now, mut c.out, mut b.desk) }
     let room = std.num.min(c.room, std.num.max(t.settings.high_watermark, 1))
@@ -752,7 +752,7 @@ pub fn Conn.encode(mut c: Conn) {
 }
 
 /// Sends what waits in the buffer, as much as the socket takes at once and the grant allows.
-pub fn Conn.send(c: Conn) -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
+pub fn Conn.send(c: Conn) -> Result<u64, std.sys.IoError> needs { std.os.Libc, std.sys.Net } {
     let own = std.os.from_raw(c.fd)
     let sent: Result<u64, std.sys.IoError> = if c.allowed() < c.queued() {
         try { std.sys.Net.send_vectored2(own, c.out.view_range(c.sent, c.sent + c.allowed()), [])? }

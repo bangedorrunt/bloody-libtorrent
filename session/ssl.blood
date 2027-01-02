@@ -37,7 +37,7 @@ fn Session.secure_new(mut s: Session, i: u64) {
 }
 
 /// The same for one that is about to start, whose metadata may be new. False when it stopped instead.
-fn Session.secure(mut s: Session, i: u64) -> bool needs { std.sys.Fs } {
+fn Session.secure(mut s: Session, i: u64) -> bool needs { std.os.Libc, std.sys.Fs } {
     match (try s.demand_certificates(i)) {
         .Ok(_) => true,
         .Err(f) => {

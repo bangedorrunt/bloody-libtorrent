@@ -5,7 +5,7 @@ namespace btorrent
 priv struct Crossing { same: bool = false, moves: u32 = 0 }
 
 /// Has two sessions download 12 MB from a third. All their lanes go from one task to another every millisecond.
-priv fn cross_moving(settings: Settings) -> Crossing needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn cross_moving(settings: Settings) -> Crossing needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-together")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = torrent_of("${dir.path()}/0", [("t/0", 7_000_001), ("t/1", 5_000_000)], CreateOptions { format: .V1, piece_length: 65536 })?
@@ -58,7 +58,7 @@ priv fn cross_moving(settings: Settings) -> Crossing needs { std.sys.TlsRoots, s
 }
 
 test "a download loses nothing while its lanes go from task to task" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let tcp = direct()
         // All three sessions have one address.
         tcp.allow_multiple_connections_per_ip = true
@@ -82,7 +82,7 @@ priv struct Halts { longest: u64 = 0, busy: u32 = 0, moves: u32 = 0 }
 
 /// Starts a download `rounds` times and stops it, each time a little later. The lanes of both sides move every
 /// millisecond.
-priv fn halt_moving(settings: Settings, rounds: u32) -> Halts needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn halt_moving(settings: Settings, rounds: u32) -> Halts needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-halt")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = torrent_of("${dir.path()}/0", [("t/0", 40_000_000)], CreateOptions { format: .V1, piece_length: 65536 })?
@@ -126,7 +126,7 @@ priv fn halt_moving(settings: Settings, rounds: u32) -> Halts needs { std.sys.Tl
 }
 
 test "sessions stop at once while their lanes go from task to task" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let tcp = direct()
         tcp.enable_outgoing_utp = false
         let utp = direct()

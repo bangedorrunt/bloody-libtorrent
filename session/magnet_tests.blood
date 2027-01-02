@@ -4,7 +4,7 @@ namespace btorrent
 priv const FIRST: str = "xt=urn:btih:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
 
 test "a session takes links whole and refuses broken ones" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -40,7 +40,7 @@ test "a session takes links whole and refuses broken ones" {
 }
 
 test "resume data can be saved before the metadata is here" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {

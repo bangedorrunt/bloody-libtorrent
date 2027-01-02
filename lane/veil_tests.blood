@@ -12,7 +12,7 @@ fn certify_test(h: Homes) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "an SSL torrent crosses from one lane to another over TCP and over uTP" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for transport in [btorrent.Transport.TcpSsl, .UtpSsl] {
             let dir = std.r#test.TempDir.with_prefix("btorrent-lane")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -97,7 +97,7 @@ priv fn pose(fd: std.os.Fd, hash: u8, mut m: Meeting) needs { std.sys.Net, std.s
     }
 }
 
-priv fn meet(how: Try) -> Meeting needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.Fault } {
+priv fn meet(how: Try) -> Meeting needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device, std.tasks.Tasks } fails { std.sys.IoError, btorrent.Fault } {
     let side = Side.new()?
     defer side.close()
     side.homes.put(Home.new(TORRENT, .V1(btorrent.Sha1Hash { bytes: [9; 20] }), btorrent.PeerId { bytes: [1; 20] }, .None))
@@ -187,7 +187,7 @@ priv fn take_call(door: std.os.Fd) -> std.os.Fd from {} needs { std.sys.Net } fa
 priv fn tells(b: std.bytes.Bytes) -> bool { std.text.from_utf8_lossy(b.view_of()).contains("BitTorrent") }
 
 test "an SSL torrent never speaks to a peer without TLS, whoever connects" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let needs_tls = btorrent.Fault.of(.RequiresSslConnection)
         let a = meet(.PlainPort)?
         assert a.failed is .None && !a.ready && a.heard.len() == 0 && a.closed == .Some((needs_tls.clone(), .Bittorrent))
@@ -201,7 +201,7 @@ test "an SSL torrent never speaks to a peer without TLS, whoever connects" {
 }
 
 test "a member of one torrent gets into no other" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let b = meet(.Turncoat)?
         let refused: Option<(btorrent.Fault, btorrent.Operation)> = .Some((btorrent.Fault.of(.InvalidSslCert), .Bittorrent))
         let nothing: Option<str> = .None

@@ -52,7 +52,7 @@ pub fn I2pWay.own(w: I2pWay) -> str { w.own.clone() }
 pub fn I2pWay.is_set(w: I2pWay) -> bool { !w.bridge.is_empty() }
 
 /// Takes other settings. `random` makes the session's id at the bridge, and has to be new each time.
-pub fn I2pWay.configure(mut w: I2pWay, settings: btorrent.Settings, random: [u8; 20], now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn I2pWay.configure(mut w: I2pWay, settings: btorrent.Settings, random: [u8; 20], now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     let same = !differ(w.settings, settings)
     w.settings = settings.clone()
     if same { return }
@@ -64,7 +64,7 @@ pub fn I2pWay.configure(mut w: I2pWay, settings: btorrent.Settings, random: [u8;
 }
 
 /// Leaves I2P.
-pub fn I2pWay.shut(mut w: I2pWay, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.sys.Net, std.sys.Poll } {
+pub fn I2pWay.shut(mut w: I2pWay, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     w.line.hang_up(mut poller)
     w.bridge.clear()
     w.naming = .None
@@ -81,7 +81,7 @@ priv fn I2pWay.lose(mut w: I2pWay, mut out: Vec<I2pNews>) {
 pub fn I2pWay.next_deadline(w: I2pWay) -> Option<u64> { if w.naming is .Some(at) { return .Some(at) }; if w.bridge.is_empty() { .None } else { w.bridge[0].next_deadline() } }
 
 /// Does what is due.
-pub fn I2pWay.run(mut w: I2pWay, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn I2pWay.run(mut w: I2pWay, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if w.bridge.is_empty() { return }
     let steps: Vec<btorrent.carrier.Step> = []
     if w.naming is .Some(at) && now >= at {
@@ -93,7 +93,7 @@ pub fn I2pWay.run(mut w: I2pWay, now: u64, mut poller: std.sys.Poller, mut out: 
 }
 
 /// A host was looked up.
-pub fn I2pWay.found(mut w: I2pWay, x: btorrent.http.NameFound, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn I2pWay.found(mut w: I2pWay, x: btorrent.http.NameFound, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if w.naming is .None || w.bridge.is_empty() || x.host != w.settings.i2p_hostname { return }
     w.naming = .None
     let steps: Vec<btorrent.carrier.Step> = []
@@ -102,7 +102,7 @@ pub fn I2pWay.found(mut w: I2pWay, x: btorrent.http.NameFound, now: u64, mut pol
 }
 
 /// Has the bridge look a name up that ends in `.i2p`. `Found` follows.
-pub fn I2pWay.look_up(mut w: I2pWay, name: str, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn I2pWay.look_up(mut w: I2pWay, name: str, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if w.bridge.is_empty() { return }
     let steps: Vec<btorrent.carrier.Step> = []
     w.bridge[0].look_up(name, mut steps)
@@ -110,7 +110,7 @@ pub fn I2pWay.look_up(mut w: I2pWay, name: str, now: u64, mut poller: std.sys.Po
 }
 
 /// Takes an event whose token `is_bridge`.
-pub fn I2pWay.ready(mut w: I2pWay, event: std.sys.PollEvent, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn I2pWay.ready(mut w: I2pWay, event: std.sys.PollEvent, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if w.bridge.is_empty() || !w.line.owns(event.token) { return }
     let steps: Vec<btorrent.carrier.Step> = []
     match move (try w.line.ready(mut poller)) {
@@ -123,7 +123,7 @@ pub fn I2pWay.ready(mut w: I2pWay, event: std.sys.PollEvent, now: u64, mut polle
 }
 
 /// Does what the bridge asks for, and what follows from it.
-priv fn I2pWay.carry_out(mut w: I2pWay, move steps: Vec<btorrent.carrier.Step>, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+priv fn I2pWay.carry_out(mut w: I2pWay, move steps: Vec<btorrent.carrier.Step>, now: u64, mut poller: std.sys.Poller, mut out: Vec<I2pNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     let todo = move steps
     while todo.len() > 0 {
         let more: Vec<btorrent.carrier.Step> = []

@@ -47,7 +47,7 @@ priv fn sample_torrent(dir: str, format: TorrentFormat) -> AddTorrent needs { st
 
 /// Runs both sessions until `leech` has the whole torrent and its torrent file, for 20 seconds at most.
 /// A hybrid torrent can finish before its last v2 hashes are here.
-priv fn finish(mut seed: Session, mut leech: Session, t: TorrentId) -> Vec<Alert> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn finish(mut seed: Session, mut leech: Session, t: TorrentId) -> Vec<Alert> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let said: Vec<Alert> = []
     let end = std.sys.Clock.now() + 20_000_000_000
     let done = false
@@ -70,7 +70,7 @@ priv fn finish(mut seed: Session, mut leech: Session, t: TorrentId) -> Vec<Alert
 
 /// Downloads the sample from one session to another, with only a magnet link to start from, and
 /// answers what is wrong with what arrived.
-priv fn by_magnet(format: TorrentFormat) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn by_magnet(format: TorrentFormat) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -102,7 +102,7 @@ priv fn by_magnet(format: TorrentFormat) -> Vec<str> needs { std.sys.Net, std.sy
 }
 
 /// Fetches a torrent by its magnet link, and answers what was said and the torrent file.
-priv fn fetch_from(mut seed: Session, p: AddTorrent, to: str) -> (Vec<Alert>, Vec<u8>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn fetch_from(mut seed: Session, p: AddTorrent, to: str) -> (Vec<Alert>, Vec<u8>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let (leech, lanes) = start(quiet())?
     defer lanes.close()
     scope {
@@ -116,11 +116,11 @@ priv fn fetch_from(mut seed: Session, p: AddTorrent, to: str) -> (Vec<Alert>, Ve
     }
 }
 
-test "a v1 magnet downloads from another session" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_magnet(.V1)?.is_empty() } }
-test "a v2 magnet downloads from another session, piece hashes and all" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_magnet(.V2)?.is_empty() } }
+test "a v1 magnet downloads from another session" { provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_magnet(.V1)?.is_empty() } }
+test "a v2 magnet downloads from another session, piece hashes and all" { provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert by_magnet(.V2)?.is_empty() } }
 
 /// Downloads the sample between two sessions that both insist on encryption, and answers what is wrong.
-priv fn sealed_download() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn sealed_download() -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -163,11 +163,11 @@ priv fn sealed_download() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys
     wrong
 }
 
-test "sessions that insist on encryption reach each other" { provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert sealed_download()?.is_empty() } }
+test "sessions that insist on encryption reach each other" { provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert sealed_download()?.is_empty() } }
 
 /// Seeds the sample without checking it first, to a session that has nothing. With `spoil`, a byte of
 /// the second file is wrong on the seed's disk. Answers what went wrong.
-priv fn unproven_seed(format: TorrentFormat, spoil: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn unproven_seed(format: TorrentFormat, spoil: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -221,7 +221,7 @@ priv fn unproven_seed(format: TorrentFormat, spoil: bool) -> Vec<str> needs { st
 }
 
 test "a seed nobody checked proves each piece before it gives it away" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for f in [TorrentFormat.V1, .V2, .Hybrid] {
             let wrong = unproven_seed(f, false)?
             assert wrong.is_empty()
@@ -230,7 +230,7 @@ test "a seed nobody checked proves each piece before it gives it away" {
 }
 
 test "a seed whose files are wrong gives no bad piece away and checks its files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for f in [TorrentFormat.V1, .V2, .Hybrid] {
             let wrong = unproven_seed(f, true)?
             assert wrong.is_empty()

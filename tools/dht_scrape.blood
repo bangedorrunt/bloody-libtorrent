@@ -7,7 +7,7 @@ priv const PAUSE: u64 = 200_000_000
 priv const HOUR: u64 = 3_600_000_000_000
 priv const MANY: i64 = 10000
 
-pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     if args.len() != 1 {
         btorrent.tools.warn("USAGE: dht-sample\n")
         return 1
@@ -70,7 +70,7 @@ priv fn seek(mut s: btorrent.Session, mut known: std.Set<btorrent.Sha1Hash>, h: 
     let _ = s.add(btorrent.AddTorrent { info_hash: .Some(.V1(h)), save_path: "./non-existant-path", file_priorities: Vec.filled(1000, btorrent.Priority.SKIP), flags })?
 }
 
-priv fn scrape(mut s: btorrent.Session, move known: std.Set<btorrent.Sha1Hash>, ctrl_c: btorrent.tools.CtrlC) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn scrape(mut s: btorrent.Session, move known: std.Set<btorrent.Sha1Hash>, ctrl_c: btorrent.tools.CtrlC) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let census = btorrent.tools.dht_state.Census.new(std.sys.Clock.now())
     let prune_at = std.sys.Clock.now() + 6 * HOUR
     while !ctrl_c.pressed() {
@@ -121,7 +121,7 @@ priv fn name_of(h: btorrent.InfoHash) -> str {
 }
 
 /// Removes torrents whose metadata did not come in twelve hours.
-priv fn give_up(mut s: btorrent.Session) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn give_up(mut s: btorrent.Session) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let today = std.sys.Clock.wall().ns / 1_000_000_000
     for id in s.torrents() {
         if today - s.status(id)?.added_time <= 43200 { continue }
@@ -131,4 +131,4 @@ priv fn give_up(mut s: btorrent.Session) needs { std.sys.Host, btorrent.device.D
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

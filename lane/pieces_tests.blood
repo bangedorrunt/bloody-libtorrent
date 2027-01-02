@@ -135,7 +135,7 @@ test "resume data cannot open a piece that is done, is not there or has nothing"
 }
 
 test "a peer sends padding only where v1 hashes cover it" {
-    provide { std.sys.Host, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.Device.None } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-sizes")?
         defer std.r#test.TempDir.close_quiet(move dir)
         for (format, sizes) in [(btorrent.TorrentFormat.V2, [20000u32, 32768, 7232, 100]), (.Hybrid, [32768, 32768, 32768, 32768])] {

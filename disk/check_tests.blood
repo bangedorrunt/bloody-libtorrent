@@ -10,7 +10,7 @@ priv fn torrent_of(move layout: btorrent.FileLayout, data: [u8]) -> btorrent.Met
     btorrent.Metainfo { info_hash: .V1(btorrent.Sha1Hash.zero()), layout: move layout, info: move info, pieces_at: .Some(0), piece_layers: [], trackers: [], web_seeds: [], dht_nodes: [], collections: [], similar: [] }
 }
 
-priv fn write_all(s: Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn write_all(s: Store, data: [u8]) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     for i in 0..s.layout().pieces() {
         let from = i.to_u64() * s.layout().piece_length.to_u64()
         s.write(i, 0, data[from..from + s.layout().piece_size(i).to_u64()])?
@@ -25,7 +25,7 @@ priv fn small_data() -> Vec<u8> {
 }
 
 test "v2 pieces are checked against their file's merkle tree" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let l = btorrent.FileLayout.new("t", 32768)
         let big = sample(70000, 2)
         let small = sample(20000, 8)
@@ -58,7 +58,7 @@ test "v2 pieces are checked against their file's merkle tree" {
 }
 
 test "a check of a hybrid torrent finds its v2 piece hashes, or that they contradict the v1 ones" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let data = sample(70000, 2)
         let l = btorrent.FileLayout.new("t", 32768)
         let layer: Vec<btorrent.Sha256Hash> = [block_root([hash_of(data[0..16384]), hash_of(data[16384..32768])], 2), block_root([hash_of(data[32768..49152]), hash_of(data[49152..65536])], 2), block_root([hash_of(data[65536..])], 2)]
@@ -106,7 +106,7 @@ priv fn many_files(r: Rig) -> btorrent.Metainfo needs { std.sys.Fs } fails { std
 }
 
 test "changed bytes fail only the piece they are in, on every number of tasks" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         for tasks in [1u64, 2, 8] {
             let r = rig(btorrent.Settings {}, many_layout(), Options {})?
             defer clean(move r)
@@ -123,7 +123,7 @@ test "changed bytes fail only the piece they are in, on every number of tasks" {
 }
 
 test "checking_mem_usage limits what a check has in memory" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         // Eight pieces of 256 KiB are looked at side by side.
         for (blocks, reads) in [(256i64, 8i64), (128, 8), (64, 16), (16, 64), (8, 128), (2, 128), (0, 128)] {
             let layout = layout_of(0x40000, [("a", 0x200000)])

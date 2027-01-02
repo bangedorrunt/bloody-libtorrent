@@ -114,7 +114,7 @@ priv fn heading(c: Case) -> str {
     "$out -d ${c.disk}\n"
 }
 
-priv fn run_case(c: Case) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+priv fn run_case(c: Case) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     let known: Vec<str> = ["default", "mmap", "posix", "pread", "disabled"]
     if !known.contains(c.disk) { btorrent.tools.warn("unknown disk-io subsystem: \"${c.disk}\". Using default.\n") }
     btorrent.tools.warn(heading(c))
@@ -139,7 +139,7 @@ priv fn run_case(c: Case) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.
 }
 
 /// Does all the work of one case, and answers how many jobs that took or what went wrong.
-priv fn exercise(c: Case, l: btorrent.FileLayout) -> Result<u64, str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } {
+priv fn exercise(c: Case, l: btorrent.FileLayout) -> Result<u64, str> needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.tasks.Tasks, btorrent.device.Device } {
     let _ = try std.sys.Fs.remove_tree(AREA)
     if l.total == 0 { return .Ok(0) }
     let disk = btorrent.disk.Disk.new(btorrent.Settings { aio_threads: c.threads.to_i64(), file_pool_size: c.pool.to_i64() })
@@ -174,7 +174,7 @@ priv fn exercise(c: Case, l: btorrent.FileLayout) -> Result<u64, str> needs { st
 priv enum Next { Done, Pause, Write { part: Part, clear: bool }, Read { part: Part, whole: bool }, Release }
 
 /// Does one job. False once there is nothing left, or something was wrong.
-priv fn step(c: Case, s: btorrent.disk.Store, shared: std.sync.Mutex<Work>) -> bool needs { std.sys.Fs, std.sys.Stdio, btorrent.device.Device } {
+priv fn step(c: Case, s: btorrent.disk.Store, shared: std.sync.Mutex<Work>) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, btorrent.device.Device } {
     let line = ""
     let next = shared.with { mut w =>
         let now = std.perf.now_ns()
@@ -307,7 +307,7 @@ priv fn suite(smoke: bool) -> Vec<Case> {
 
 priv fn usage() needs { std.sys.Stdio } { for line in USAGE { btorrent.tools.warn(line) } }
 
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     if args.len() < 2 || (args.len() == 2 && args[1] == "smoke") {
         let code: u8 = 0
         for c in suite(args.len() == 2) { code = code | run_case(c) }
@@ -347,4 +347,4 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent
     run_case(c)
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

@@ -20,7 +20,7 @@ priv layer NoNotes(opens: bool): std.sys.Fs needs { std.sys.Fs } {
 }
 
 /// Loads every piece that is missing.
-priv fn load_rest(s: Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn load_rest(s: Store, data: [u8]) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     for p in 0..s.layout.pieces() {
         let at = p.to_u64() * 64
         if !s.has(p) { s.write(p, 0, data[at..at + s.layout.piece_size(p).to_u64()])?; s.confirm(p)?; s.passed(p) }
@@ -34,7 +34,7 @@ test "a download goes on where no notes can be written, and still refuses somebo
         for opens in [false, true] {
             let dir = std.r#test.TempDir.with_prefix("btorrent-notes")?
             defer std.r#test.TempDir.close_quiet(move dir)
-            provide { NoNotes(opens) } {
+            provide { std.os.Libc, NoNotes(opens) } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let (known, have): (Vec<u8>, btorrent.Bitfield) = ([], btorrent.Bitfield.new(9))
@@ -62,7 +62,7 @@ test "a download goes on where no notes can be written, and still refuses somebo
 }
 
 test "notes that somebody removed, cut short or wrote over are written anew" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
         for how in 0u32..3 {
@@ -125,7 +125,7 @@ test "notes that were cut short or damaged anywhere say only what is certain" {
 }
 
 test "the notes go along when the torrent moves, and its files are known in the new folder" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let data = sample(218_000, 3)
         let m = torrent_of(loss_layout(), data)
         let dir = std.r#test.TempDir.with_prefix("btorrent-notes")?
@@ -136,7 +136,7 @@ test "the notes go along when the torrent moves, and its files are known in the 
         defer std.sync.Shared.release_atomic(move left)
         let disk = Disk.new(btorrent.Settings {})
         defer Disk.close(move disk)
-        provide { Ending(left, true) } {
+        provide { std.os.Libc, Ending(left, true) } {
             let s = Store.open(disk, loss_layout(), old, Options {})?
             defer quit(move s)
             let _ = s.perform(.Load { resume: Resume {}, metainfo: m.clone(), tasks: 1 })
@@ -158,7 +158,7 @@ test "the notes go along when the torrent moves, and its files are known in the 
 }
 
 test "the notes on disk tell more than older resume data" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(218_000, 3)
         let m = torrent_of(loss_layout(), data)
         let disk = Disk.new(btorrent.Settings {})
@@ -180,7 +180,7 @@ test "the notes on disk tell more than older resume data" {
 }
 
 test "bytes that are copied out of the part file once more are noted once more" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(218_000, 3)
         let disk = Disk.new(btorrent.Settings {})
         defer Disk.close(move disk)
@@ -205,7 +205,7 @@ test "notes with any numbers in them stop nothing" {
     let data = sample(520, 3)
     let m = torrent_of(moves_layout(), data)
     for seed in 0u64..300 {
-        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+        provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
             let rng = std.rand.seeded(seed)
             let b = std.bytes.Bytes.new()
             b.push_bytes(NOTES)
@@ -238,7 +238,7 @@ test "notes with any numbers in them stop nothing" {
 }
 
 test "a torrent that has everything makes no notes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.Device.None } {
         let data = sample(520, 3)
         let m = torrent_of(moves_layout(), data)
         for whole in [true, false] {

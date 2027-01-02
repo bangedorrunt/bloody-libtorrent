@@ -62,7 +62,7 @@ priv fn Trackers.way_to(t: Trackers, to: Option<std.sys.IpAddr>) -> Option<btorr
 }
 
 /// Carries out what came from lane 0.
-fn Trackers.signals(mut t: Trackers, mut w: Work, now: u64, mut poller: std.sys.Poller, mut out: Vec<TrackerNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+fn Trackers.signals(mut t: Trackers, mut w: Work, now: u64, mut poller: std.sys.Poller, mut out: Vec<TrackerNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     for (id, name) in std.mem.take(mut w.names) {
         if t.silent || t.behind { continue }
         match t.fetches.look_for(name, false, now, mut w.fetched) {
@@ -93,6 +93,6 @@ fn Trackers.signals(mut t: Trackers, mut w: Work, now: u64, mut poller: std.sys.
     }
 }
 
-priv fn carry_signal(mut f: btorrent.http.Fetches, manager: btorrent.tracker.Manager, filter: btorrent.policy.IpFilter, number: u64, move step: btorrent.http.Step, way: btorrent.http.Way, now: u64, mut poller: std.sys.Poller, mut out: Vec<btorrent.http.Fetched>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+priv fn carry_signal(mut f: btorrent.http.Fetches, manager: btorrent.tracker.Manager, filter: btorrent.policy.IpFilter, number: u64, move step: btorrent.http.Step, way: btorrent.http.Way, now: u64, mut poller: std.sys.Poller, mut out: Vec<btorrent.http.Fetched>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     f.carry(btorrent.http.FetchId { part: SIGNAL_FETCHES, number }, move step, way, |id, all| screen(manager, filter, id, all), now, mut poller, mut out)
 }

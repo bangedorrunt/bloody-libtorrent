@@ -66,7 +66,7 @@ priv fn swap_in(path: str, o: Own) needs { std.sys.Fs, std.sys.Clock } fails { s
 
 /// Writes a new file where one was just removed. On exFAT and FAT32, Windows keeps the name until the paused session has closed the
 /// old one.
-priv fn write_new(mut s: Session, path: str, bytes: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Error } {
+priv fn write_new(mut s: Session, path: str, bytes: [u8]) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Error } {
     let end = std.sys.Clock.now() + 10_000_000_000
     loop {
         match (try std.sys.Fs.write(path, bytes.to_vec())) {
@@ -84,14 +84,14 @@ priv fn lacks_first(p: Bitfield) -> bool {
 }
 
 /// Lets both work until the second one has this many pieces.
-priv fn work_until(mut seed: Session, mut leech: Session, t: TorrentId, pieces: u64, mut said: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn work_until(mut seed: Session, mut leech: Session, t: TorrentId, pieces: u64, mut said: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 10_000_000_000
     while leech.status(t)?.pieces.count() < pieces && std.sys.Clock.now() < end { work_both(mut seed, mut leech, 10_000_000, "", mut said)? }
 }
 
 /// Loads two files that share a piece, and lets somebody put their own in the place of the second. The first one goes on, and
 /// with `alone` nobody wants it. Answers what went wrong.
-priv fn own_file(when: Swapped, o: Own, alone: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn own_file(when: Swapped, o: Own, alone: bool) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -211,7 +211,7 @@ priv fn own_file(when: Swapped, o: Own, alone: bool) -> str needs { std.sys.Net,
     std.text.join(wrong, "; ")
 }
 
-priv fn own_files(when: Swapped) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn own_files(when: Swapped) -> str needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let out: Vec<str> = []
     for o in [Own.Another, .Shorter, .Over, .OverShorter] {
         for alone in [false, true] {
@@ -225,44 +225,44 @@ priv fn own_files(when: Swapped) -> str needs { std.sys.Host, std.tasks.Tasks, b
 }
 
 test "somebody's own file under the name of one that was loading stays as it is when the torrent is resumed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Paused)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Paused)? == "" }
 }
 
 test "somebody's own file under the name of one that was loading stays as it is when the program starts again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Closed)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Closed)? == "" }
 }
 
 test "a whole file that somebody changed stays as it is when the torrent is resumed, and the others go on" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rests)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rests)? == "" }
 }
 
 test "a whole file that somebody changed stays as it is when btorrent checks everything again by itself" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rechecked)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Rechecked)? == "" }
 }
 
 test "a file that was there before the torrent stays as it is when it is chosen later" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Before)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Before)? == "" }
 }
 
 test "a whole file that somebody changed stays as it is when the program starts again, and the others go on" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Finished)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Finished)? == "" }
 }
 
 test "somebody's own file under the name of a skipped one stays as it is when that is chosen again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Skipped)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Skipped)? == "" }
 }
 
 test "somebody's own file under the name of a skipped one stays as it is when that is chosen after a start" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.SkippedAndClosed)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.SkippedAndClosed)? == "" }
 }
 
 test "somebody's own file that takes the place of one while it loads never counts as the torrent's" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Running)? == "" }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert own_files(.Running)? == "" }
 }
 
 /// Loads two files whole. While the program doesn't run, the second loses its bytes in a power cut, or somebody puts `theirs`
 /// in its place. Answers what went wrong.
-priv fn taken_back(theirs: bool, alone: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn taken_back(theirs: bool, alone: bool) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -335,13 +335,13 @@ priv fn taken_back(theirs: bool, alone: bool) -> str needs { std.sys.Net, std.sy
 }
 
 test "a whole file that somebody replaced is refused until a person asks for a recheck, and one that lost its bytes gets them again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for theirs in [false, true] { for alone in [false, true] { assert taken_back(theirs, alone)? == "" } }
     }
 }
 
 test "small files that came after the last save are still the torrent's when it starts again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -392,7 +392,7 @@ test "small files that came after the last save are still the torrent's when it 
 }
 
 test "resume data tells whose files they are, also without the notes on disk" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -432,7 +432,7 @@ test "resume data tells whose files they are, also without the notes on disk" {
 }
 
 /// Adds these pieces of `bytes` to the torrent, and waits until they count.
-priv fn add_all(mut s: Session, t: TorrentId, bytes: Vec<u8>, pieces: Vec<u32>, end: u64, mut refused: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn add_all(mut s: Session, t: TorrentId, bytes: Vec<u8>, pieces: Vec<u32>, end: u64, mut refused: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     for p in pieces { let at = p.to_u64() * 32768; s.add_piece(t, p, bytes[at..std.num.min(at + 32768, bytes.len())].to_vec(), false)? }
     let missing = true
     while missing && std.sys.Clock.now() < end { for a in s.wait_alerts(1_000_000)? { if a.alert is .FileError { error, .. } { refused.push(error.message.clone()) } }
@@ -442,7 +442,7 @@ priv fn add_all(mut s: Session, t: TorrentId, bytes: Vec<u8>, pieces: Vec<u32>, 
 }
 
 test "a torrent that is removed leaves its notes only beside files that aren't whole, and knows those when it is added again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         // The first file ends 421 bytes into its last piece, which is too little to tell it by.
@@ -503,7 +503,7 @@ test "a torrent that is removed leaves its notes only beside files that aren't w
 }
 
 test "a file that somebody replaces right after the start is found at resume, and without it the torrent isn't finished, though it has all pieces" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for queued in [false, true] {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for queued in [false, true] {
         let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         // All of the first file is in a piece that the second has too.
@@ -558,7 +558,7 @@ test "a file that somebody replaces right after the start is found at resume, an
 
 /// Somebody replaces one of two files while the download is paused. Answers whether the other one is whole within ten seconds
 /// after that, with one peer that is called again only after a minute.
-priv fn goes_on_without(utp: bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn goes_on_without(utp: bool) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -608,7 +608,7 @@ priv fn goes_on_without(utp: bool) -> bool needs { std.sys.Net, std.sys.Poll, st
 }
 
 test "the other files go on at once when somebody replaced one during a pause, though min_reconnect_time is a minute" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for utp in [false, true] { assert (utp, goes_on_without(utp)?) == (utp, true) }
     }
 }
@@ -643,7 +643,7 @@ priv enum Update {
 
 /// Starts with resume data that says everything is there and nothing about whose files they are, and has everything checked
 /// without a word from a person. The third file lies in a piece that it shares with the second. Answers what went wrong.
-priv fn after_update(what: Update) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn after_update(what: Update) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -732,23 +732,23 @@ priv fn after_update(what: Update) -> str needs { std.sys.Net, std.sys.Poll, std
 }
 
 test "a finished file that somebody replaced before the update stays as it is when everything is checked" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.Theirs, .TheirsLater, .TheirsAndGone] { assert after_update(what)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.Theirs, .TheirsLater, .TheirsAndGone] { assert after_update(what)? == "" } }
 }
 
 test "a finished file that somebody changed before the update stays as it is when everything is checked, and one that lost bytes gets them again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.Edited, .EditedAndGone, .Lost] { assert after_update(what)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.Edited, .EditedAndGone, .Lost] { assert after_update(what)? == "" } }
 }
 
 test "files that somebody replaced before the update stay as they are when another one lacks a piece or can't be told" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.ShorterAndGone, .TheirsAndKilled, .SmallEdited] { assert after_update(what)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.ShorterAndGone, .TheirsAndKilled, .SmallEdited] { assert after_update(what)? == "" } }
 }
 
 test "a file that was loading before the update goes on, also beside one that somebody replaced" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.Loading, .TheirsAndLoading] { assert after_update(what)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Update.Loading, .TheirsAndLoading] { assert after_update(what)? == "" } }
 }
 
 test "a torrent whose maker seeds it without a check starts at once, also while the hashes of its pieces aren't known" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (format, known) in [(TorrentFormat.V1, true), (.Hybrid, true), (.V2, true), (.Hybrid, false), (.V2, false)] {
             let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
             defer std.r#test.TempDir.close_quiet(move from)
@@ -800,7 +800,7 @@ priv enum Before {
 /// The first two files are whole, and the third was loading. `few` of its bytes are in the piece that it shares with the second.
 /// Starts with resume data that says nothing of whose files they are, resumes, and starts again. With `cut` the third ends with
 /// its last block, as libtorrent leaves it on Windows. Answers what went wrong.
-priv fn goes_on_updated(what: Before, few: u64, cut: bool = false) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn goes_on_updated(what: Before, few: u64, cut: bool = false) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -880,13 +880,13 @@ priv fn goes_on_updated(what: Before, few: u64, cut: bool = false) -> str needs 
     if wrong.is_empty() { "" } else { "$what, $few: ${std.text.join(wrong, "; ")}" }
 }
 
-priv fn hear_for(mut s: Session, mut said: Vec<str>, time: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn hear_for(mut s: Session, mut said: Vec<str>, time: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end { for a in s.wait_alerts(5_000_000)? { said.push(a.alert.name()) } }
 }
 
 test "a file that is chosen during a pause doesn't have the others checked" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -928,29 +928,29 @@ test "a file that is chosen during a pause doesn't have the others checked" {
 }
 
 test "a changed file stays as it is after an update, and a file that has only bytes of a piece beside it goes on" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for few in [799u64, 30_000] { for what in [Before.Nothing, .End, .Start, .Swapped] { assert goes_on_updated(what, few)? == "" } }
     }
 }
 
 test "a file goes on after an update when it has only bytes of a shared piece that is wrong and that nobody claims" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.EndAndKilled, few)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.EndAndKilled, few)? == "" } }
 }
 
 test "a file goes on after an update when a kill left only some blocks of its first piece" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [0u64, 799, 30_000] { assert goes_on_updated(.Killed, few)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [0u64, 799, 30_000] { assert goes_on_updated(.Killed, few)? == "" } }
 }
 
 test "what somebody changed before the update in a piece that a refused file shares stays as it is, also after resume and another start" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.ShorterAndEnd, few)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.ShorterAndEnd, few)? == "" } }
 }
 
 test "a file that was loading and that somebody changed before the update stays as it is, also after resume and another start" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Before.Loading, .LoadingAlone] { assert goes_on_updated(what, 30_000)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for what in [Before.Loading, .LoadingAlone] { assert goes_on_updated(what, 30_000)? == "" } }
 }
 
 test "a file that libtorrent left shorter on Windows while it loaded goes on after an update" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for few in [0u64, 799, 30_000] { assert goes_on_updated(.Killed, few, true)? == "" }
         for few in [799u64, 30_000] { for what in [Before.Nothing, .End, .Loading, .LoadingAlone] { assert goes_on_updated(what, few, true)? == "" } }
     }
@@ -958,7 +958,7 @@ test "a file that libtorrent left shorter on Windows while it loaded goes on aft
 
 /// A film by itself, of which the first `whole` pieces and one far behind are there, and one more block that nobody saved. It ends
 /// with that block. Answers what went wrong at two starts.
-priv fn short_film(whole: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn short_film(whole: u64) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-own")?
@@ -1010,15 +1010,15 @@ priv fn short_film(whole: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys
 }
 
 test "a film goes on after an update when libtorrent left it short on Windows" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for whole in [0u64, 1, 9] { assert short_film(whole)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for whole in [0u64, 1, 9] { assert short_film(whole)? == "" } }
 }
 
 test "somebody's shorter file in the place of one that was loading before the update stays as it is" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.ShorterThird, few)? == "" } }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { for few in [799u64, 30_000] { assert goes_on_updated(.ShorterThird, few)? == "" } }
 }
 
 test "a small file that somebody changed before the update stays as it is beside a right one that lacks another piece" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-own-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-own")?

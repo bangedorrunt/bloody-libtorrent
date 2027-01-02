@@ -20,7 +20,7 @@ fn Lane.hand_plain(mut l: Lane, slot: u64) {
 
 /// Has the program take over one direction. What was written before goes out as it would have. What came after the
 /// message that the program decides about right now belongs to the program already.
-fn Lane.hand_over(mut l: Lane, slot: u64, incoming: bool, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, btorrent.device.Device } {
+fn Lane.hand_over(mut l: Lane, slot: u64, incoming: bool, held: Vec<Held>, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, btorrent.device.Device } {
     if l.conns[slot].veil is .Some(_) { return }
     if !incoming {
         if l.conns[slot].handed.outgoing { return }
@@ -38,7 +38,7 @@ fn Lane.hand_over(mut l: Lane, slot: u64, incoming: bool, held: Vec<Held>, mut p
 }
 
 /// Goes on with bytes that the program has encrypted or decrypted.
-fn Lane.pass_on(mut l: Lane, slot: u64, incoming: bool, size: u64, bytes: Vec<u8>, held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+fn Lane.pass_on(mut l: Lane, slot: u64, incoming: bool, size: u64, bytes: Vec<u8>, held: Vec<Held>, homes: Homes, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     l.mark(slot)
     if incoming {
         l.conns[slot].handed.away_in = l.conns[slot].handed.away_in.saturating_sub(size)

@@ -53,7 +53,7 @@ test "whole pieces, a short last piece and padding are counted to the byte" {
 }
 
 test "a torrent wants the files that are chosen, however many priorities it is given" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-wanted")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let (s, lanes) = start(local())?
@@ -83,7 +83,7 @@ test "a torrent wants the files that are chosen, however many priorities it is g
 }
 
 test "a session keeps the peers of a magnet link, one of two same torrents, and no pieces that can't be" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-peers")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let config = local()
@@ -118,7 +118,7 @@ test "a session keeps the peers of a magnet link, one of two same torrents, and 
 }
 
 test "a chosen file is wanted, its piece is taken from the program, and reads back the same" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-running")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bytes: Vec<u8> = []
@@ -153,7 +153,7 @@ test "a chosen file is wanted, its piece is taken from the program, and reads ba
 }
 
 test "a check puts the links of a torrent in their place" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-links")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let (s, lanes) = start(local())?
@@ -176,7 +176,7 @@ priv fn linking(parts: Vec<str>) -> Vec<u8> {
 }
 
 test "a link that would lead out of its torrent leads to itself and doesn't stop the torrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let all: Vec<Vec<str>> = [["..", "..", "x"], ["..\\..\\x"], ["C:\\Windows"], ["C:", "Windows"], ["\\\\server\\share"], ["", "", "server", "share"], ["/etc"], ["", "etc"], [".. ", "x"], ["NUL"]]
         for parts in all {
             let dir = std.r#test.TempDir.with_prefix("btorrent-out")?

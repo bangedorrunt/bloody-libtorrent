@@ -1,7 +1,7 @@
 namespace btorrent
 
 /// How long ago the status and the handshake to a new peer say that a whole copy was seen, or -1.
-priv fn seen_ago(mut s: Session, t: TorrentId, hash: Sha1Hash, name: u8) -> (i64, i64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Error } {
+priv fn seen_ago(mut s: Session, t: TorrentId, hash: Sha1Hash, name: u8) -> (i64, i64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Error } {
     let when = s.status(t)?.last_seen_complete
     let (fd, _) = call_in(s.listen_port(), hash, name, false)?
     defer std.sys.Net.close_quiet(move fd)
@@ -24,7 +24,7 @@ priv fn seen_ago(mut s: Session, t: TorrentId, hash: Sha1Hash, name: u8) -> (i64
 }
 
 /// A peer that says it saw a whole copy 100 seconds ago and then is one itself.
-priv fn whole_copies_differ() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn whole_copies_differ() -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-whole")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, dir.path())?
@@ -73,5 +73,5 @@ priv fn whole_copies_differ() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std
 }
 
 test "a torrent knows when a whole copy was last seen, and tells new peers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole_copies_differ()? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert whole_copies_differ()? == [] }
 }

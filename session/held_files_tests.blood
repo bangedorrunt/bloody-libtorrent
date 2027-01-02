@@ -52,7 +52,7 @@ priv enum Meanwhile {
 priv fn Meanwhile.ends(m: Meanwhile) -> bool { m == .Ends || m == .EndsAndWaits }
 
 /// Lets both sessions work until `done` or for `time`, and adds the names of the second one's alerts to `heard`.
-priv fn hear_both(mut seed: Session, mut leech: Session, time: u64, done: str, mut heard: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn hear_both(mut seed: Session, mut leech: Session, time: u64, done: str, mut heard: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + time
     while std.sys.Clock.now() < end {
         let _ = seed.wait_alerts(1_000_000)?
@@ -65,7 +65,7 @@ priv fn hear_both(mut seed: Session, mut leech: Session, time: u64, done: str, m
 priv fn said_times(heard: Vec<str>, name: str) -> u64 { heard.filter({ x => x == name }).len() }
 
 /// Downloads two files that share a piece, the second only later, while it is held open. Answers what went wrong.
-priv fn held_second(what: Meanwhile, on: std.sync.Shared<std.sync.Atomic<u64>>) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn held_second(what: Meanwhile, on: std.sync.Shared<std.sync.Atomic<u64>>) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-held-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-held")?
@@ -200,7 +200,7 @@ priv fn held_second(what: Meanwhile, on: std.sync.Shared<std.sync.Atomic<u64>>) 
     std.text.join(wrong, "; ")
 }
 
-priv fn held_all(all: Vec<Meanwhile>) -> str needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn held_all(all: Vec<Meanwhile>) -> str needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let on = std.sync.Shared.new_atomic(0u64)
     defer std.sync.Shared.release_atomic(move on)
     let out: Vec<str> = []
@@ -213,25 +213,25 @@ priv fn held_all(all: Vec<Meanwhile>) -> str needs { std.sys.Host, std.tasks.Tas
 }
 
 test "a download goes on while another program holds a file open, and is done once that lets go" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert held_all([.Reads, .Slow, .Chooses])? == ""
     }
 }
 
 test "a new file that another program removes or that somebody replaces is made or fetched again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert held_all([.Loses, .Replaces])? == ""
     }
 }
 
 test "a pause, a removal or the end of the program waits for no file that is held open" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert held_all([.Pauses, .Removes, .Ends])? == ""
     }
 }
 
 test "a file that nobody lets go of is an error in the end, and the torrent goes on once it is resumed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert held_all([.Waits])? == ""
     }
 }

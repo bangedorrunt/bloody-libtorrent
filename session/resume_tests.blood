@@ -2,7 +2,7 @@
 namespace btorrent
 
 /// What a torrent saves, read back.
-priv fn saved_of(mut s: Session, id: TorrentId) -> AddTorrent needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error, Fault, std.NotFound } {
+priv fn saved_of(mut s: Session, id: TorrentId) -> AddTorrent needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error, Fault, std.NotFound } {
     s.save_resume_data(id, .Always, true)?
     let end = std.sys.Clock.now() + 10_000_000_000
     while std.sys.Clock.now() < end {
@@ -72,7 +72,7 @@ priv fn true_files(format: TorrentFormat) -> AddTorrent fails { Fault } {
 }
 
 test "a torrent added with resume data has its limits, and the switches and folder the caller gives" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -113,7 +113,7 @@ test "a torrent added with resume data has its limits, and the switches and fold
 }
 
 test "file priorities are saved as they were given" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -132,7 +132,7 @@ test "file priorities are saved as they were given" {
 }
 
 test "trackers, seeds and comments are saved as they are now" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -163,7 +163,7 @@ test "trackers, seeds and comments are saved as they are now" {
 }
 
 test "pieces in resume data are kept, and all of them make a seed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-slots")?
         defer std.r#test.TempDir.close_quiet(move dir)
         lay_files(dir.path())?
@@ -194,7 +194,7 @@ test "pieces in resume data are kept, and all of them make a seed" {
 }
 
 test "skipped files leave nothing wanted, unless the pieces are asked for" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-zero")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let (s, lanes) = start(local())?
@@ -217,7 +217,7 @@ test "skipped files leave nothing wanted, unless the pieces are asked for" {
 }
 
 test "a torrent in seed mode saves its peers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-peers")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let (s, lanes) = start(local())?
@@ -236,7 +236,7 @@ test "a torrent in seed mode saves its peers" {
 }
 
 test "whole files make a seed, with or without resume data" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-blocks")?
         defer std.r#test.TempDir.close_quiet(move dir)
         lay_files(dir.path())?
@@ -261,7 +261,7 @@ test "whole files make a seed, with or without resume data" {
 }
 
 test "the hash trees of a torrent are saved whole" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -279,7 +279,7 @@ test "the hash trees of a torrent are saved whole" {
 }
 
 test "resume data asked for before a torrent is removed is answered" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -310,7 +310,7 @@ priv fn has_numbers(s: TorrentStatus) -> bool {
 }
 
 test "a torrent added with resume data has its numbers, and the switches the caller gives" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -362,7 +362,7 @@ test "a torrent added with resume data has its numbers, and the switches the cal
 }
 
 test "a torrent needs a save path and the hash of its own metadata" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -390,7 +390,7 @@ priv fn all_but_first() -> Bitfield {
 priv struct SeedCase { skip: bool = false, have: u64 = 0, first: bool = true, low: bool = false, lost: u32 = 0, longer: bool = false, blind: bool = false, stays: bool = true }
 
 test "seed mode is kept only when nothing speaks against it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let cases: Vec<(str, SeedCase)> = [
             ("nothing else", SeedCase {}),
             ("a longer file", SeedCase { longer: true }),
@@ -456,7 +456,7 @@ test "seed mode is kept only when nothing speaks against it" {
 }
 
 test "a seed that skips a file keeps all its pieces but leaves seed mode" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-skip")?
         defer std.r#test.TempDir.close_quiet(move dir)
         lay_files(dir.path())?
@@ -476,7 +476,7 @@ test "a seed that skips a file keeps all its pieces but leaves seed mode" {
 }
 
 test "pieces with all their blocks are checked and become whole" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-blocks")?
         defer std.r#test.TempDir.close_quiet(move dir)
         lay_files(dir.path())?
@@ -512,7 +512,7 @@ test "pieces with all their blocks are checked and become whole" {
 }
 
 test "a torrent told to stop when ready is checked and then stops before it announces" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for whole in [true, false] {
             let dir = std.r#test.TempDir.with_prefix("btorrent-ready")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -552,7 +552,7 @@ test "a torrent told to stop when ready is checked and then stops before it anno
 }
 
 /// What a torrent saves, as the bytes.
-priv fn bytes_of(mut s: Session, id: TorrentId, info: bool) -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error, std.NotFound } {
+priv fn bytes_of(mut s: Session, id: TorrentId, info: bool) -> Vec<u8> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error, std.NotFound } {
     s.save_resume_data(id, .Always, info)?
     let a = until(mut s, "save_resume_data")?
     if a is .Some(.SaveResumeData { data, .. }) { return data.clone() }
@@ -560,7 +560,7 @@ priv fn bytes_of(mut s: Session, id: TorrentId, info: bool) -> Vec<u8> needs { s
 }
 
 test "resume data has what libtorrent's has, and the metadata only when asked for" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -616,7 +616,7 @@ priv fn spoil_unseen(path: str, size: u64) needs { std.sys.Fs } fails { std.sys.
 }
 
 test "a torrent saved without its metadata knows its pieces again once the metadata is back" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for format in [TorrentFormat.V1, .Hybrid, .V2] {
             let dir = std.r#test.TempDir.with_prefix("btorrent-bare")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -652,7 +652,7 @@ test "a torrent saved without its metadata knows its pieces again once the metad
 }
 
 test "resume data saved before a check ends does not say that pieces are missing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-early")?
         defer std.r#test.TempDir.close_quiet(move dir)
         lay_files(dir.path())?
@@ -681,7 +681,7 @@ test "resume data saved before a check ends does not say that pieces are missing
 }
 
 test "a web seed of the torrent file that was removed stays away after resume data is loaded" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -703,7 +703,7 @@ test "a web seed of the torrent file that was removed stays away after resume da
 }
 
 test "web seeds the caller adds to resume data are used beside those in it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -719,7 +719,7 @@ test "web seeds the caller adds to resume data are used beside those in it" {
 }
 
 test "what the tracker counted is known again after resume data is loaded" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(quiet())?
         defer lanes.close()
         scope {
@@ -736,7 +736,7 @@ test "what the tracker counted is known again after resume data is loaded" {
 }
 
 test "a torrent that is paused while it waits in the queue stays paused, now and after a restart" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for gracefully in [false, true] {
             let set = quiet()
             set.settings.active_downloads = 0

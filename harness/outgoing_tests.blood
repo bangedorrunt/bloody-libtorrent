@@ -3,7 +3,7 @@ namespace btorrent.harness
 
 /// Connects to a peer, and answers whether it shook hands and what the log says of the socket.
 priv fn opened(settings: btorrent.Settings) -> (bool, Vec<str>)
-    needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+    needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-outgoing")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let made = craft(dir.join("full")?, plain())?
@@ -30,7 +30,7 @@ priv fn opened(settings: btorrent.Settings) -> (bool, Vec<str>)
 }
 
 test "a connection gets its DSCP mark before it is made" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert opened(btorrent.Settings { peer_dscp: 4, enable_outgoing_utp: false, ..quiet() })? == (true, ["OPEN protocol: IPv4"])
     }
 }

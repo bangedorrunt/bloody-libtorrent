@@ -9,7 +9,7 @@ priv enum Late { Gives, Refuses }
 priv struct LateEnd { told: u64, upload_only: bool, open: bool, whole: bool }
 
 /// Plays a v2 seed that keeps every request for hashes until the session has all pieces.
-priv fn late(how: Late) -> LateEnd needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn late(how: Late) -> LateEnd needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-late")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-late")?
@@ -108,7 +108,7 @@ priv fn late(how: Late) -> LateEnd needs { std.sys.Net, std.sys.Poll, std.sys.Fs
 }
 
 test "a magnet link gets its v2 hashes even when the data is here first" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // The torrent has 70 pieces.
         for how in [Late.Gives, .Refuses] {
             let o = late(how)?
@@ -124,7 +124,7 @@ priv enum Useless { Refuses, Leaves, OldProtocol }
 
 /// Offers a torrent that has everything but its v2 hashes three seeds that are of no use, for 14 seconds, and
 /// counts how often it calls each.
-priv fn calls_for_nothing() -> Vec<u32> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn calls_for_nothing() -> Vec<u32> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-calls")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = sample_torrent(dir.path(), .Hybrid)?
@@ -203,7 +203,7 @@ priv fn calls_for_nothing() -> Vec<u32> needs { std.sys.Net, std.sys.Poll, std.s
 }
 
 test "a finished torrent without its v2 hashes calls seeds again, but not forever" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let calls = calls_for_nothing()?
         assert calls == [3, 3, 3]
     }
@@ -216,7 +216,7 @@ priv struct Made { early: bool, whole: bool, same: bool, state: State, error: st
 @derive(Copy, Eq)
 priv enum WrongFile { Nothing, Root, Data }
 
-priv fn make_own(flaw: WrongFile) -> Made needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn make_own(flaw: WrongFile) -> Made needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-own")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = sample_torrent(dir.path(), .Hybrid)?
@@ -284,14 +284,14 @@ priv fn make_own(flaw: WrongFile) -> Made needs { std.sys.Net, std.sys.Poll, std
 }
 
 test "a torrent whose peers never gave the v2 hashes makes them from its files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let o = make_own(.Nothing)?
         assert !o.early && o.whole && o.same && o.state == .Seeding && o.error == ""
     }
 }
 
 test "a file that does not match its root never gets into the torrent file" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // The v1 hashes are right, so it is the torrent that is wrong, and the status names the file.
         let o = make_own(.Root)?
         assert "${o.early} ${o.whole} ${o.error} ${o.file} ${o.state}" == "false false ${Fault.of(.TorrentInconsistentHashes).message} ${Option<ErrorFile>.Some(.File(4))} State.CheckingFiles"

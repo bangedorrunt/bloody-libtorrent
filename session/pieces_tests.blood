@@ -8,7 +8,7 @@ fn levels(digits: str) -> Vec<Priority> { [Priority { level: digits.byte(i) - '0
 priv fn three_file_torrent() -> AddTorrent fails { Fault } { AddTorrent { metainfo: .Some(three_files()?), save_path: "/tmp/three_files" } }
 
 test "priorities set before the metadata are kept" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -34,7 +34,7 @@ test "priorities set before the metadata are kept" {
 }
 
 test "each file can be given a priority on its own" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -50,7 +50,7 @@ test "each file can be given a priority on its own" {
 }
 
 test "file priorities come as an alert when asked for" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -70,7 +70,7 @@ test "file priorities come as an alert when asked for" {
 }
 
 test "a thousand changes of file priorities end with the last of each" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -109,7 +109,7 @@ test "a thousand changes of file priorities end with the last of each" {
 }
 
 test "a list of pieces sets those it names and passes over what makes no sense" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -139,7 +139,7 @@ test "a list of pieces sets those it names and passes over what makes no sense" 
 }
 
 test "file priorities from the caller win over those in resume data" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -175,7 +175,7 @@ test "file priorities from the caller win over those in resume data" {
 }
 
 test "a skipped piece can get a deadline, and keeps the lowest priority after it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -205,7 +205,7 @@ test "a skipped piece can get a deadline, and keeps the lowest priority after it
 }
 
 test "a range is fetched in order, and pieces can be asked about" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -229,7 +229,7 @@ test "a range is fetched in order, and pieces can be asked about" {
 }
 
 test "priorities of single pieces survive a trip through resume data" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -256,7 +256,7 @@ test "priorities of single pieces survive a trip through resume data" {
 }
 
 test "a piece priority wins over that of its file when a torrent is added again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -282,7 +282,7 @@ test "a piece priority wins over that of its file when a torrent is added again"
 }
 
 /// Downloads the sample from one session to another, both with the settings, and answers what was said.
-priv fn between_two(settings: Settings) -> Vec<Alert> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn between_two(settings: Settings) -> Vec<Alert> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -314,7 +314,7 @@ priv fn between_two(settings: Settings) -> Vec<Alert> needs { std.sys.Net, std.s
 }
 
 test "a whole download works with affinity and with partial pieces first, and its log says so" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         // The torrent is so small that all of it can be asked for before four pieces have passed.
         let usual = Settings { alert_mask: -1, enable_dht: false, listen_interfaces: "127.0.0.1:0", whole_pieces_threshold: 0, initial_picker_threshold: 0 }
         let near = usual.clone()
@@ -331,7 +331,7 @@ test "a whole download works with affinity and with partial pieces first, and it
 }
 
 test "the sequential flag is kept from the start, and can be set and cleared later" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -354,7 +354,7 @@ test "the sequential flag is kept from the start, and can be set and cleared lat
 }
 
 test "every piece due at once arrives, and each is read as it does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -397,7 +397,7 @@ test "every piece due at once arrives, and each is read as it does" {
 }
 
 /// The next answer to a read, for 10 seconds at most.
-priv fn next_read(mut s: Session) -> Option<(u32, Vec<u8>, Option<Fault>)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn next_read(mut s: Session) -> Option<(u32, Vec<u8>, Option<Fault>)> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 10_000_000_000
     let got: Option<(u32, Vec<u8>, Option<Fault>)> = .None
     while got is .None && std.sys.Clock.now() < end {
@@ -407,7 +407,7 @@ priv fn next_read(mut s: Session) -> Option<(u32, Vec<u8>, Option<Fault>)> needs
 }
 
 test "a seed reads a piece when asked, and when the piece gets a deadline" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-read")?
         defer std.r#test.TempDir.close_quiet(move dir)
         std.sys.Fs.make_dir_all(dir.join("t"))?
@@ -444,7 +444,7 @@ test "a seed reads a piece when asked, and when the piece gets a deadline" {
 }
 
 test "a piece can't be read before the metadata is here" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(local())?
         defer lanes.close()
         scope {
@@ -461,7 +461,7 @@ test "a piece can't be read before the metadata is here" {
 
 /// Has `b` and `c` download from `a` and from each other, with deadlines for three pieces of `b`. False
 /// when they don't finish in 25 seconds or a piece fails its check.
-priv fn share(mut a: Session, mut b: Session, mut c: Session, file: [u8], folders: [str]) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error, Fault } {
+priv fn share(mut a: Session, mut b: Session, mut c: Session, file: [u8], folders: [str]) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error, Fault } {
     let t1 = a.add(AddTorrent.from_torrent(file, folders[0])?)?.torrent
     let t2 = b.add(AddTorrent.from_torrent(file, folders[1])?)?.torrent
     let t3 = c.add(AddTorrent.from_torrent(file, folders[2])?)?.torrent
@@ -486,7 +486,7 @@ priv fn share(mut a: Session, mut b: Session, mut c: Session, file: [u8], folder
 }
 
 test "three sessions share a torrent while one of them has pieces with deadlines" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let one = std.r#test.TempDir.with_prefix("btorrent-one")?
         defer std.r#test.TempDir.close_quiet(move one)
         let two = std.r#test.TempDir.with_prefix("btorrent-two")?

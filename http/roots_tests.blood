@@ -44,7 +44,7 @@ priv struct Late {
     requests: Vec<str> = []
 }
 
-priv fn trusted_late(a: LateAsk) -> Late needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn trusted_late(a: LateAsk) -> Late needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError } {
     let count = std.sync.Shared.new_atomic(0u32)
     defer std.sync.Shared.release_atomic(move count)
     let door = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
@@ -74,7 +74,7 @@ priv fn give_own(s: btorrent.Session, good: bool) {
 }
 
 /// So that the server is always told to stop.
-priv fn never_fails(a: LateAsk, port: u16) -> Late needs { std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } {
+priv fn never_fails(a: LateAsk, port: u16) -> Late needs { std.os.Libc, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } {
     try { ask_late(a, port)? } catch {
         std.sys.IoError { path, .. } => Late { said: ["the test failed on $path"] },
         btorrent.Error { message, .. } => Late { said: ["the test failed: $message"] },
@@ -83,7 +83,7 @@ priv fn never_fails(a: LateAsk, port: u16) -> Late needs { std.sys.TlsRoots, std
 }
 
 /// Runs a session with one torrent of one file until the server's answer is known.
-priv fn ask_late(a: LateAsk, port: u16) -> Late needs { std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, btorrent.Error, btorrent.Fault } {
+priv fn ask_late(a: LateAsk, port: u16) -> Late needs { std.os.Libc, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, btorrent.Error, btorrent.Fault } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-roots")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let file = test_file(3216)
@@ -141,7 +141,7 @@ priv fn Late.is(l: Late, right: bool) -> bool {
 }
 
 test "without certificates no HTTPS server is trusted, and the error says why" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (list, own, why) in [("none", Option<bool>.None, "could not be read"), ("empty", .None, "this machine has no trusted certificates"), ("good", .Some(false), "the program trusts no certificates")] {
             for a in [LateAsk { tracker: true, list: list.clone(), own }, LateAsk { seed: true, list: list.clone(), own }] {
                 let l = trusted_late(a)?
@@ -154,7 +154,7 @@ test "without certificates no HTTPS server is trusted, and the error says why" {
 }
 
 test "a program's own certificates are used instead of the machine's, which are not read" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let l = trusted_late(LateAsk { seed: true, list: "none", own: .Some(true) })?
         assert l.is(l.reads == 0 && l.finished && l.shared == 1)
     }

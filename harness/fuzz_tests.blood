@@ -91,7 +91,7 @@ priv fn odd(good: btorrent.AddTorrent, mut t: std.rand.Rng) -> btorrent.AddTorre
 
 test "fuzz: a session takes or refuses whatever comes with a torrent, and lets it go" (seed: u64) {
     let t = std.rand.seeded(seed)
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-odd")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let good = craft(dir.path(), Pair { files: [(163840, false)], piece_length: 16384 })?.add

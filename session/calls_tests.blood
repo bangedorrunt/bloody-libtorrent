@@ -3,7 +3,7 @@
 namespace btorrent
 
 /// Runs the session and its peers for some milliseconds, and answers what was said.
-priv fn carry_on(mut s: Session, mut peers: Vec<Scripted>, ms: u64) -> Vec<Alert> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn carry_on(mut s: Session, mut peers: Vec<Scripted>, ms: u64) -> Vec<Alert> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let said: Vec<Alert> = []
     let end = std.sys.Clock.now() + ms * MS
     while std.sys.Clock.now() < end {
@@ -18,7 +18,7 @@ priv fn carry_on(mut s: Session, mut peers: Vec<Scripted>, ms: u64) -> Vec<Alert
 priv struct Answers { said: Vec<Alert>, queue: Vec<DownloadingPiece>, availability: Vec<u32>, posted: Vec<u32>, ordered: bool, port: u16, files: Vec<u64>, whole: Vec<u64>, told: Vec<u64>, status: Option<TorrentStatus> }
 
 /// Meets the peers and runs for some milliseconds. `from` sets a range to fetch in order first.
-priv fn ask(habits: [Habit], auto_sequential: bool, from: Option<(u32, Option<u32>)>, ms: u64) -> Answers needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn ask(habits: [Habit], auto_sequential: bool, from: Option<(u32, Option<u32>)>, ms: u64) -> Answers needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let to = std.r#test.TempDir.with_prefix("btorrent-calls")?
     defer std.r#test.TempDir.close_quiet(move to)
     let peers = meet_peers(habits)?
@@ -61,7 +61,7 @@ priv fn picks(said: [Alert]) -> Vec<(str, u32)> {
 }
 
 test "a piece half here shows each block as libtorrent does, and who sent it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = ask([Habit { has: 1, stall: 2, pause: 6000 }], true, .None, 1500)?
         assert got.availability == [if i == 0 { 1u32 } else { 0 } for i in 0u32..16]
         assert got.posted == got.availability
@@ -82,7 +82,7 @@ test "a piece half here shows each block as libtorrent does, and who sent it" {
 }
 
 test "a range is fetched in order from its first piece, and the log names libtorrent's reasons" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let usual = ask([Habit { wait: 30 }], true, .None, 400)?
         let why = picks(usual.said)
         assert !usual.ordered && why.len() > 0
@@ -102,7 +102,7 @@ test "a range is fetched in order from its first piece, and the log names libtor
 }
 
 test "ten seeds and nobody else are fetched from in order, unless the setting is off" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for c in [(9u64, true), (10, true), (10, false)] {
             let got = picks(ask(Vec.filled(c.0, Habit { wait: 60, unchoke: 1500 }), c.1, .None, 2600)?.said)
             assert got.len() > 10
@@ -112,7 +112,7 @@ test "ten seeds and nobody else are fetched from in order, unless the setting is
 }
 
 test "deadlines that are dropped leave the lowest priority and say that nothing will be read" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let to = std.r#test.TempDir.with_prefix("btorrent-calls")?
         defer std.r#test.TempDir.close_quiet(move to)
         let (s, lanes) = start(Config { settings: Settings { alert_mask: -1, enable_dht: false, enable_outgoing_utp: false, listen_interfaces: "127.0.0.1:0" }, lanes: 1 })?

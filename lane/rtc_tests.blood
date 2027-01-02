@@ -14,14 +14,14 @@ priv fn Browser.new(seed: u8, now: u64) -> Browser needs { std.sys.Net } fails {
     Browser { fd: std.os.into_raw(move fd), own, peers, out: btorrent.rtc.Output.new(), socket: .None, over: false }
 }
 
-priv fn Browser.end(move b: Browser) needs { std.sys.Net } {
+priv fn Browser.end(move b: Browser) needs { std.os.Libc, std.sys.Net } {
     let Browser { fd, peers, .. } = b
     peers.end()
     std.sys.Net.close_quiet(std.os.from_raw(fd))
 }
 
 /// Sends what is waiting and reads what came.
-priv fn Browser.turn(mut b: Browser, now: u64) needs { std.sys.Net } {
+priv fn Browser.turn(mut b: Browser, now: u64) needs { std.os.Libc, std.sys.Net } {
     let fd = std.os.from_raw(b.fd)
     let rx = std.bytes.Bytes.new()
     while (try std.sys.Net.recv_from(fd, mut rx, 2048)) is .Ok(d) {
@@ -51,7 +51,7 @@ priv fn Browser.turn(mut b: Browser, now: u64) needs { std.sys.Net } {
 }
 
 /// A millisecond of both ends.
-priv fn Scene.pass(mut s: Scene, mut b: Browser) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Scene.pass(mut s: Scene, mut b: Browser) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     s.l.b.now += 1_000_000
     b.turn(s.l.b.now)
     s.l.read_port(0)
@@ -59,7 +59,7 @@ priv fn Scene.pass(mut s: Scene, mut b: Browser) needs { std.sys.Net, std.sys.Po
 }
 
 /// Sends bytes over the data channel, cut anywhere, until they went or the channel is gone.
-priv fn Scene.shout(mut s: Scene, mut b: Browser, bytes: [u8], mut t: btorrent.wire.Dice) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Scene.shout(mut s: Scene, mut b: Browser, bytes: [u8], mut t: btorrent.wire.Dice) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     let .Some(id) = b.socket else { return }
     let from: u64 = 0
     for _ in 0..2000 {
@@ -72,7 +72,7 @@ priv fn Scene.shout(mut s: Scene, mut b: Browser, bytes: [u8], mut t: btorrent.w
 }
 
 /// Lets a browser in, as if a tracker had passed its offer on.
-priv fn Scene.invite(mut s: Scene, mut b: Browser) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
+priv fn Scene.invite(mut s: Scene, mut b: Browser) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, btorrent.device.Device } {
     b.peers.invite(TORRENT, 1, s.l.b.now, mut b.out)
     for e in std.mem.take(mut b.out.events) {
         let .Offers { offers, .. } = e else { continue }
@@ -98,7 +98,7 @@ priv fn Scene.guests(mut s: Scene) -> (Vec<Peer>, bool) {
 
 test "whatever a WebRTC peer sends, no lane traps, and nothing of it stays" (seed: u64) {
     let t = btorrent.wire.Dice.new(seed)
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-browser")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let disk = btorrent.disk.Disk.new(btorrent.Settings {})

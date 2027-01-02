@@ -6,7 +6,7 @@ namespace btorrent.platform_check
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") catch { _ => () } }
 
 /// Waits up to 30 seconds for an alert `wanted` knows, and says what went wrong meanwhile.
-priv fn wait(mut s: btorrent.Session, wanted: |btorrent.Alert| -> bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Stdio, btorrent.device.Device } fails { btorrent.Error } {
+priv fn wait(mut s: btorrent.Session, wanted: |btorrent.Alert| -> bool) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Stdio, btorrent.device.Device } fails { btorrent.Error } {
     let end = std.sys.Clock.now() + 30_000_000_000
     let found = false
     while !found && std.sys.Clock.now() < end {
@@ -31,7 +31,7 @@ priv fn show(s: btorrent.Session, t: btorrent.TorrentId, step: str) needs { std.
 }
 
 /// Downloads one of two files that share a piece, and then the other one while another program has it open.
-priv fn held(dir: str) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, std.Malformed, std.Overflow, btorrent.Error, btorrent.Fault } {
+priv fn held(dir: str) needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, std.Malformed, std.Overflow, btorrent.Error, btorrent.Fault } {
     let (from, to) = (std.path.join(dir, "from"), std.path.join(dir, "to"))
     let names = [std.path.join("t", "one"), std.path.join("t", "two")]
     btorrent.disk.raw_make_dirs(std.path.join(from, "t"))?
@@ -87,7 +87,7 @@ priv fn held(dir: str) needs { std.sys.Host, std.tasks.Tasks, btorrent.device.De
 }
 
 /// Waits up to 30 seconds for the alert or an error, and answers which one came and whether the second file could be read before.
-priv fn until(mut seed: btorrent.Session, mut s: btorrent.Session, t: btorrent.TorrentId, wanted: str, look: bool) -> (str, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { btorrent.Error } {
+priv fn until(mut seed: btorrent.Session, mut s: btorrent.Session, t: btorrent.TorrentId, wanted: str, look: bool) -> (str, bool) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { btorrent.Error } {
     let end = std.sys.Clock.now() + 30_000_000_000
     let early = false
     while std.sys.Clock.now() < end {
@@ -101,7 +101,7 @@ priv fn until(mut seed: btorrent.Session, mut s: btorrent.Session, t: btorrent.T
     ("nothing", early)
 }
 
-pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.Overflow, btorrent.Error, btorrent.Fault } {
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } fails { std.sys.IoError, std.Malformed, std.Overflow, btorrent.Error, btorrent.Fault } {
     let args = std.os.args()
     provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         if args[0] == "make" {

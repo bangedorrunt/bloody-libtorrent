@@ -2,7 +2,7 @@
 namespace btorrent
 
 /// What the session says until nothing more comes, or until `most` lines are there.
-priv fn notices(mut s: Session, stage: str, wait: u64, mut out: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn notices(mut s: Session, stage: str, wait: u64, mut out: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + wait
     while std.sys.Clock.now() < end {
         for a in s.wait_alerts(2_000_000)? { match a.alert {
@@ -22,7 +22,7 @@ priv fn bit(on: bool) -> str { if on { "1" } else { "0" } }
 /// libtorrent counts with a sign.
 priv fn with_sign(n: u32) -> i64 { if n > 2147483647 { n.to_i64() - 4294967296 } else { n.to_i64() } }
 
-priv fn asked_of(mode: str) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn asked_of(mode: str) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-notices")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, dir.path())?
@@ -60,7 +60,7 @@ priv fn asked_of(mode: str) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.s
     out
 }
 
-priv fn handed(limit: i64) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn handed(limit: i64) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let m = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, "/tmp")?.metainfo ?? Metainfo.parse([])?
     let out: Vec<str> = []
     let settings = direct()
@@ -106,13 +106,13 @@ priv fn parted_at(ours: Vec<str>, theirs: Vec<str>) -> str {
 }
 
 test "requests are told of as libtorrent tells of them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for mode in ["seed", "empty"] { assert parted_at(asked_of(mode)?, recorded_notices(["$mode "])?) == "" }
     }
 }
 
 test "metadata is taken and refused as libtorrent does it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert parted_at(handed(0)?, recorded_notices(["wrong ", "right ", "again ", "late "])?) == ""
         for limit in 1i64..16 { assert parted_at(handed(limit)?, recorded_notices(["tokens $limit ", "tokens-$limit "])?) == "" }
     }
@@ -120,7 +120,7 @@ test "metadata is taken and refused as libtorrent does it" {
 
 /// The unwanted blocks a session tells of: when one comes that nobody asked for, when one comes that was asked
 /// for, and when that one comes again. The second list has the block that was asked for.
-priv fn unwanted() -> (Vec<str>, str) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn unwanted() -> (Vec<str>, str) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-unwanted")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, dir.path())?
@@ -167,7 +167,7 @@ priv fn unwanted() -> (Vec<str>, str) needs { std.sys.Net, std.sys.Poll, std.sys
 }
 
 /// Waits for `count` alerts about unwanted blocks.
-priv fn unwanted_of(mut s: Session, stage: str, count: u32, mut out: Vec<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn unwanted_of(mut s: Session, stage: str, count: u32, mut out: Vec<str>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + PATIENCE
     let seen = 0u32
     while seen < count && std.sys.Clock.now() < end {
@@ -181,7 +181,7 @@ priv fn unwanted_of(mut s: Session, stage: str, count: u32, mut out: Vec<str>) n
 }
 
 test "a block that nobody waits for is told of as libtorrent does it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (told, name) = unwanted()?
         assert told == ["choked 5:0", "twice $name"]
     }

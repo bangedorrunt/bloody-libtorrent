@@ -38,7 +38,7 @@ priv fn usage(first: str = "") -> Quit { Quit { code: 1, why: "$first$USAGE\n" }
 @derive(Copy)
 priv struct Watch { packets: bool = false, log: bool = false, spins: u64 = 0 }
 
-pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     try {
         let w = Watch {}
         let i: u64 = 1
@@ -125,7 +125,7 @@ priv fn shown(item: [u8]) -> str {
     btorrent.codec.Node.parse_partly(item, btorrent.codec.Limits {}).0.show(false)
 }
 
-priv fn Ask.answer(a: Ask, mut s: btorrent.Session, mut w: Watch) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Ask.answer(a: Ask, mut s: btorrent.Session, mut w: Watch) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     match a {
         .Get(target) => {
             s.dht_get_item(target)?
@@ -156,7 +156,7 @@ priv fn Ask.answer(a: Ask, mut s: btorrent.Session, mut w: Watch) needs { std.sy
 }
 
 /// Waits for an alert, and answers the last such one that came with it.
-priv fn Watch.wait(mut w: Watch, mut s: btorrent.Session, wanted: |btorrent.Alert| -> bool) -> btorrent.Posted needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn Watch.wait(mut w: Watch, mut s: btorrent.Session, wanted: |btorrent.Alert| -> bool) -> btorrent.Posted needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     loop {
         let found: Option<btorrent.Posted> = .None
         for p in s.wait_alerts(PAUSE)? {
@@ -195,4 +195,4 @@ priv fn generate_key(path: str) needs { std.sys.Fs, std.sys.Random } fails { Qui
     if wrote is .None { fail Quit { code: 1, why: "failed to write key file.\n" } }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

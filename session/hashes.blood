@@ -26,7 +26,7 @@ fn Session.ask_hashes_of(mut s: Session, k: u64, i: u64, now: u64) {
     }
 }
 
-fn Session.heard_hashes(mut s: Session, peer: btorrent.lane.Peer, r: btorrent.wire.HashRequest, body: Vec<u8>, now: u64) needs { std.sys.Clock, std.sys.Fs } {
+fn Session.heard_hashes(mut s: Session, peer: btorrent.lane.Peer, r: btorrent.wire.HashRequest, body: Vec<u8>, now: u64) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let .Some(k) = s.links.index(peer) else { return }
     s.links.list[k].hash_asks -= std.num.min(s.links.list[k].hash_asks, 1)
     let .Some(i) = s.torrent_of(k) else { return }
@@ -221,7 +221,7 @@ priv fn Session.hash_on(mut s: Session, i: u64) {
     s.send_job(s.torrents[i].id, .HashPieces { first: from, count: std.num.min(each, (end - from).to_u64()).to_u32() })
 }
 
-fn Session.heed_made(mut s: Session, torrent: TorrentId, done: btorrent.disk.Done, now: u64) needs { std.sys.Clock, std.sys.Fs } {
+fn Session.heed_made(mut s: Session, torrent: TorrentId, done: btorrent.disk.Done, now: u64) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let .Some(i) = s.spot(torrent) else { return }
     let making = std.mem.replace(mut s.torrents[i].making, .None)
     let (.Some(w), .Some(m)) = (making, s.torrents[i].metainfo.clone()) else { return }
@@ -256,7 +256,7 @@ fn Session.heed_made(mut s: Session, torrent: TorrentId, done: btorrent.disk.Don
 
 /// Tells the lanes the hashes of a file's pieces that came after its metadata, and hears about the
 /// pieces that waited for them.
-fn Session.teach(mut s: Session, i: u64, file: u64, now: u64) needs { std.sys.Clock, std.sys.Fs } {
+fn Session.teach(mut s: Session, i: u64, file: u64, now: u64) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let torrent = s.torrents[i].id
     let first: u64 = 0
     let known: Vec<(u32, Sha256Hash)> = []

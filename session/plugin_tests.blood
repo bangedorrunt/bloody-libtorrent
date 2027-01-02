@@ -2,7 +2,7 @@
 namespace btorrent
 
 /// One run beside the recording. `log` says whether the program reads the log of its peers.
-priv fn plugin_differs(run: str, log: bool) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn plugin_differs(run: str, log: bool) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-plugin")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = AddTorrent.from_torrent(std.sys.Fs.read("session/testdata/scripted.torrent")?, dir.path())?
@@ -82,7 +82,7 @@ priv fn plugin_differs(run: str, log: bool) -> Vec<str> needs { std.sys.Net, std
 }
 
 test "a program does with calls and alerts what a plugin does in libtorrent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let recorded = std.sys.Fs.read("session/testdata/plugin.txt")?.into_str()?
         let runs = recorded.trim().split("\n\n")
         assert runs.len() == 2
@@ -92,7 +92,7 @@ test "a program does with calls and alerts what a plugin does in libtorrent" {
 }
 
 /// Downloads from `seed`, and adds an extension once the first peer connects. Answers what did not happen.
-priv fn added_late(mut seed: Session, move p: AddTorrent) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn added_late(mut seed: Session, move p: AddTorrent) -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let (added, checked, finished, heard) = (false, false, false, false)
     let (leech, lanes) = start(quiet())?
     defer lanes.close()
@@ -123,7 +123,7 @@ priv fn added_late(mut seed: Session, move p: AddTorrent) -> Vec<str> needs { st
     missing
 }
 
-priv fn seed_and_add() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn seed_and_add() -> Vec<str> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -147,5 +147,5 @@ priv fn seed_and_add() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs
 }
 
 test "an extension can be added while a torrent downloads" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert seed_and_add()? == [] }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert seed_and_add()? == [] }
 }

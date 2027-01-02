@@ -3,7 +3,7 @@ namespace btorrent.disk
 
 /// Writes the pieces in turn, and before `at` lets somebody remove `t/b`, with the files closed or open. Answers whether
 /// that was noticed, by a write or before the last piece of the file passed.
-priv fn write_without(s: Store, data: [u8], at: u32, closes: bool) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Failure } {
+priv fn write_without(s: Store, data: [u8], at: u32, closes: bool) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { std.sys.IoError, Failure } {
     for p in 0..s.layout.pieces() {
         if p == at && std.sys.Fs.exists("/save/t/b")? {
             std.sys.Fs.remove("/save/t/b")?
@@ -24,7 +24,7 @@ priv fn write_without(s: Store, data: [u8], at: u32, closes: bool) -> bool needs
 }
 
 /// The end of a piece comes. False when all of it has to come again.
-priv fn comes(s: Store, piece: u32, start: u32, bytes: [u8]) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn comes(s: Store, piece: u32, start: u32, bytes: [u8]) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let done = try {
         s.write(piece, start, bytes)?
         s.confirm(piece)?
@@ -34,7 +34,7 @@ priv fn comes(s: Store, piece: u32, start: u32, bytes: [u8]) -> bool needs { std
     true
 }
 
-priv fn write_rest(s: Store, data: [u8]) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn write_rest(s: Store, data: [u8]) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     for p in 0..s.layout.pieces() {
         if s.has(p) { continue }
         let from = p.to_u64() * 64
@@ -48,7 +48,7 @@ test "a file that is removed while it is written is not made again with zeros" {
         let data = sample(520, 3)
         // Pieces 1 to 3 have bytes of `t/b`.
         for at in 0u32..9 { for closes in [false, true] { for moves in [false, true] {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, moves_layout(), "/old", Options {})?
@@ -82,7 +82,7 @@ test "a file that is removed while it is written is not made again with zeros" {
 }
 
 test "a file that is removed is noticed before its last piece, once some time has passed" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let data = sample(520, 3)
         let disk = Disk.new(btorrent.Settings {})
         defer Disk.close(move disk)
@@ -106,7 +106,7 @@ test "a skipped file that is removed is no error, and is loaded again once it is
         let data = sample(520, 3)
         // `t/b` is there when it is skipped, whole or not. Piece 3 is also one of `t/c`.
         for whole in [false, true] { for closes in [false, true] { for before in [false, true] {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, moves_layout(), "/save", Options {})?
@@ -148,7 +148,7 @@ test "pieces at both ends of a skipped file that is removed start over, and noth
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let data = sample(520, 3)
         for closes in [false, true] { for before in [false, true] { for back in [false, true] {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, moves_layout(), "/save", Options {})?
@@ -193,7 +193,7 @@ test "a part file that is removed is an error, and what was in it comes again" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         for more in [false, true] {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let data = sample(520, 3)
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
@@ -225,7 +225,7 @@ test "a piece in the part file counts after a start only if it has the bytes of 
         let data = sample(520, 3)
         // `t/b` and `t/c` share piece 3. Only `t/b` was in its place, and it is removed before it is skipped, after, or not at all.
         for removed in [0u64, 1, 2] {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let have = btorrent.Bitfield.new(9)
@@ -259,7 +259,7 @@ test "a look at the part file does not make a piece count that lost bytes" {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let data = sample(520, 3)
         for part_file in [false, true] { for again in [false, true] {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let have = btorrent.Bitfield.new(9)
@@ -293,7 +293,7 @@ test "a piece that a removed file shares with one in the part file is not taken 
         let data = sample(520, 3)
         // `t/b` and `t/c` share piece 3, with one half in the part file and the other in `t/c`.
         for before in [false, true] {
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+            provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let have = btorrent.Bitfield.new(9)
@@ -345,7 +345,7 @@ test "a skipped file that is removed at the moment it is wanted again is not mad
         for mode in [btorrent.StorageMode.Sparse, .Allocate] { for at in 0u64..12 {
             let left = Shared.new_atomic(0u64)
             defer Shared.release_atomic(move left)
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { RemovesFirst(left) } {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { std.os.Libc, RemovesFirst(left) } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, moves_layout(), "/save", Options { mode })?
@@ -365,7 +365,7 @@ test "a skipped file that is removed at the moment it is wanted again is not mad
 }
 
 test "a piece that lost bytes can't be read, and one that got them again can" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { for again in [false, true] { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { for again in [false, true] { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let data = sample(520, 3)
         let disk = Disk.new(btorrent.Settings {})
@@ -390,7 +390,7 @@ test "a piece that lost bytes can't be read, and one that got them again can" {
 }
 
 test "a part file that is removed before the torrent moves is not made again with zeros" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { for goes in [false, true] { for mode in [MoveMode.Replace, .Refuse, .Keep] { provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { for goes in [false, true] { for mode in [MoveMode.Replace, .Refuse, .Keep] { provide { std.os.Libc, std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } {
         let (no, yes) = (btorrent.Priority.SKIP, btorrent.Priority.NORMAL)
         let data = sample(520, 3)
         let disk = Disk.new(btorrent.Settings {})
@@ -473,7 +473,7 @@ test "a deleted file whose name stays while it is open is noticed" {
             let (name, raw) = (Shared.new_atomic(0u64), Shared.new_atomic(0u64))
             defer Shared.release_atomic(move name)
             defer Shared.release_atomic(move raw)
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Listing(name, raw), Marking(name, raw) } {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { std.os.Libc, Listing(name, raw), Marking(name, raw) } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, moves_layout(), "/save", Options {})?
@@ -506,7 +506,7 @@ test "a file that is only locked is never taken for deleted" {
             let (name, raw) = (Shared.new_atomic(0u64), Shared.new_atomic(0u64))
             defer Shared.release_atomic(move name)
             defer Shared.release_atomic(move raw)
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Listing(name, raw), Marking(name, raw) } {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { std.os.Libc, Listing(name, raw), Marking(name, raw) } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, moves_layout(), "/save", Options {})?
@@ -544,7 +544,7 @@ test "a file that somebody put in the place of a deleted one is not written to" 
             let (name, raw) = (Shared.new_atomic(0u64), Shared.new_atomic(0u64))
             defer Shared.release_atomic(move name)
             defer Shared.release_atomic(move raw)
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Listing(name, raw), Marking(name, raw) } {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { std.os.Libc, Listing(name, raw), Marking(name, raw) } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, moves_layout(), "/save", Options {})?
@@ -586,7 +586,7 @@ test "a file that is dropped, deleted and chosen again comes again while its nam
             let (name, raw) = (Shared.new_atomic(0u64), Shared.new_atomic(0u64))
             defer Shared.release_atomic(move name)
             defer Shared.release_atomic(move raw)
-            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { Listing(name, raw), Marking(name, raw) } {
+            provide { std.sim.SimDisk, std.sys.SimFs, btorrent.device.Device.None } { provide { std.os.Libc, Listing(name, raw), Marking(name, raw) } {
                 let disk = Disk.new(btorrent.Settings {})
                 defer Disk.close(move disk)
                 let s = Store.open(disk, moves_layout(), "/save", Options {})?

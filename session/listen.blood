@@ -29,7 +29,7 @@ struct Listener {
     place: i32 = -1
 }
 
-fn Listener.leave(mut l: Listener) needs { std.sys.Net } {
+fn Listener.leave(mut l: Listener) needs { std.os.Libc, std.sys.Net } {
     if l.place >= 0 { std.sys.Net.close_quiet(std.os.from_raw(l.place)) }
     l.place = -1
 }
@@ -41,7 +41,7 @@ fn Listener.outer_port(l: Listener, udp: bool = false) -> u16 {
 }
 
 /// Closes every listener.
-fn Session.unlisten(mut s: Session) needs { std.sys.Net } {
+fn Session.unlisten(mut s: Session) needs { std.os.Libc, std.sys.Net } {
     s.opening.clear()
     for l in mut s.listeners { l.leave() }
     for l in std.mem.take(mut s.listeners) { s.shut(l.address, l.ssl) }
@@ -57,7 +57,7 @@ priv fn Session.shut(mut s: Session, address: std.sys.SocketAddr, ssl: bool) {
 
 /// Has every lane listen where the settings say, and nowhere else. Listeners that are right already stay.
 /// `again` is set when only this machine's addresses changed, so what is wrong with the settings was said.
-fn Session.listen(mut s: Session, again: bool = false) needs { std.sys.Net, btorrent.device.Device } {
+fn Session.listen(mut s: Session, again: bool = false) needs { std.os.Libc, std.sys.Net, btorrent.device.Device } {
     if s.logs() { s.log("reopen listen sockets") }
     s.lost_ports = 0
     if !again {
@@ -92,7 +92,7 @@ fn Session.listen(mut s: Session, again: bool = false) needs { std.sys.Net, btor
 
 /// Opens what is to be opened, once every lane has closed the listeners that had to go: they may hold the
 /// same ports.
-fn Session.open_listeners(mut s: Session) needs { std.sys.Net, btorrent.device.Device } {
+fn Session.open_listeners(mut s: Session) needs { std.os.Libc, std.sys.Net, btorrent.device.Device } {
     if s.closing > 0 { return }
     for e in std.mem.take(mut s.opening) {
         let wanted = own_address(e)
@@ -200,7 +200,7 @@ priv fn Session.cannot_listen(mut s: Session, name: str, port: u16, operation: O
 
 /// The address with the first port that is free: the one asked for, the ones after it, or any. With it comes
 /// the socket that keeps the port.
-priv fn Session.free_address(s: Session, wanted: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp: bool) -> Result<(std.sys.SocketAddr, i32), std.sys.IoError> needs { std.sys.Net, btorrent.device.Device } {
+priv fn Session.free_address(s: Session, wanted: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp: bool) -> Result<(std.sys.SocketAddr, i32), std.sys.IoError> needs { std.os.Libc, std.sys.Net, btorrent.device.Device } {
     let tries = if wanted.port() == 0 { 0 } else { std.num.max(s.config.settings.max_retry_port_bind, 0).to_u64() }
     let address = wanted
     loop {
@@ -228,7 +228,7 @@ priv fn is_taken(e: std.sys.IoError) -> bool { is_errno(e, std.os.EADDRINUSE) ||
 /// Ports below 1024 are not for everyone.
 priv fn is_refused(e: std.sys.IoError) -> bool { is_errno(e, std.os.EACCES) }
 
-priv fn probe(address: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp: bool) -> (u16, i32) needs { std.sys.Net, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn probe(address: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp: bool) -> (u16, i32) needs { std.os.Libc, std.sys.Net, btorrent.device.Device } fails { std.sys.IoError } {
     // The system picks a port that is free for TCP. Somebody may have it for UDP, so draw again.
     if address.port() == 0 {
         for _ in 1..DRAWS {
@@ -244,7 +244,7 @@ priv fn probe(address: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp: boo
 priv const DRAWS: u32 = 64
 
 /// Finds a port that is free for TCP and UDP. Where the system can't keep it for us, it is only free now.
-priv fn take_port(address: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp: bool) -> (u16, i32) needs { std.sys.Net, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn take_port(address: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp: bool) -> (u16, i32) needs { std.os.Libc, std.sys.Net, btorrent.device.Device } fails { std.sys.IoError } {
     if !tcp {
         let udp = post.udp(address, false)?
         defer std.sys.Net.close_quiet(move udp)
@@ -275,7 +275,7 @@ priv fn take_port(address: std.sys.SocketAddr, post: btorrent.carrier.Post, tcp:
 }
 
 /// The port of a TCP socket, if nobody has it for UDP.
-priv fn free_for_udp(raw: i32, address: std.sys.SocketAddr, post: btorrent.carrier.Post) -> u16 needs { std.sys.Net, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn free_for_udp(raw: i32, address: std.sys.SocketAddr, post: btorrent.carrier.Post) -> u16 needs { std.os.Libc, std.sys.Net, btorrent.device.Device } fails { std.sys.IoError } {
     let fd = std.os.from_raw(raw)
     defer { let _ = std.os.into_raw(move fd) }
     let port = std.sys.Net.local_port(fd)?
@@ -285,7 +285,7 @@ priv fn free_for_udp(raw: i32, address: std.sys.SocketAddr, post: btorrent.carri
 }
 
 /// Whether a socket can be bound to the interface at all.
-priv fn holds(post: btorrent.carrier.Post, address: std.sys.SocketAddr) -> bool needs { std.sys.Net, btorrent.device.Device } {
+priv fn holds(post: btorrent.carrier.Post, address: std.sys.SocketAddr) -> bool needs { std.os.Libc, std.sys.Net, btorrent.device.Device } {
     let fd = std.os.into_raw(std.sys.Net.socket(address.ip().family(), .Datagram) catch { _ => return true })
     let own = std.os.from_raw(fd)
     defer std.sys.Net.close_quiet(move own)
@@ -314,7 +314,7 @@ fn Session.listening(mut s: Session, address: std.sys.SocketAddr, transport: Tra
 /// Looks for another port, because somebody took this one between the moment it was found free and the moment the lanes
 /// came to open it. That can be the UDP port, and where the system can't keep a port for us, the TCP port too. False
 /// when that happened too often, or when the listener is gone already.
-priv fn Session.starts_over(mut s: Session, address: std.sys.SocketAddr, udp: bool) -> bool needs { std.sys.Net } {
+priv fn Session.starts_over(mut s: Session, address: std.sys.SocketAddr, udp: bool) -> bool needs { std.os.Libc, std.sys.Net } {
     if s.lost_ports >= LOSSES { return false }
     for k in 0..s.listeners.len() {
         if s.listeners[k].address != address || (if udp { s.listeners[k].udp } else { s.listeners[k].tcp }) is .Some(_) { continue }
@@ -340,7 +340,7 @@ priv const LOSSES: u32 = 8
 priv fn is_taken_fault(f: Fault) -> bool { f == Fault.system(std.sys.io_of(std.os.EADDRINUSE, "")) || (std.os.target() is .Windows && f == Fault.system(std.sys.io_of(std.os.EACCES, ""))) }
 
 /// A lane could not listen at this address.
-fn Session.not_listening(mut s: Session, address: std.sys.SocketAddr, transport: Transport, operation: Operation, error: Fault) needs { std.sys.Net } {
+fn Session.not_listening(mut s: Session, address: std.sys.SocketAddr, transport: Transport, operation: Operation, error: Fault) needs { std.os.Libc, std.sys.Net } {
     if (btorrent.lane.is_utp(transport) || transport is .Tcp | .TcpSsl) && is_taken_fault(error) && s.starts_over(address, btorrent.lane.is_utp(transport)) { return }
     for l in mut s.listeners {
         if l.address != address || (if btorrent.lane.is_utp(transport) { l.udp } else { l.tcp }) is .Some(_) { continue }
@@ -376,7 +376,7 @@ fn Session.show_outlets(mut s: Session) {
 
 /// Hears of new and lost addresses while `enable_ip_notifier` is on, where the system can tell. Says once when it
 /// could and doesn't.
-fn Session.watch_addresses(mut s: Session) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+fn Session.watch_addresses(mut s: Session) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if !s.config.settings.enable_ip_notifier { return s.unwatch() }
     if s.watch >= 0 { return }
     let raw = match (try btorrent.device.Device.watch_addresses()) {
@@ -403,7 +403,7 @@ fn Session.watch_addresses(mut s: Session) needs { std.sys.Net, std.sys.Poll, bt
 
 /// Follows the machine's addresses and routes after the system said that they changed. A VPN sets its route after its
 /// address, and only then is it known that the address leads to the internet.
-fn Session.addresses_moved(mut s: Session) needs { std.sys.Net, btorrent.device.Device } {
+fn Session.addresses_moved(mut s: Session) needs { std.os.Libc, std.sys.Net, btorrent.device.Device } {
     if s.watch < 0 { return }
     let fd = std.os.from_raw(s.watch)
     let changed = btorrent.device.Device.addresses_changed(fd) ?? false
@@ -429,7 +429,7 @@ priv fn addresses_now() -> str needs { btorrent.device.Device } {
 }
 
 /// Looks at the addresses and routes again when that is due.
-fn Session.look_again(mut s: Session, now: u64) needs { std.sys.Net, btorrent.device.Device } {
+fn Session.look_again(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Net, btorrent.device.Device } {
     if s.look_at == 0 || now < s.look_at { return }
     s.look_at = 0
     s.tries += 1
@@ -441,7 +441,7 @@ priv const SOON: u64 = 1_000_000_000
 priv const TRIES: u32 = 5
 
 /// Looks for new and lost addresses and routes every few seconds where the system doesn't tell of them, as on Windows.
-fn Session.look_around(mut s: Session, now: u64) needs { std.sys.Net, btorrent.device.Device } {
+fn Session.look_around(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Net, btorrent.device.Device } {
     if s.watch >= 0 || !s.watch_failed || !s.config.settings.enable_ip_notifier || now - s.looked < LOOK_AGAIN { return }
     s.looked = now
     let around = machine_now()
@@ -461,7 +461,7 @@ fn machine_now() -> str needs { btorrent.device.Device } {
 /// How often to look, in nanoseconds.
 priv const LOOK_AGAIN: u64 = 5_000_000_000
 
-fn Session.unwatch(mut s: Session) needs { std.sys.Net, std.sys.Poll } {
+fn Session.unwatch(mut s: Session) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     s.watch_failed = false
     if s.watch < 0 { return }
     let _ = try std.sys.Poll.deregister(mut s.poller, s.watch)

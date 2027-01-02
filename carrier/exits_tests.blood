@@ -3,7 +3,7 @@ namespace btorrent.carrier
 priv fn ip(x: str) -> std.sys.IpAddr { std.sys.IpAddr.parse(x) ?? .V4(std.sys.Ipv4Addr.UNSPECIFIED) }
 
 test "outgoing connections come from the ports the settings name" {
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         let door = std.sys.Net.listen(.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move door)
         let to = std.sys.SocketAddr.localhost(std.sys.Net.local_port(door)?)
@@ -31,7 +31,7 @@ priv layer Nameless: btorrent.device.Device needs { btorrent.device.Device } {
 }
 
 test "nothing connects or listens by an interface that has no address, or that isn't known" {
-    provide { std.sys.Host, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, btorrent.device.System } {
         let door = std.sys.Net.listen(.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move door)
         let to = std.sys.SocketAddr.localhost(std.sys.Net.local_port(door)?)

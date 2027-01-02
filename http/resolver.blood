@@ -92,7 +92,7 @@ pub fn Asks.ask(a: Asks, host: str) -> bool {
 }
 
 /// Looks names up until none waits, and wakes the session after each. A lookup may wait for seconds.
-pub fn Asks.serve(a: Asks, session: std.sys.Waker) needs { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
+pub fn Asks.serve(a: Asks, session: std.sys.Waker) needs { std.os.Libc, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
     a.desk.with { mut q => q.coming -= 1 }
     while a.next() is .Some(host) {
         let result = look_up_by(a.guide, host)
@@ -149,7 +149,7 @@ priv const OTHER_FAMILY: u64 = 300_000_000
 priv const ROUNDS: u64 = 6
 
 /// Looks up a name the way the guide says at that moment, and waits for the answer.
-pub fn look_up_by(guide: std.sync.Mutex<Guide>, host: str) -> Result<Vec<std.sys.IpAddr>, btorrent.Fault> needs { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
+pub fn look_up_by(guide: std.sync.Mutex<Guide>, host: str) -> Result<Vec<std.sys.IpAddr>, btorrent.Fault> needs { std.os.Libc, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
     loop {
         let g = guide.with({ g => g.clone() })
         if g.over { return .Err(try_again()) }
@@ -183,7 +183,7 @@ priv fn is_own_name(host: str) -> bool {
 /// "Try again later", for when no server answered.
 priv fn try_again() -> btorrent.Fault { btorrent.Fault { category: "asio.netdb", code: 2, message: "Host not found (non-authoritative), try again later" } }
 
-priv fn shut(raw: i32) needs { std.sys.Net } { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
+priv fn shut(raw: i32) needs { std.os.Libc, std.sys.Net } { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
 
 /// A question to one server, on a socket of its own, so that its port is as hard to guess as its number.
 priv struct Question {
@@ -215,14 +215,14 @@ priv struct Lookup {
 }
 
 /// Asks until there is an answer. None when the settings changed meanwhile.
-priv fn Lookup.run(mut l: Lookup, guide: std.sync.Mutex<Guide>) -> Option<Result<Vec<std.sys.IpAddr>, btorrent.Fault>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn Lookup.run(mut l: Lookup, guide: std.sync.Mutex<Guide>) -> Option<Result<Vec<std.sys.IpAddr>, btorrent.Fault>> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     let out = try { l.ask_all(guide, mut poller)? }
     let _ = try std.sys.Poll.close(mut poller)
     out?
 }
 
-priv fn Lookup.ask_all(mut l: Lookup, guide: std.sync.Mutex<Guide>, mut poller: std.sys.Poller) -> Option<Result<Vec<std.sys.IpAddr>, btorrent.Fault>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
+priv fn Lookup.ask_all(mut l: Lookup, guide: std.sync.Mutex<Guide>, mut poller: std.sys.Poller) -> Option<Result<Vec<std.sys.IpAddr>, btorrent.Fault>> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } fails { std.sys.IoError } {
     let start = std.sys.Clock.now()
     let end = start + l.g.patience
     let seen: Vec<std.sys.PollEvent> = []
@@ -276,7 +276,7 @@ priv fn Lookup.outcome(l: Lookup) -> Result<Vec<std.sys.IpAddr>, btorrent.Fault>
 }
 
 /// Sends a question. False when it can't leave the way it has to.
-priv fn Lookup.ask(mut l: Lookup, record: Record, to: std.sys.SocketAddr, stream: bool, mut poller: std.sys.Poller) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random, btorrent.device.Device } {
+priv fn Lookup.ask(mut l: Lookup, record: Record, to: std.sys.SocketAddr, stream: bool, mut poller: std.sys.Poller) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, btorrent.device.Device } {
     let went: Result<(), std.sys.IoError> = try {
         let r = std.sys.Random.bytes(2) catch { _ => fail std.sys.io_of(std.os.EAGAIN, "") }
         let number = r[0].to_u16() << 8 | r[1].to_u16()
@@ -308,7 +308,7 @@ priv fn Lookup.ask(mut l: Lookup, record: Record, to: std.sys.SocketAddr, stream
 }
 
 /// Goes on with a question whose socket is ready.
-priv fn Lookup.heed(mut l: Lookup, i: u64, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
+priv fn Lookup.heed(mut l: Lookup, i: u64, mut poller: std.sys.Poller) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
     let fd = std.os.from_raw(l.open[i].raw)
     let read: Result<bool, std.sys.IoError> = try { read_on(fd, i, mut l.open[i], mut poller)? }
     let _ = std.os.into_raw(move fd)

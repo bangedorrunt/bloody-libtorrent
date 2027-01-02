@@ -17,7 +17,7 @@ parity list.
 | `python-egg-info`, `python-install-system-dir` | They are for installing with Boost's build. The module is a plain package, see `bindings/python`. |
 | `simulate-slow`, `simulator` | Tests that need a clock of their own drive the parts directly: a part takes the time as an argument. |
 | `static_runtime` | `--target x86_64-unknown-linux-musl` makes a program without any shared library. |
-| `test-coverage` | Blood 0.0.26 measures none. |
+| `test-coverage` | Blood 0.0.30 measures none. |
 | `debug-disk-pool`, `debug-disk-thread` | They check libtorrent's own buffer pool and disk threads while a program runs. Here buffers are the language's lists, and the disk work runs as tasks, so there is neither to check. |
 | `disk-latency-stats` | The counters of how long reads take are always on. |
 | `mmap-disk-io` | There is one way to the disk, which reads and writes at a place in the file. A program that wants another gives its own `std.sys.Fs`. |

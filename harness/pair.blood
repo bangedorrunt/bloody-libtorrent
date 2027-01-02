@@ -122,7 +122,7 @@ pub fn Pair.config(p: Pair) -> btorrent.Config {
 }
 
 /// Runs the two sessions until the one that downloads has everything, or `p.limit` is over.
-pub fn Pair.run(p: Pair) -> Ended needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+pub fn Pair.run(p: Pair) -> Ended needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -155,7 +155,7 @@ priv fn ferry_over(way: Option<Strait>, near: std.os.Fd, there: std.sys.SocketAd
 }
 
 priv fn Pair.take(p: Pair, mut seed: btorrent.Session, source: btorrent.TorrentId, made: Crafted, from: str, to: str) -> Ended
-    needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
+    needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, btorrent.Fault, btorrent.Error } {
     let (s, lanes) = btorrent.start(p.config())?
     defer lanes.close()
     scope {

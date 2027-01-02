@@ -63,7 +63,7 @@ pub fn reroutes(a: btorrent.Settings, b: btorrent.Settings) -> bool {
 }
 
 /// Takes other settings. Every relay has to be opened again.
-pub fn ProxyWay.configure(mut w: ProxyWay, settings: btorrent.Settings, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll } {
+pub fn ProxyWay.configure(mut w: ProxyWay, settings: btorrent.Settings, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if !reroutes(w.settings, settings) {
         w.keep = ProxyWay.new(settings).keep
         w.settings = settings.clone()
@@ -106,7 +106,7 @@ pub fn ProxyWay.next_deadline(w: ProxyWay) -> Option<u64> {
 }
 
 /// Keeps a relay for each of these UDP ports, which have the numbers of their listeners, and for no other.
-pub fn ProxyWay.follow(mut w: ProxyWay, ports: [(u32, std.sys.SocketAddr)], now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn ProxyWay.follow(mut w: ProxyWay, ports: [(u32, std.sys.SocketAddr)], now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     for i in 0..w.holds.len() {
         let id = w.holds[i].id
         if ports.any({ p => p.0 == id }) { continue }
@@ -118,7 +118,7 @@ pub fn ProxyWay.follow(mut w: ProxyWay, ports: [(u32, std.sys.SocketAddr)], now:
 }
 
 /// Opens a relay for a UDP port, if the proxy can have one.
-priv fn ProxyWay.open(mut w: ProxyWay, id: u32, address: std.sys.SocketAddr, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+priv fn ProxyWay.open(mut w: ProxyWay, id: u32, address: std.sys.SocketAddr, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if w.settings.proxy_type is .None || w.holds.any({ h => h.id == id }) { return }
     let steps: Vec<btorrent.carrier.Step> = []
     let .Some(relay) = btorrent.carrier.Relay.start(w.settings, address, mut steps) else { return }
@@ -127,7 +127,7 @@ priv fn ProxyWay.open(mut w: ProxyWay, id: u32, address: std.sys.SocketAddr, now
 }
 
 /// Lets go of every relay.
-pub fn ProxyWay.shut(mut w: ProxyWay, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll } {
+pub fn ProxyWay.shut(mut w: ProxyWay, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     for i in 0..w.holds.len() {
         w.holds[i].line.hang_up(mut poller)
         if w.holds[i].told is .Some(_) { out.push(.Relay { address: w.holds[i].local, to: .None }) }
@@ -136,7 +136,7 @@ pub fn ProxyWay.shut(mut w: ProxyWay, mut poller: std.sys.Poller, mut out: Vec<P
 }
 
 /// Does what is due.
-pub fn ProxyWay.run(mut w: ProxyWay, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn ProxyWay.run(mut w: ProxyWay, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if w.settings.proxy_type is .None { return }
     if now >= w.until { w.look(now, mut poller, mut out) }
     for i in 0..w.holds.len() {
@@ -146,7 +146,7 @@ pub fn ProxyWay.run(mut w: ProxyWay, now: u64, mut poller: std.sys.Poller, mut o
     }
 }
 
-priv fn ProxyWay.look(mut w: ProxyWay, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+priv fn ProxyWay.look(mut w: ProxyWay, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if w.asking { return }
     let host = w.settings.proxy_hostname.clone()
     if (try std.sys.IpAddr.parse_bytes(host)).ok() is .Some(ip) {
@@ -164,7 +164,7 @@ priv fn ProxyWay.look(mut w: ProxyWay, now: u64, mut poller: std.sys.Poller, mut
 }
 
 /// A host was looked up.
-pub fn ProxyWay.found(mut w: ProxyWay, x: btorrent.http.NameFound, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn ProxyWay.found(mut w: ProxyWay, x: btorrent.http.NameFound, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     if !w.asking || x.host != w.settings.proxy_hostname { return }
     w.asking = false
     match x.result {
@@ -181,7 +181,7 @@ pub fn ProxyWay.found(mut w: ProxyWay, x: btorrent.http.NameFound, now: u64, mut
 }
 
 /// These are the proxy's addresses. IPv4 goes first, because that is what our UDP port behind it speaks.
-priv fn ProxyWay.learn(mut w: ProxyWay, all: [std.sys.IpAddr], now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+priv fn ProxyWay.learn(mut w: ProxyWay, all: [std.sys.IpAddr], now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     let sorted: Vec<std.sys.IpAddr> = []
     for v4 in [true, false] { for ip in all { if ip is .V4(_) == v4 { sorted.push(ip) } } }
     w.known = sorted
@@ -206,7 +206,7 @@ priv fn ProxyWay.tell(mut w: ProxyWay, mut out: Vec<ProxyNews>) {
 priv fn relay_token(i: u64, turn: u32) -> std.sys.Token { std.sys.Token { raw: RELAY_TOKENS | (turn.to_u64() << 32) | i } }
 
 /// Does what a relay asks for, and what follows from it.
-priv fn ProxyWay.carry_out(mut w: ProxyWay, i: u64, move steps: Vec<btorrent.carrier.Step>, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+priv fn ProxyWay.carry_out(mut w: ProxyWay, i: u64, move steps: Vec<btorrent.carrier.Step>, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     let todo = move steps
     while todo.len() > 0 {
         let more: Vec<btorrent.carrier.Step> = []
@@ -242,7 +242,7 @@ priv fn ProxyWay.carry_out(mut w: ProxyWay, i: u64, move steps: Vec<btorrent.car
 }
 
 /// Takes an event whose token `is_relay`.
-pub fn ProxyWay.ready(mut w: ProxyWay, event: std.sys.PollEvent, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.sys.Net, std.sys.Poll, btorrent.device.Device } {
+pub fn ProxyWay.ready(mut w: ProxyWay, event: std.sys.PollEvent, now: u64, mut poller: std.sys.Poller, mut out: Vec<ProxyNews>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, btorrent.device.Device } {
     let i = event.token.raw & 0xffff_ffff
     if i >= w.holds.len() || !w.holds[i].line.owns(event.token) { return }
     let steps: Vec<btorrent.carrier.Step> = []

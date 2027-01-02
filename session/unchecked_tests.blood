@@ -11,7 +11,7 @@ priv fn recorded_unchecked(name: str) -> str needs { std.sys.Fs } fails { std.sy
 priv fn bit_of(b: bool) -> str { if b { "1" } else { "0" } }
 
 /// Checks the files again and answers how many pieces count.
-priv fn pieces_after_check(mut s: Session, t: TorrentId) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
+priv fn pieces_after_check(mut s: Session, t: TorrentId) -> u32 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
     s.recheck(t)?
     let end = std.sys.Clock.now() + PATIENCE
     let done = false
@@ -21,7 +21,7 @@ priv fn pieces_after_check(mut s: Session, t: TorrentId) -> u32 needs { std.sys.
 
 /// A seed gives away a file with a wrong byte, and both sessions have hash checks off. Then the one that
 /// downloaded it checks its files with and without them, gets a wrong piece from the program and loses a file.
-priv fn unchecked(format: TorrentFormat) -> str needs { std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
+priv fn unchecked(format: TorrentFormat) -> str needs { std.os.Libc, std.sys.TlsRoots, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-leech")?
@@ -80,7 +80,7 @@ priv fn unchecked(format: TorrentFormat) -> str needs { std.sys.TlsRoots, std.sy
 /// libtorrent counts the pieces of a file that is not there: `on_piece_hashed` goes on after the read failed, and
 /// takes every piece for right (`torrent.cpp:2690` and 2755). Here a piece has to be readable.
 test "with hash checks off whatever can be read counts, as in libtorrent, but not a file that is gone" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for (name, format) in [("v1", TorrentFormat.V1), ("v2", .V2), ("hybrid", .Hybrid)] {
             let theirs = recorded_unchecked(name)?
             assert theirs.ends_with(" rechecked_without_b=60")

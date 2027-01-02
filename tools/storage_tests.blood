@@ -6,7 +6,7 @@ test "disk_io_stress_test does the same jobs as libtorrent's and leaves the same
         for r in Recorded.read_all("disk_io_stress_test")? {
             let p = Place.open(r)?
             defer p.close()
-            provide { std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.disk_io_stress_test.run(p.args))? == r.line_as_kept() }
+            provide { std.os.Libc, std.sys.Stdio.Capture, InFolder(p.base()) } { assert p.line(r, btorrent.tools.disk_io_stress_test.run(p.args))? == r.line_as_kept() }
         }
     }
 }
@@ -16,11 +16,11 @@ test "disk_io_stress_test does its jobs on a disk that keeps nothing, and says w
         let dir = std.r#test.TempDir.with_prefix("btorrent-stress")?
         defer std.r#test.TempDir.close_quiet(move dir)
         provide { InFolder(std.sync.Shared.new_mutex<str>(dir.path().clone())) } {
-            provide { std.sys.Stdio.Capture } {
+            provide { std.os.Libc, std.sys.Stdio.Capture } {
                 assert btorrent.tools.disk_io_stress_test.run(["disk_io_stress_test", "-f", "6", "-d", "disabled"]) == 0
                 assert std.sys.Stdio.Capture.stderr_text()? == "RUNNING: -f 6 -q 32 -t 16 -r 3 -p 10 -d disabled\nOK (27 jobs)   \n"
             }
-            provide { std.sys.Stdio.Capture } {
+            provide { std.os.Libc, std.sys.Stdio.Capture } {
                 assert btorrent.tools.disk_io_stress_test.run(["disk_io_stress_test", "-f"]) == 1
                 assert std.sys.Stdio.Capture.stderr_text()?.starts_with("missing value associated with \"-f\"\nUSAGE: ")
             }
@@ -30,7 +30,7 @@ test "disk_io_stress_test does its jobs on a disk that keeps nothing, and says w
 }
 
 test "custom_storage downloads into memory, serves others from there and writes no file" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for name in ["film", "film-v1", "film-v2"] {
             let to = std.r#test.TempDir.with_prefix("btorrent-custom")?
             defer std.r#test.TempDir.close_quiet(move to)

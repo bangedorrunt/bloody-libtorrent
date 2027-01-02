@@ -23,7 +23,7 @@ priv fn say_have(fd: std.os.Fd, piece: u32) needs { std.sys.Net } fails { std.sy
 }
 
 /// Runs the session for a while, and answers what the two peers heard of meanwhile.
-priv fn both_heard(mut s: Session, a: std.os.Fd, b: std.os.Fd, mut from_a: std.bytes.Bytes, mut from_b: std.bytes.Bytes, mut shown: Vec<u32>) -> (Vec<u32>, Vec<u32>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
+priv fn both_heard(mut s: Session, a: std.os.Fd, b: std.os.Fd, mut from_a: std.bytes.Bytes, mut from_b: std.bytes.Bytes, mut shown: Vec<u32>) -> (Vec<u32>, Vec<u32>) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 400_000_000
     while std.sys.Clock.now() < end { let _ = s.wait_alerts(5_000_000)? }
     let (x, y) = (news_from(a, mut from_a), news_from(b, mut from_b))
@@ -33,7 +33,7 @@ priv fn both_heard(mut s: Session, a: std.os.Fd, b: std.os.Fd, mut from_a: std.b
 }
 
 /// How many more pieces two peers are shown after each step.
-priv fn shows_of(strict: bool) -> Vec<(u64, u64)> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn shows_of(strict: bool) -> Vec<(u64, u64)> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-strict")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let p = torrent_of(dir.path(), [("data", 24 * 16384)], CreateOptions { format: .V1, piece_length: 16384 })?
@@ -93,12 +93,12 @@ priv fn shows_of(strict: bool) -> Vec<(u64, u64)> needs { std.sys.Net, std.sys.P
 
 /// The steps after the first are recorded from libtorrent 2.1.2 built with TORRENT_ABI_VERSION=1. There both peers first wait 10 seconds for their two pieces (docs/better.md).
 test "with strict_super_seeding a peer is shown another piece once somebody else has the last one too" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         assert shows_of(true)? == [(2, 2), (0, 0), (0, 0), (1, 0), (0, 0), (0, 0), (1, 0)]
         assert shows_of(false)? == [(2, 2), (1, 0), (0, 0), (0, 0), (0, 0), (0, 1), (1, 0)]
     }
 }
 
 test "a swarm gets the whole torrent from a strict super seed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert swarm_around(true)? == 4 }
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } { assert swarm_around(true)? == 4 }
 }

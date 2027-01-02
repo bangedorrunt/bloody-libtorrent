@@ -16,7 +16,7 @@ priv fn running(s: Session, all: [TorrentId]) -> str fails { Error } {
 }
 
 /// Runs the session until its torrents stand as they should, for 5 seconds at most, and answers how they stand.
-priv fn becomes(mut s: Session, all: [TorrentId], want: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn becomes(mut s: Session, all: [TorrentId], want: str) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 5_000_000_000
     while running(s, all)? != want && std.sys.Clock.now() < end { let _ = s.wait_alerts(5_000_000)? }
     // Nothing else may follow.
@@ -32,7 +32,7 @@ priv fn add_empty(mut s: Session, n: u8) -> Vec<TorrentId> needs { std.sys.Clock
 }
 
 test "the first torrents in line download, and moving, stopping and removing them starts others" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let (s, lanes) = start(Config { settings: queued(2, 5), lanes: 1 })?
         defer lanes.close()
         scope {
@@ -72,7 +72,7 @@ test "the first torrents in line download, and moving, stopping and removing the
 }
 
 test "only so many running torrents may announce in each way" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let set = queued(5, 5)
         set.active_limit = 3
         set.active_tracker_limit = 2
@@ -98,7 +98,7 @@ test "only so many running torrents may announce in each way" {
 }
 
 test "a peer that connects starts a queued torrent when the settings say so" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         for starts in [false, true] {
             let set = queued(1, 5)
             set.incoming_starts_queued_torrents = starts
@@ -131,14 +131,14 @@ priv fn line_stands(s: Session, all: [TorrentId]) -> str fails { Error } {
     "$who $managed$places"
 }
 
-priv fn manage(mut s: Session, t: TorrentId, on: bool) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn manage(mut s: Session, t: TorrentId, on: bool) needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { Error } {
     let flags = s.status(t)?.flags
     flags.auto_managed = on
     s.set_flags(t, flags)?
 }
 
 test "torrents stand in line and run as in libtorrent, whatever is done to them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let recorded = codec.repair(std.sys.Fs.read("session/testdata/line.txt")?)
         let (s, lanes) = start(Config { settings: queued(2, 5), lanes: 1 })?
         defer lanes.close()
@@ -178,7 +178,7 @@ test "torrents stand in line and run as in libtorrent, whatever is done to them"
 }
 
 test "the limits of announcing torrents and of local peers are libtorrent's" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let recorded = codec.repair(std.sys.Fs.read("session/testdata/line.txt")?)
         let set = queued(5, 5)
         set.active_limit = 3
@@ -225,7 +225,7 @@ priv fn places(s: Session, all: [TorrentId]) -> Vec<Option<u32>> {
 }
 
 /// `test_queue`: five torrents to download and one of which nothing is wanted.
-priv fn stand_in_line(flags: TorrentFlags) -> Vec<Vec<Option<u32>>> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn stand_in_line(flags: TorrentFlags) -> Vec<Vec<Option<u32>>> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let dir = std.r#test.TempDir.with_prefix("btorrent-line")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let set = direct()
@@ -274,7 +274,7 @@ priv fn stand_in_line(flags: TorrentFlags) -> Vec<Vec<Option<u32>>> needs { std.
 }
 
 test "torrents stand in line as they were added, and move as they are told, also while paused" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let plain: Vec<Option<u32>> = [.Some(0), .Some(1), .Some(2), .Some(3), .Some(4), .None]
         for flags in [TorrentFlags {}, TorrentFlags { paused: true, auto_managed: false }] {
             assert stand_in_line(flags)? == [plain.clone(), [.Some(1), .Some(4), .Some(0), .Some(2), .Some(3), .None], plain.clone(), plain.clone(), [.Some(1), .Some(0), .Some(2), .Some(4), .Some(3), .None], plain.clone(), [.Some(0), .Some(1), .Some(2), .Some(4), .Some(3), .None]]

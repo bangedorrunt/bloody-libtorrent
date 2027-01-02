@@ -4,7 +4,7 @@ namespace btorrent.tools.dht_sample
 /// How often to look for Ctrl+C.
 priv const PAUSE: u64 = 200_000_000
 
-pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
+pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs { std.os.Libc, std.sys.Host, std.tasks.Tasks, btorrent.device.Device } {
     if args.len() != 1 {
         btorrent.tools.warn("USAGE: dht-sample\n")
         return 1
@@ -35,7 +35,7 @@ pub fn run(args: Vec<str>, reach: btorrent.tools.Reach = .Everyone) -> u8 needs 
     }
 }
 
-priv fn sample(mut s: btorrent.Session, ctrl_c: btorrent.tools.CtrlC) needs { std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
+priv fn sample(mut s: btorrent.Session, ctrl_c: btorrent.tools.CtrlC) needs { std.os.Libc, std.sys.Host, btorrent.device.Device } fails { btorrent.Error } {
     let census = btorrent.tools.dht_state.Census.new(std.sys.Clock.now())
     let known: std.Set<btorrent.Sha1Hash> = std.Set.new()
     while !ctrl_c.pressed() {
@@ -56,4 +56,4 @@ priv fn sample(mut s: btorrent.Session, ctrl_c: btorrent.tools.CtrlC) needs { st
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } { provide { std.tasks.PoolTasks, btorrent.device.System } { run(btorrent.tools.arguments()) } }

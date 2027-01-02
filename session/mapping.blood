@@ -5,7 +5,7 @@ namespace btorrent
 priv const PORTMAP_LOG: i64 = 524288
 
 /// Opens and closes what stands beside each listener, after listeners or settings changed.
-fn Session.follow_gates(mut s: Session, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+fn Session.follow_gates(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     s.gates.stale = false
     let sites: Vec<btorrent.session.Site> = []
     for l in s.listeners {
@@ -24,7 +24,7 @@ fn Session.follow_gates(mut s: Session, now: u64) needs { std.sys.Net, std.sys.P
 }
 
 /// Does what is due at the gates, and announces the next torrent to the local network.
-fn Session.run_gates(mut s: Session, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+fn Session.run_gates(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     let news: Vec<btorrent.session.GateNews> = []
     s.gates.tick(now, mut s.poller, mut news)
     if s.gates.has_lsd() && now >= s.turns.next_deadline() {
@@ -53,7 +53,7 @@ fn Session.is_for_neighbours(s: Session, i: u64) -> bool {
     s.config.settings.enable_lsd && !t.flags.disable_lsd && !private && !(t.flags.i2p_torrent && !s.config.settings.allow_i2p_mixed)
 }
 
-priv fn Session.tell_neighbours(mut s: Session, i: u64, now: u64, mut news: Vec<btorrent.session.GateNews>) needs { std.sys.Net } {
+priv fn Session.tell_neighbours(mut s: Session, i: u64, now: u64, mut news: Vec<btorrent.session.GateNews>) needs { std.os.Libc, std.sys.Net } {
     let t = s.torrents[i]
     // Without metadata there is nothing to check first.
     let checked = t.metainfo is .None || t.attached
@@ -64,7 +64,7 @@ priv fn Session.tell_neighbours(mut s: Session, i: u64, now: u64, mut news: Vec<
     if hash.v2() is .Some(h) { s.gates.announce(h.truncated(), port, now, mut news) }
 }
 
-fn Session.hear_gates(mut s: Session, move news: Vec<btorrent.session.GateNews>, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+fn Session.hear_gates(mut s: Session, move news: Vec<btorrent.session.GateNews>, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     for n in move news {
         match move n {
             .Router { id, step, way } => s.trackers.call_router(id, move step, way, now, mut s.poller),
@@ -101,7 +101,7 @@ fn Session.hear_gates(mut s: Session, move news: Vec<btorrent.session.GateNews>,
 /// Looks again at what to listen on, as `listen_interfaces` says, and opens and closes what changed. The
 /// session does that by itself when an address of this machine changes. With `map_ports` the routers are asked
 /// for our ports again.
-pub fn Session.reopen_network_sockets(mut s: Session, map_ports: bool = true) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+pub fn Session.reopen_network_sockets(mut s: Session, map_ports: bool = true) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     if s.offline { return }
     s.listen(true)
     if !map_ports { return }
@@ -114,7 +114,7 @@ pub fn Session.reopen_network_sockets(mut s: Session, map_ports: bool = true) ne
 /// Asks the routers to pass a port of theirs on to `local_port` on this machine, and answers the numbers of
 /// the mappings, one for each router and way to ask it. `Portmap` or `PortmapError` says how each went.
 /// The session does this for its own ports by itself, unless `enable_upnp` and `enable_natpmp` are off.
-pub fn Session.add_port_mapping(mut s: Session, protocol: btorrent.nat.Protocol, external_port: u16, local_port: u16) -> Vec<u32> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+pub fn Session.add_port_mapping(mut s: Session, protocol: btorrent.nat.Protocol, external_port: u16, local_port: u16) -> Vec<u32> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     if protocol is .None { return [] }
     let now = std.sys.Clock.now()
     let news: Vec<btorrent.session.GateNews> = []
@@ -125,7 +125,7 @@ pub fn Session.add_port_mapping(mut s: Session, protocol: btorrent.nat.Protocol,
 }
 
 /// Has the routers forget a mapping.
-pub fn Session.delete_port_mapping(mut s: Session, mapping: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
+pub fn Session.delete_port_mapping(mut s: Session, mapping: u32) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } {
     let now = std.sys.Clock.now()
     let news: Vec<btorrent.session.GateNews> = []
     s.gates.unmap(mapping, now, mut s.poller, mut news)
@@ -133,7 +133,7 @@ pub fn Session.delete_port_mapping(mut s: Session, mapping: u32) needs { std.sys
 }
 
 /// Announces a torrent to the local network now, instead of when its turn comes.
-pub fn Session.announce_to_lsd(mut s: Session, id: TorrentId) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } fails { Error } {
+pub fn Session.announce_to_lsd(mut s: Session, id: TorrentId) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, btorrent.device.Device } fails { Error } {
     let i = s.index(id)?
     let now = std.sys.Clock.now()
     let news: Vec<btorrent.session.GateNews> = []

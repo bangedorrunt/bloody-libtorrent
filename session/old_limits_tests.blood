@@ -20,7 +20,7 @@ priv fn classes_now(s: Session, step: str) -> str {
 // Recorded from libtorrent 2.1.2 built with TORRENT_ABI_VERSION=1. It says fe80::1=1 where this says 4: the end of
 // its range for link-local addresses has a group too many, so the rule is skipped (docs/better.md).
 test "limits of older versions change the peer classes as in libtorrent, and leave alone what a program set" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let want: Vec<str> = [
             "start|local 0 0|global 0 0|8.8.8.8=1 10.1.1.1=4 172.16.0.1=4 192.168.1.1=4 169.254.1.1=4 127.0.0.1=4 2001:db8::1=1 fc00::1=4 fe80::1=4 ::1=4|utp 1 ssl-utp 1 tcp 3",
             "limits|local 5000 7000|global 0 0|8.8.8.8=1 10.1.1.1=4 172.16.0.1=4 192.168.1.1=4 169.254.1.1=4 127.0.0.1=4 2001:db8::1=1 fc00::1=4 fe80::1=4 ::1=4|utp 1 ssl-utp 1 tcp 3",

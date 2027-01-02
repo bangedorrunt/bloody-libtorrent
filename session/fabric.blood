@@ -51,7 +51,7 @@ priv fn first_poller() -> Result<First, std.sys.IoError> needs { std.sys.Poll } 
 }
 
 /// Runs all lanes until they are told to stop. Those that need a task of their own get one that runs `serve_apart`.
-pub fn Fabric.serve(f: Fabric) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
+pub fn Fabric.serve(f: Fabric) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } {
     let poller = try { f.pollers.recv()? } catch { _ => return }
     if f.commands.len_linear() == 1 {
         btorrent.lane.run(mut poller, 0, 1, f.commands.view_linear()[0], f.events, f.session, f.homes)
@@ -88,10 +88,10 @@ pub fn Fabric.lanes(f: Fabric) -> view btorrent.lane.Together { f.together }
 pub fn Fabric.lane_tasks(f: Fabric) -> u32 { 1 + f.together.away() }
 
 /// Runs one lane for as long as it needs a task of its own.
-pub fn Fabric.serve_apart(f: Fabric) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } { f.together.apart(f.commands.view_linear(), f.events, f.session, f.homes) }
+pub fn Fabric.serve_apart(f: Fabric) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, btorrent.device.Device } { f.together.apart(f.commands.view_linear(), f.events, f.session, f.homes) }
 
 /// Lets lanes read pieces that were checked in an earlier session.
-pub fn Fabric.vouch(f: Fabric, torrent: btorrent.TorrentId, pieces: btorrent.Bitfield) needs { std.sys.Fs } {
+pub fn Fabric.vouch(f: Fabric, torrent: btorrent.TorrentId, pieces: btorrent.Bitfield) needs { std.os.Libc, std.sys.Fs } {
     if move f.homes.get(torrent) is .Some(home) {
         home.with({ h => if h.files() is .Some(c) { for p in 0u32..c.store.layout().pieces() { if pieces.has(p.to_u64()) { c.store.passed(p) } } } })
         std.sync.Shared.release_with(move home, { move h => h.close() })
@@ -101,7 +101,7 @@ pub fn Fabric.vouch(f: Fabric, torrent: btorrent.TorrentId, pieces: btorrent.Bit
 /// Tells a torrent's files which pieces are done, before the lanes take it. `blocks` are those written of
 /// other pieces before the files were looked at. Without them the lanes go on where they were. Answers
 /// which blocks of other pieces are here.
-pub fn Fabric.reset(f: Fabric, torrent: btorrent.TorrentId, done: btorrent.Bitfield, blocks: Option<Vec<btorrent.PartialPiece>>) -> Vec<btorrent.PartialPiece> needs { std.sys.Fs } {
+pub fn Fabric.reset(f: Fabric, torrent: btorrent.TorrentId, done: btorrent.Bitfield, blocks: Option<Vec<btorrent.PartialPiece>>) -> Vec<btorrent.PartialPiece> needs { std.os.Libc, std.sys.Fs } {
     let here: Vec<btorrent.PartialPiece> = []
     if move f.homes.get(torrent) is .Some(home) {
         here = home.with({ h => if h.files() is .Some(c) { if blocks is .Some(b) { c.begin(done, b) } else { c.go_on(done) } } else { [] } })
@@ -111,7 +111,7 @@ pub fn Fabric.reset(f: Fabric, torrent: btorrent.TorrentId, done: btorrent.Bitfi
 }
 
 /// What the disk remembers of the torrent's files, or nothing when the lanes don't have them.
-pub fn Fabric.known_files(f: Fabric, torrent: btorrent.TorrentId) -> Option<Vec<u8>> needs { std.sys.Fs } {
+pub fn Fabric.known_files(f: Fabric, torrent: btorrent.TorrentId) -> Option<Vec<u8>> needs { std.os.Libc, std.sys.Fs } {
     let known: Option<Vec<u8>> = .None
     if move f.homes.get(torrent) is .Some(home) {
         known = home.with({ h => if h.files() is .Some(c) { .Some(c.store.known_files()) } else { .None } })
@@ -121,7 +121,7 @@ pub fn Fabric.known_files(f: Fabric, torrent: btorrent.TorrentId) -> Option<Vec<
 }
 
 /// The blocks that are in the torrent's files, of pieces that are not done.
-pub fn Fabric.written(f: Fabric, torrent: btorrent.TorrentId) -> Vec<btorrent.PartialPiece> needs { std.sys.Fs } {
+pub fn Fabric.written(f: Fabric, torrent: btorrent.TorrentId) -> Vec<btorrent.PartialPiece> needs { std.os.Libc, std.sys.Fs } {
     let here: Vec<btorrent.PartialPiece> = []
     if move f.homes.get(torrent) is .Some(home) {
         here = home.with({ h => if h.files() is .Some(c) { c.written() } else { [] } })
@@ -131,7 +131,7 @@ pub fn Fabric.written(f: Fabric, torrent: btorrent.TorrentId) -> Vec<btorrent.Pa
 }
 
 /// The torrent's files that are open now.
-pub fn Fabric.open_files(f: Fabric, torrent: btorrent.TorrentId) -> Vec<btorrent.OpenFile> needs { std.sys.Fs } {
+pub fn Fabric.open_files(f: Fabric, torrent: btorrent.TorrentId) -> Vec<btorrent.OpenFile> needs { std.os.Libc, std.sys.Fs } {
     let open: Vec<btorrent.OpenFile> = []
     if move f.homes.get(torrent) is .Some(home) {
         open = home.with({ h => if h.files() is .Some(c) { c.store.open_files() } else { [] } })
@@ -141,7 +141,7 @@ pub fn Fabric.open_files(f: Fabric, torrent: btorrent.TorrentId) -> Vec<btorrent
 }
 
 /// How many pieces a check that goes on now has looked at, and those it found.
-pub fn Fabric.checking(f: Fabric, torrent: btorrent.TorrentId) -> Option<(u32, btorrent.Bitfield)> needs { std.sys.Fs } {
+pub fn Fabric.checking(f: Fabric, torrent: btorrent.TorrentId) -> Option<(u32, btorrent.Bitfield)> needs { std.os.Libc, std.sys.Fs } {
     let out: Option<(u32, btorrent.Bitfield)> = .None
     if move f.homes.get(torrent) is .Some(home) {
         out = home.with({ h =>
@@ -153,7 +153,7 @@ pub fn Fabric.checking(f: Fabric, torrent: btorrent.TorrentId) -> Option<(u32, b
 }
 
 /// Keeps a check of a torrent's files from beginning or going on, or lets it.
-pub fn Fabric.hold_check(f: Fabric, torrent: btorrent.TorrentId, on: bool) needs { std.sys.Fs } {
+pub fn Fabric.hold_check(f: Fabric, torrent: btorrent.TorrentId, on: bool) needs { std.os.Libc, std.sys.Fs } {
     if move f.homes.get(torrent) is .Some(home) {
         home.with({ h => if h.files() is .Some(c) { c.store.progress().hold(on) } })
         std.sync.Shared.release_with(move home, { move h => h.close() })
@@ -161,7 +161,7 @@ pub fn Fabric.hold_check(f: Fabric, torrent: btorrent.TorrentId, on: bool) needs
 }
 
 /// Ends the check of a torrent's files early.
-pub fn Fabric.stop_check(f: Fabric, torrent: btorrent.TorrentId) needs { std.sys.Fs } {
+pub fn Fabric.stop_check(f: Fabric, torrent: btorrent.TorrentId) needs { std.os.Libc, std.sys.Fs } {
     if move f.homes.get(torrent) is .Some(home) {
         home.with({ h => if h.files() is .Some(c) { c.store.progress().stop() } })
         std.sync.Shared.release_with(move home, { move h => h.close() })
@@ -177,7 +177,7 @@ pub fn Fabric.send_job(f: Fabric, torrent: btorrent.TorrentId, move job: btorren
 pub fn Fabric.allow_jobs(f: Fabric, tasks: u32) { for _ in 0..f.jobs.allow(tasks) { f.call(.Disk) } }
 
 /// Does disk jobs until none waits.
-pub fn Fabric.work(f: Fabric) needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+pub fn Fabric.work(f: Fabric) needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     let last: Option<btorrent.TorrentId> = .None
     while f.jobs.next(last) is .Some(orders) {
         for o in orders {
@@ -188,7 +188,7 @@ pub fn Fabric.work(f: Fabric) needs { std.sys.Fs, std.tasks.Tasks, btorrent.devi
     }
 }
 
-priv fn Fabric.work_on(f: Fabric, o: btorrent.disk.Order) needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+priv fn Fabric.work_on(f: Fabric, o: btorrent.disk.Order) needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     if o.alone() is .Some(r) {
         let _ = f.done.send(r)
         return
@@ -203,7 +203,7 @@ priv fn Fabric.work_on(f: Fabric, o: btorrent.disk.Order) needs { std.sys.Fs, st
 }
 
 /// Does a job with the torrent's files, and says whether there were any.
-priv fn run_job(f: Fabric, o: btorrent.disk.Order, h: btorrent.lane.Home) -> bool needs { std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
+priv fn run_job(f: Fabric, o: btorrent.disk.Order, h: btorrent.lane.Home) -> bool needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks, btorrent.device.Device } {
     let .Some(c) = h.files() else { return false }
     f.jobs.began()
     defer f.jobs.ended()
@@ -242,12 +242,12 @@ pub fn Fabric.finished(f: Fabric) -> Vec<btorrent.disk.Report> {
 }
 
 /// Looks host names up until none waits.
-pub fn Fabric.look_up(f: Fabric) needs { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } { f.names.serve(f.session) }
+pub fn Fabric.look_up(f: Fabric) needs { std.os.Libc, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, btorrent.device.Device } { f.names.serve(f.session) }
 
 pub fn Fabric.ask_name(f: Fabric, host: str) { if f.names.ask(host) { f.call(.Name) } }
 
 /// Puts homes in the table that lanes take them from.
-pub fn Fabric.take_homes(f: Fabric, mut homes: Vec<btorrent.lane.Home>) needs { std.sys.Fs } {
+pub fn Fabric.take_homes(f: Fabric, mut homes: Vec<btorrent.lane.Home>) needs { std.os.Libc, std.sys.Fs } {
     while (try homes.pop_linear()) is .Ok(h) { f.homes.put(move h) }
 }
 
@@ -263,7 +263,7 @@ pub fn Fabric.reports(f: Fabric) -> Vec<Vec<btorrent.lane.Event>> {
     out
 }
 
-pub fn Fabric.close(move f: Fabric) needs { std.sys.Fs } {
+pub fn Fabric.close(move f: Fabric) needs { std.os.Libc, std.sys.Fs } {
     let Fabric { commands, events, pollers, together, session, homes, jobs, done, names } = move f
     commands.drain_with({ move c => std.sync.Channel.release(move c) })
     std.sync.Channel.release(move events)

@@ -23,7 +23,7 @@ priv fn set_note(s: Store, file: u32, k: Note) {
 }
 
 /// Changes what is known of files, also on the disk.
-priv fn note_down(s: Store, all: [(u32, Note)]) needs { std.sys.Fs } {
+priv fn note_down(s: Store, all: [(u32, Note)]) needs { std.os.Libc, std.sys.Fs } {
     if all.is_empty() { return }
     s.notes.with { mut n => {
         let b = std.bytes.Bytes.new()
@@ -41,7 +41,7 @@ priv fn note_down(s: Store, all: [(u32, Note)]) needs { std.sys.Fs } {
 }
 
 /// Notes what looks at files found. Another lane can have noted more since, such as bytes that it is about to write.
-priv fn note_looks(s: Store, all: [(u32, Note)]) needs { std.sys.Fs } {
+priv fn note_looks(s: Store, all: [(u32, Note)]) needs { std.os.Libc, std.sys.Fs } {
     if all.is_empty() { return }
     s.notes.with { mut n => {
         let b = std.bytes.Bytes.new()
@@ -71,7 +71,7 @@ priv fn joined(was: Note, k: Note) -> Note {
 
 /// Hears that a piece whose files may be noted as whole has to be loaded again, so that they are not. Call it before a block
 /// of it can come.
-priv fn note_missing(s: Store, piece: u32) needs { std.sys.Fs } {
+priv fn note_missing(s: Store, piece: u32) needs { std.os.Libc, std.sys.Fs } {
     if !bit(s.ending, piece) || s.has(piece) { return }
     // While a job has the files, only the memory hears of it.
     let open = (try gate_enter(s.gate)).is_ok()
@@ -185,7 +185,7 @@ priv fn is_timely(k: Note, st: std.sys.Stat) -> bool {
 }
 
 /// Opens whatever has the file's name, to look into it.
-priv fn open_seen(s: Store, file: u32) -> std.os.Fd needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn open_seen(s: Store, file: u32) -> std.os.Fd needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let (base, name) = place_of(s, file)
     let fd = io(try open_quickly(s, base, name, false, false, false), .FileOpen, .Some(file))?
     if s.files.with({ f => f.keep_times.load(.Relaxed) }) { let _ = try btorrent.device.Device.skip_access_time(fd) }
@@ -280,7 +280,7 @@ priv fn made_new(s: Store, file: u32, fd: std.os.Fd) needs { std.sys.Fs } {
 
 /// Notes that a piece is about to be written, wherever its bytes go: that the files are in use again, and whether it is
 /// written once more, so that what was saved of it before no longer counts.
-priv fn note_again(s: Store, piece: u32) needs { std.sys.Fs } {
+priv fn note_again(s: Store, piece: u32) needs { std.os.Libc, std.sys.Fs } {
     if !bit(s.stale, piece) && !bit(s.ending, piece) && !s.closed.load(.Relaxed) { return }
     s.notes.with { mut n => {
         let b = std.bytes.Bytes.new()
@@ -297,7 +297,7 @@ priv fn note_again(s: Store, piece: u32) needs { std.sys.Fs } {
 
 /// Notes that the torrent is about to write to a file that was whole, open as `h`. One that somebody changed since then is
 /// refused.
-priv fn note_open(s: Store, file: u32, h: Shared<Handle>) needs { std.sys.Fs } fails { Failure } {
+priv fn note_open(s: Store, file: u32, h: Shared<Handle>) needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let st = io(try with_fd(h, |fd| std.sys.Fs.stat_fd(fd)?), .FileStat, .Some(file))?
     // Another file can have the name by now.
     let there = (try look_at(s, file)).ok() ?? .None
@@ -322,7 +322,7 @@ priv fn note_open(s: Store, file: u32, h: Shared<Handle>) needs { std.sys.Fs } f
 
 /// Notes what is about to be written to a file, open as `h`, if that is needed to know it again. Answers how many bytes were
 /// noted: see [[noted]].
-priv fn note_write(s: Store, piece: u32, file: u32, offset: u64, data: [u8], h: Shared<Handle>) -> u64 needs { std.sys.Fs } {
+priv fn note_write(s: Store, piece: u32, file: u32, offset: u64, data: [u8], h: Shared<Handle>) -> u64 needs { std.os.Libc, std.sys.Fs } {
     let (fresh, placed) = (!bit(s.settled, file), bit(s.placed, piece))
     if !fresh && !placed { return 0 }
     let parts: Vec<Noted> = []
@@ -358,7 +358,7 @@ priv fn noted(s: Store, file: u32, bytes: u64) {
 /// Looks whether the file `st`, which has the name, is still the one that is being written to, and that nobody wrote over
 /// it or changed it once it was whole. `was` is what was noted before `st` was taken: another lane can have noted a later
 /// time since. Answers what to note of it. An empty one lost its bytes.
-priv fn look_again(s: Store, file: u32, st: std.sys.Stat, was: Note, whole: bool) -> Option<Note> needs { std.sys.Fs } fails { Failure } {
+priv fn look_again(s: Store, file: u32, st: std.sys.Stat, was: Note, whole: bool) -> Option<Note> needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     if !is_kept(s, file) { return .None }
     if bit(s.foreign, file) { if st.len > 0 { fail taken(file) } else { return .None } }
     let k = note_of(s, file)
@@ -402,7 +402,7 @@ priv fn has_first(fd: std.os.Fd, k: Note, file: u32) -> bool needs { std.sys.Fs 
 }
 
 /// Whether somebody put theirs in the place of a file that nobody looked at for a while, or wrote over it.
-priv fn is_swapped(s: Store, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn is_swapped(s: Store, file: u32) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let was = note_of(s, file)
     let .Some(st) = look_past_deleted(s, file)? else { return false }
     if is_left(was, st) || st.len == 0 { return false }
@@ -416,14 +416,14 @@ priv fn is_swapped(s: Store, file: u32) -> bool needs { std.sys.Fs, btorrent.dev
 }
 
 /// Keeps the next read of the file from changing when it was last read, if the settings ask for that.
-priv fn tell(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device } {
+priv fn tell(s: Store, file: u32) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     if !s.files.with({ f => f.keep_times.load(.Relaxed) }) { return }
     if (s.files.with { f => try files_take(f, s, file, false) }) is .Ok(h) { s.files.with { f => files_tell(f, h) }; let_go(move h) }
 }
 
 /// Looks at a file that is being written to, and notes how it is now. One that has lost its name takes whatever comes until
 /// the piece is there: see [[Store.confirm]].
-priv fn look_now(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn look_now(s: Store, file: u32) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let was = note_of(s, file)
     let there = try look_past_deleted(s, file)
     let st = match there {
@@ -436,7 +436,7 @@ priv fn look_now(s: Store, file: u32) needs { std.sys.Fs, btorrent.device.Device
 }
 
 /// Notes the files that were written to. Call it right before they close.
-priv fn note_written(s: Store) needs { std.sys.Fs } {
+priv fn note_written(s: Store) needs { std.os.Libc, std.sys.Fs } {
     let all: Vec<(u32, Note)> = []
     for i in 0..s.layout.files.len() {
         let file = i.to_u32()
@@ -453,7 +453,7 @@ priv fn note_written(s: Store) needs { std.sys.Fs } {
 }
 
 /// Like [[look_at]], through a folder that is still open, if that is the one the path leads to.
-priv fn look_quickly(s: Store, file: u32) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { Failure } {
+priv fn look_quickly(s: Store, file: u32) -> Option<std.sys.Stat> needs { std.os.Libc, std.sys.Fs } fails { Failure } {
     let (base, name) = place_of(s, file)
     let whole = if is_whole(name) { above(name) ?? "" } else { below(base, above(name) ?? "") }
     let got: Option<Option<std.sys.Stat>> = .None
@@ -506,7 +506,7 @@ priv const TRIES: u64 = 32
 
 /// Whether a file that nobody noted can be the torrent's: it has a size that [[can_be]], and one of its pieces is right.
 /// Answers what to note of it.
-priv fn proves(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.Stat) -> Option<Note> needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn proves(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.Stat) -> Option<Note> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if !can_be(s, r, file, st.len) || s.trusts() { return .None }
     let (first, end) = range_of(s, file)
     // A claimed piece that another file shares can be wrong because of that one.
@@ -587,7 +587,7 @@ priv enum Is {
 }
 
 /// Says whose file has the name, and notes one of ours as it is now.
-priv fn judge(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.Stat, told: bool, holes: bool) -> Is needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn judge(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, st: std.sys.Stat, told: bool, holes: bool) -> Is needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let k = note_of(s, file)
     if is_left(k, st) { return .Ours }
     if k.state == .Made && k.whole && is_untouched(k, st) {
@@ -639,7 +639,7 @@ priv fn is_whole_in(s: Store, piece: u32, file: u32) -> bool { let (from, to) = 
 /// the program was killed can have bytes that `r` doesn't know of, but then its first such piece is right or lacks a block. A
 /// few more are looked at, for somebody can have changed that one. A claimed piece that is right and too small to tell the file
 /// says nothing.
-priv fn is_full(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, size: u64) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn is_full(s: Store, m: btorrent.Metainfo, r: Resume, file: u32, size: u64) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     let (first, end) = range_of(s, file)
     let own = [p for p in first..end if is_whole_in(s, p, file)]
     for p in own {
@@ -666,7 +666,7 @@ priv fn has_begun(s: Store, r: Resume, file: u32) -> bool { let (first, end) = r
 
 /// Nothing is written to a file that is whole, so one that changed since is somebody else's, unless it has its size and every
 /// piece in it is right or lost some of its bytes. In doubt it is refused, also when another file lacks the rest of a piece.
-priv fn judge_whole(s: Store, m: btorrent.Metainfo, file: u32, st: std.sys.Stat, k: Note, holes: bool) -> Is needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+priv fn judge_whole(s: Store, m: btorrent.Metainfo, file: u32, st: std.sys.Stat, k: Note, holes: bool) -> Is needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     if s.trusts() || st.len != k.size { return .Theirs }
     let (first, end) = range_of(s, file)
     let fd = open_seen(s, file)?
@@ -727,7 +727,7 @@ priv fn is_unseen(s: Store, file: u32) -> bool {
 
 /// Whether a piece speaks against the file: it is wrong, the file's part of it didn't just lose its bytes, and nothing about
 /// another file in it explains that. Those that count were read if everything was `checked`.
-priv fn is_against(s: Store, m: btorrent.Metainfo, piece: u32, file: u32, checked: bool) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+priv fn is_against(s: Store, m: btorrent.Metainfo, piece: u32, file: u32, checked: bool) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     if checked && s.has(piece) || !checked && (!knows_hash(s, m, piece) || ((try is_right(s, m, piece)).ok() ?? false)) { return false }
     let at = piece.to_u64() * s.layout.piece_length.to_u64()
     for x in s.layout.slices(at, s.layout.piece_size(piece).to_u64()) {
@@ -739,7 +739,7 @@ priv fn is_against(s: Store, m: btorrent.Metainfo, piece: u32, file: u32, checke
 }
 
 /// Whether the file's part of the piece is only zeros. One that can't be read isn't.
-priv fn is_lost(s: Store, piece: u32, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+priv fn is_lost(s: Store, piece: u32, file: u32) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let .Ok(fd) = try open_seen(s, file) else { return false }
     defer shut(move fd)
     let (from, to) = range_in(s, piece, file)
@@ -748,7 +748,7 @@ priv fn is_lost(s: Store, piece: u32, file: u32) -> bool needs { std.sys.Fs, bto
 
 /// Adds the file to `wrong` if a piece speaks against it, of those that lie in it as a whole, or of the `shared` ones. Such a
 /// shared one speaks against the others in it too, also against those that lack nothing yet.
-priv fn find_wrong(s: Store, m: btorrent.Metainfo, file: u32, shared: bool, checked: bool, mut wrong: Vec<u32>) needs { std.sys.Fs, btorrent.device.Device } {
+priv fn find_wrong(s: Store, m: btorrent.Metainfo, file: u32, shared: bool, checked: bool, mut wrong: Vec<u32>) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let (first, end) = range_of(s, file)
     for p in first..end {
         let (from, to) = range_in(s, p, file)
@@ -766,7 +766,7 @@ priv fn is_refused(k: Note) -> bool { k.state == .Made && k.whole && k.id is .No
 
 /// Whether the claim to a piece of a refused file stays, unread, because a file beside it has bytes of the piece. Without the
 /// claim it would be loaded over what somebody may have changed there.
-priv fn is_spared(s: Store, piece: u32, file: u32) -> bool needs { std.sys.Fs, btorrent.device.Device } {
+priv fn is_spared(s: Store, piece: u32, file: u32) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     if !is_refused(note_of(s, file)) { return false }
     for x in s.layout.slices(piece.to_u64() * s.layout.piece_length.to_u64(), s.layout.piece_size(piece).to_u64()) {
         if x.file == file || !is_kept(s, x.file) || bit(s.foreign, x.file) || bit(s.parted, x.file) { continue }
@@ -785,7 +785,7 @@ priv fn refuse(s: Store, file: u32) {
 
 /// Looks into the files that nobody looked into when they were taken for finished ones of ours: into all once everything was
 /// `checked`, and else into those that lack a piece now, before it is written to them.
-priv fn look_into(s: Store, m: btorrent.Metainfo, checked: bool) needs { std.sys.Fs, btorrent.device.Device } {
+priv fn look_into(s: Store, m: btorrent.Metainfo, checked: bool) needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let seen = [bits(s.layout.files.len()), bits(s.layout.files.len())]
     loop {
         let any = false
@@ -817,7 +817,7 @@ priv fn lacks_piece(s: Store, file: u32) -> bool { let (first, end) = range_of(s
 /// Looks whose files those on disk are, before anything of them counts. Answers `r` without what isn't there any more or is
 /// somebody else's. `looks` gets what is there, by file, as far as it could be looked at. With `anew` the claims are those of
 /// this very session. The notes were read before: see [[read_notes]].
-priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut looks: Map<u32, Option<std.sys.Stat>>) -> Resume needs { std.sys.Fs, btorrent.device.Device } {
+priv fn sort_out(s: Store, m: btorrent.Metainfo, r: Resume, anew: bool, mut looks: Map<u32, Option<std.sys.Stat>>) -> Resume needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     let (told, ended, stored, last) = s.notes.with { mut n => (n.told, n.ended || anew, n.had || n.stored is .Some(_), n.turn) }
     // Without them nobody knows what was written since. A torrent that has everything loses them at its next start.
     let gone = !anew && s.notes.with({ mut n => n.had && n.stored is .None }) && lacks_any(s, .Some(r.clone()))
@@ -936,7 +936,7 @@ priv fn is_doubtful(s: Store, piece: u32, doubts: Map<u32, bool>) -> bool {
 /// Notes what came of the look at the files, now that it is known which pieces count. Answers a failure for each wanted file
 /// that is somebody else's. From here on the disk takes those for skipped. `checked` says that every piece was read, and
 /// `unproven` that the torrent is a seed whose pieces nobody checked.
-priv fn settle_files(s: Store, m: btorrent.Metainfo, looks: Map<u32, Option<std.sys.Stat>>, checked: bool, unproven: bool) -> Vec<Failure> needs { std.sys.Fs, btorrent.device.Device } {
+priv fn settle_files(s: Store, m: btorrent.Metainfo, looks: Map<u32, Option<std.sys.Stat>>, checked: bool, unproven: bool) -> Vec<Failure> needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } {
     for i in 0..s.layout.files.len() {
         let file = i.to_u32()
         if !is_kept(s, file) || bit(s.foreign, file) || bit(s.parted, file) { continue }
@@ -999,7 +999,7 @@ priv fn lacks_any(s: Store, r: Option<Resume>) -> bool {
 
 /// Writes the notes for a torrent that is still to load something, also before it has a file, and removes them once everything is
 /// here and the resume data that it started with knows that. Before that the program may not have saved it.
-priv fn keep_notes(s: Store, r: Resume) needs { std.sys.Fs } {
+priv fn keep_notes(s: Store, r: Resume) needs { std.os.Libc, std.sys.Fs } {
     let open = lacks_any(s, .None)
     let (stored, known) = (s.notes.with({ mut n => { n.told = true; n.ended = false; n.stored } }), s.claims.load(.Relaxed))
     s.closed.store(false, .Relaxed)
@@ -1014,14 +1014,14 @@ priv fn keep_notes(s: Store, r: Resume) needs { std.sys.Fs } {
             // Now and not with the first write, because that must not wait for the disk.
             notes_write(s, mut n, true)
             // The save folder isn't there yet. The first write makes it, and the notes in it.
-            if n.raw < 0 && !n.broken { n.ended = true; s.closed.store(true, .Relaxed) }
+            if n.raw == -1 && !n.broken { n.ended = true; s.closed.store(true, .Relaxed) }
         } }
     }
 }
 
 /// Looks whether the wanted files with pieces that count are still the torrent's, after a pause. Answers whether all of it has
 /// to be checked again. One that is missing is found out about when it is needed.
-fn Store.look_whose(s: Store, m: btorrent.Metainfo) -> bool needs { std.sys.Fs, btorrent.device.Device } fails { Failure } {
+fn Store.look_whose(s: Store, m: btorrent.Metainfo) -> bool needs { std.os.Libc, std.sys.Fs, btorrent.device.Device } fails { Failure } {
     gate_enter(s.gate)?
     defer gate_leave(s.gate)
     // A torrent that starts right after it was loaded has nothing new to look at.
@@ -1046,7 +1046,7 @@ fn Store.look_whose(s: Store, m: btorrent.Metainfo) -> bool needs { std.sys.Fs, 
 }
 
 /// Notes a file that just got its name, or is about to. One that is `sound` has the bytes of every piece that passed.
-priv fn note_new(s: Store, file: u32, st: std.sys.Stat, places: Vec<Noted>, sound: bool) needs { std.sys.Fs } {
+priv fn note_new(s: Store, file: u32, st: std.sys.Stat, places: Vec<Noted>, sound: bool) needs { std.os.Libc, std.sys.Fs } {
     let (first, end) = range_of(s, file)
     let whole = sound
     for p in first..end { if !s.has(p) { whole = false; break } }
@@ -1069,9 +1069,9 @@ priv fn note_copy(s: Store, file: u32, base: str, name: str, new_base: str, new_
 }
 
 /// Writes the notes to the new save folder and removes those in the old one. With `anew` nothing is known of the files there.
-priv fn move_notes(s: Store, old: str, anew: bool) needs { std.sys.Fs } {
+priv fn move_notes(s: Store, old: str, anew: bool) needs { std.os.Libc, std.sys.Fs } {
     s.notes.with { mut n => {
-        let noted = n.raw >= 0 || n.stored is .Some(_)
+        let noted = n.raw != -1 || n.stored is .Some(_)
         notes_close(mut n)
         if anew {
             let (turn, here) = (n.turn, n.here)

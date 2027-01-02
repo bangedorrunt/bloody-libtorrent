@@ -42,7 +42,7 @@ fn Session.heard_hello(mut s: Session, peer: btorrent.lane.Peer, theirs: btorren
     s.ask_metadata(i, now)
 }
 
-fn Session.heard_extended(mut s: Session, peer: btorrent.lane.Peer, extension: btorrent.wire.Extension, body: Vec<u8>, now: u64) needs { std.sys.Clock, std.sys.Fs } {
+fn Session.heard_extended(mut s: Session, peer: btorrent.lane.Peer, extension: btorrent.wire.Extension, body: Vec<u8>, now: u64) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let .Some(k) = s.links.index(peer) else { return }
     let .Some(i) = s.torrent_of(k) else { return }
     if extension == .Pex {
@@ -93,7 +93,7 @@ fn Session.ask_metadata(mut s: Session, i: u64, now: u64) {
 
 /// The info dictionary is here and matches the hash. The lanes get the files and hashes, and answer
 /// with what each peer has.
-fn Session.found_metadata(mut s: Session, i: u64, info: Vec<u8>) needs { std.sys.Clock, std.sys.Fs } {
+fn Session.found_metadata(mut s: Session, i: u64, info: Vec<u8>) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let torrent = s.torrents[i].id
     let limits = TorrentLimits { pieces: std.num.clamp(s.config.settings.max_piece_count, 0, 2147483647).to_u32(), depth: 200, tokens: std.num.clamp(s.config.settings.metadata_token_limit, 0, 2147483647).to_u32() }
     let m = match (try Metainfo.from_info(info, s.torrents[i].hash, limits)) {

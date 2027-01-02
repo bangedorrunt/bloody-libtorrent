@@ -24,7 +24,7 @@ priv enum Then {
 }
 
 /// Both sessions work until `done` says so, or for at most ten seconds.
-priv fn run_both(mut seed: Session, mut leech: Session, name: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn run_both(mut seed: Session, mut leech: Session, name: str) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let end = std.sys.Clock.now() + 10_000_000_000
     while std.sys.Clock.now() < end {
         let _ = seed.wait_alerts(1_000_000)?
@@ -35,7 +35,7 @@ priv fn run_both(mut seed: Session, mut leech: Session, name: str) -> bool needs
 
 /// Downloads two files that share a piece, one after the other. Answers how it ended, how many pieces there were before
 /// and after the second was wanted, and whether that file is right.
-priv fn second_file(then: Then, full: std.sync.Shared<std.sync.Atomic<bool>>) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
+priv fn second_file(then: Then, full: std.sync.Shared<std.sync.Atomic<bool>>) -> str needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error, std.NotFound } {
     let from = std.r#test.TempDir.with_prefix("btorrent-wanted-seed")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-wanted")?
@@ -111,7 +111,7 @@ test "a skipped file that is wanted again on a full disk is right in the end, an
         let full = std.sync.Shared.new_atomic(false)
         defer std.sync.Shared.release_atomic(move full)
         for then in [Then.Resumed, .Cleared, .AddedAgain, .AddedWanted] {
-            let got = provide { Filled(full) } { second_file(then, full)? }
+            let got = provide { std.os.Libc, Filled(full) } { second_file(then, full)? }
             assert got == "State.Seeding, pieces 4 and 4, right, 1 left in the folder"
         }
     }

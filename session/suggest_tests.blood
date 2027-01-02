@@ -3,7 +3,7 @@ namespace btorrent
 
 /// The pieces a session asks for, in order, from a peer with everything that suggests 0 to 3 and lets it ask.
 /// The peer refuses every request if `refuses`.
-priv fn asked_for(refuses: bool) -> Vec<u32> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
+priv fn asked_for(refuses: bool) -> Vec<u32> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, btorrent.device.Device, std.sys.TlsRoots, std.sys.Dns } fails { std.sys.IoError, Fault, Error } {
     let from = std.r#test.TempDir.with_prefix("btorrent-suggest")?
     defer std.r#test.TempDir.close_quiet(move from)
     let to = std.r#test.TempDir.with_prefix("btorrent-suggest")?
@@ -47,14 +47,14 @@ priv fn asked_for(refuses: bool) -> Vec<u32> needs { std.sys.Net, std.sys.Poll, 
 }
 
 test "the piece suggested last is asked for first" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = asked_for(false)?
         assert got.len() >= 4 && got[..4] == [3, 2, 1, 0]
     }
 }
 
 test "suggested pieces are asked for although the peer refuses them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let got = asked_for(true)?
         assert got.len() >= 4
         for i in 0u32..4 { assert got[..4].any({ x => x == i }) }

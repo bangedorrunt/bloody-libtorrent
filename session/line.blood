@@ -67,7 +67,7 @@ fn Session.seed_rank(s: Session, i: u64) -> u32 {
 }
 
 /// Starts and stops auto-managed torrents, when it is time to.
-fn Session.run_line(mut s: Session, now: u64) needs { std.sys.Fs } {
+fn Session.run_line(mut s: Session, now: u64) needs { std.os.Libc, std.sys.Fs } {
     if s.paused || now < s.line.due { return }
     s.line.ran = now
     s.line.due = now + std.num.clamp(s.config.settings.auto_manage_interval, 1, 1_000_000).to_u64() * 1_000_000_000

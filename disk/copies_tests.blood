@@ -1,7 +1,7 @@
 namespace btorrent.disk
 
 test "a finished torrent whose files were copied without their times is still its own" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let ways: Vec<Vec<u64>> = [[0, 1, 2, 3], [0, 1], [2, 3]]
         for copied in ways {
             let dir = std.r#test.TempDir.with_prefix("btorrent-copies")?
@@ -38,7 +38,7 @@ test "a finished torrent whose files were copied without their times is still it
 }
 
 test "a file that somebody deleted before it had a piece is the torrent's own once it is made again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let dir = std.r#test.TempDir.with_prefix("btorrent-again")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let l = layout_of(65536, [("t/a", 65536), ("t/b", 262144)])

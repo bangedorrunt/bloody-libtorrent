@@ -2,7 +2,7 @@
 namespace btorrent
 
 /// Serves up to four connections at once, each at 3 MB a second, as a real web server does.
-priv fn steady_to_all(door: std.os.Fd, path: str, seen: Served) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn steady_to_all(door: std.os.Fd, path: str, seen: Served) needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let body = try { std.sys.Fs.read(path)? } catch { _ => return }
     let sent: Vec<Atomic<bool>> = []
     for _ in 0..body.len() / BLOCK.to_u64() + 1 { sent.push(Atomic.new(false)) }
@@ -13,7 +13,7 @@ priv fn steady_to_all(door: std.os.Fd, path: str, seen: Served) needs { std.sys.
     }
 }
 
-priv fn steady_one(door: std.os.Fd, body: [u8], sent: [Atomic<bool>], seen: Served) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } {
+priv fn steady_one(door: std.os.Fd, body: [u8], sent: [Atomic<bool>], seen: Served) needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.tasks.Tasks } {
     while !seen.over.load(.Acquire) {
         let taken = try { std.os.into_raw(std.sys.Net.accept_nonblocking(door)?) } catch { _ => -1 }
         if taken < 0 {
@@ -57,7 +57,7 @@ priv fn answer_steadily(fd: std.os.Fd, body: [u8], queue: std.sync.Channel<(u64,
 }
 
 /// How many milliseconds pass until the first bytes of a range are here.
-priv fn first_of(mut s: Session, id: TorrentId, from: u64) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
+priv fn first_of(mut s: Session, id: TorrentId, from: u64) -> u64 needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, btorrent.device.Device } fails { Error } {
     let began = std.sys.Clock.now()
     while s.want_range(id, 0, from, MIB_OF_FILM)? == 0 && std.sys.Clock.now() < began + 20_000_000_000 { let _ = s.wait_alerts(5_000_000)? }
     (std.sys.Clock.now() - began) / 1_000_000
@@ -67,7 +67,7 @@ priv fn first_of(mut s: Session, id: TorrentId, from: u64) -> u64 needs { std.sy
 /// for, since it keeps one connection to a server and cannot take a request back. A second connection for the pieces that
 /// are due need not wait for it, and wastes nothing, because the first goes on with what it was asked for.
 test "a jump does not wait for what a web server was asked for before" {
-    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, btorrent.device.System } {
         let from = std.r#test.TempDir.with_prefix("btorrent-urgent")?
         defer std.r#test.TempDir.close_quiet(move from)
         let to = std.r#test.TempDir.with_prefix("btorrent-urgent")?
